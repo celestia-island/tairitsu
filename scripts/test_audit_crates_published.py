@@ -160,10 +160,30 @@ def test_crate_is_published_distinguishes_404_from_every_other_status():
     request = audit.urllib.request.Request(audit.API.format(name="tairitsu", version=LINE))
     assert audit.crate_is_published("tairitsu", LINE, urlopen=Registry([("tairitsu", LINE)])) is True
     assert audit.crate_is_published("tairitsu", LINE, urlopen=Registry()) is False
-    # A 500 or a rate limit says nothing about the crate: it is raised, not read.
+
+
+@pytest.mark.parametrize("status", [301, 302, 429, 500, 503])
+def test_any_other_status_is_raised_never_read_as_an_answer(status):
+    # Mutation: read a 3xx (or a rate limit, or a 5xx) as "published" and a
+    # redirect without a location or a failing registry passes the audit;
+    # read it as "not published" and a blip fails a good release. Only 200 and
+    # 404 are answers; everything else is "could not ask".
     with pytest.raises(urllib.error.HTTPError) as exc:
-        audit.crate_is_published("tairitsu", LINE, urlopen=Registry(status=503))
-    assert exc.value.code == 503
+        audit.crate_is_published("tairitsu", LINE, urlopen=Registry(status=status))
+    assert exc.value.code == status
+
+
+def test_a_transport_that_answers_with_another_status_has_not_answered():
+    # `urlopen` itself raises for a non-200; a transport that hands back
+    # another status (a proxy's 204) is the same "could not ask". Mutation:
+    # return True, or False, for any answered response and this passes or
+    # fails a release on a status that says nothing.
+    def answers_204(request, timeout=None):
+        return Response(204)
+
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        audit.crate_is_published("tairitsu", LINE, urlopen=answers_204)
+    assert exc.value.code == 204
 
 
 # ── the line ─────────────────────────────────────────────────────────────────
