@@ -1,32 +1,58 @@
 name: Publish crates
 
-# Release *preflight* for the crates track: it verifies that the tag matches
-# [workspace.package] version and that every publishable crate can actually be
-# packaged. It no longer publishes anything.
+# Audit of the crates track, at the two moments where it can say something.
 #
-# Publishing moved to `npm-release.yml`, which is the single owner: it publishes
-# the whole `tairitsu*` family in dependency order, tolerates crates that are
-# already up, and re-checks the family before it starts. Two lanes racing on the
-# same tag was the problem — on `v0.5.24` this workflow's publish step probed for
+# 1. On a `v*` tag: `verify-version` refuses a tag that does not name
+#    [workspace.package] version.
+# 2. Once "Publish" (`npm-release.yml`) has finished for that tag:
+#    `package-check` audits the released family — every publishable crate of
+#    that version is on crates.io and packages against the registry
+#    (`scripts/audit_crates_published.py`).
+#
+# Why the package check does not run on the tag push any more: `cargo package`
+# resolves a crate's workspace dependencies against crates.io, so before the
+# publish it cannot see the graph being released. With a floor the previous
+# release already satisfied (`^0.5.14`) it was green while packaging against
+# the previous line — v0.5.23 to v0.5.26 all passed within a minute of their
+# tag, before anything had been uploaded. With a floor only the new release
+# satisfies (`^0.6.0`) it was red on v0.6.0, and stayed red. Either way it said
+# nothing about the release; after the publish the same two
+# commands resolve against the released line, and a crate of the line that is
+# not on the registry is named — where `publish_crates.py` prints a note after
+# a failed upload and exits 0.
+#
+# History: until publishing moved to `npm-release.yml`, this workflow published
+# `tairitsu-macros` + `tairitsu` itself and raced the other lane — on v0.5.24
+# its publish step probed for
 # `tairitsu-macros`, did not see it (the other lane uploaded it in between), ran
 # `cargo publish`, and lost the race with `400: crate version already uploaded`,
-# turning a successful release into a red check. Its `package-check` job is kept:
-# nothing else asks whether a crate can be packaged at all.
+# turning a successful release into a red check. Publishing has one owner now.
 #
-# Trigger by pushing a `v*` tag (the tag must match [workspace.package] version)
-# or via workflow_dispatch.
+# Both moments are also open to `workflow_dispatch` for a manual check, which
+# audits every publishable crate of the line the tree declares; there is no
+# subset to choose from here, so a green run means the whole line.
+#
+# After "Publish", the run is for the commit that workflow ran for
+# (`head_sha`) and the line is the tag that started it (`head_branch`). Those
+# agree because "Publish" refuses a tag that does not name its own
+# `[workspace.package] version`; `verify-version` repeats that comparison rather
+# than trusting the run's conclusion, so a tag "Publish" refused is refused here
+# too. A "Publish" run that names no version — started by hand on a branch, or
+# for a tag that is not a version — is refused here as well: `verify-version`
+# exits with "nothing to audit" instead of auditing whatever the tree declares.
+# A run that passes states a fact about crates.io — every publishable crate of
+# the line is there and packages — not about the "Publish" run behind it.
 on:
   push:
     tags: [v*]
+  workflow_run:
+    workflows: ["Publish"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to check (must equal [workspace.package] version, e.g. 0.5.24)"
+        description: "Version to check (must equal [workspace.package] version, e.g. 0.6.0)"
         required: true
-        type: string
-      crates:
-        description: "Space-separated subset to check and package (default: the full dependency-ordered list)"
-        required: false
         type: string
 
 permissions:
@@ -34,10 +60,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CRATES: ${{ inputs.crates || 'tairitsu-macros tairitsu' }}
 
 jobs:
-  # ── Refuse to publish anything but the version the tag (or input) names ──
+  # ── Refuse to audit anything but the version the tag (or input) names ────
   verify-version:
     name: Verify version matches tag
     runs-on: ubuntu-latest
@@ -46,52 +71,52 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # After "Publish": the commit that workflow ran for (the tag's).
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
       - name: Resolve the requested version
         id: version
+        env:
+          # A Publish run started by a tag names it in `head_branch`; one
+          # started by hand on a branch names the branch there.
+          REQUESTED: ${{ github.event_name == 'push' && github.ref_name || github.event_name == 'workflow_dispatch' && inputs.version || github.event.workflow_run.head_branch }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            case "${REQUESTED}" in
+              v[0-9]*) echo "version=${REQUESTED#v}" >> "$GITHUB_OUTPUT" ;;
+              *) echo "::error::the Publish run names no version (head_branch is '${REQUESTED}'); nothing to audit"; exit 1 ;;
+            esac
           else
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "version=${REQUESTED#v}" >> "$GITHUB_OUTPUT"
           fi
       - name: Compare with [workspace.package] version
         run: |
           WANT="${{ steps.version.outputs.version }}"
-          HAVE=$(grep -oP '^\s*version\s*=\s*"\K[^"]+' Cargo.toml | head -1)
+          # The root's [workspace.package] version, read as TOML — not the first
+          # `version =` line the file happens to carry.
+          HAVE=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
           if [ "$HAVE" != "$WANT" ]; then
             echo "::error::[workspace.package] version ($HAVE) != requested version ($WANT)"
             exit 1
           fi
-          echo "Publishing version $HAVE for: $CRATES"
+          echo "Released line: $HAVE"
 
-  # ── Package check: what exactly will be uploaded ────────────────────────-
+  # ── Package check: what is on the registry at this line ──────────────────
   package-check:
     name: Package check
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: verify-version
+    # On the tag push the registry does not hold the line yet: the audit waits
+    # for "Publish" (the `workflow_run` trigger) or is started by hand.
+    if: github.event_name != 'push'
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
-      - name: List and package every crate without verification
-        run: |
-          for crate in $CRATES; do
-            cargo package -p "$crate" --list
-            cargo package -p "$crate" --no-verify
-          done
-
-  # ── Publishing lives in `npm-release.yml` ───────────────────────────────
-  publish:
-    name: Publish to crates.io
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: [verify-version, package-check]
-    steps:
-      - name: Point at the single crates publisher
+      - name: Audit the released crates line
         env:
-          CRATE_VERSION: ${{ needs.verify-version.outputs.version }}
+          VERSION: ${{ needs.verify-version.outputs.version }}
         run: |
-          echo "::notice::Publishing moved to the \`Publish\` workflow (npm-release.yml)."
-          echo "it publishes the whole tairitsu* family at ${CRATE_VERSION} in dependency order,"
-          echo "skips what is already on crates.io, and can be rerun safely. This job only"
-          echo "guards the tag/version match and that every crate can be packaged."
+          python3 scripts/audit_crates_published.py ${VERSION:+--version "$VERSION"}
