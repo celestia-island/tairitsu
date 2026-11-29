@@ -92,7 +92,9 @@ jobs:
       - name: Compare with [workspace.package] version
         run: |
           WANT="${{ steps.version.outputs.version }}"
-          HAVE=$(grep -oP '^\s*version\s*=\s*"\K[^"]+' Cargo.toml | head -1)
+          # The root's [workspace.package] version, read as TOML — not the first
+          # `version =` line the file happens to carry.
+          HAVE=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
           if [ "$HAVE" != "$WANT" ]; then
             echo "::error::[workspace.package] version ($HAVE) != requested version ($WANT)"
             exit 1

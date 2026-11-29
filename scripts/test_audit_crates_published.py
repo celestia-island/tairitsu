@@ -211,6 +211,23 @@ def test_every_missing_crate_is_reported_not_only_the_first(root):
     assert result.problems == ["tairitsu-macros 0.6.0: not on crates.io", "tairitsu-web 0.6.0: not on crates.io"]
 
 
+# The ten crates of the real line, so that a 404 read as "published" for one
+# named crate — any one — is red, not only for the three of the fixture.
+TEN = [
+    "tairitsu", "tairitsu-macros", "tairitsu-browser-worlds", "tairitsu-vdom", "tairitsu-style",
+    "tairitsu-hooks", "tairitsu-browser-wit-resolver", "tairitsu-ssr", "tairitsu-packager", "tairitsu-web",
+]
+
+
+@pytest.mark.parametrize("missing", TEN)
+def test_whichever_crate_of_the_line_is_missing_it_is_named(tmp_path, missing):
+    metadata = {"packages": [{"name": n, "version": LINE, "manifest_path": f"/w/packages/{n}/Cargo.toml"} for n in TEN]}
+    registry = Registry((n, LINE) for n in TEN if n != missing)
+    result = audit.audit(tmp_path, LINE, metadata=metadata, urlopen=registry, packer=Packer())
+    assert result.problems == [f"{missing} {LINE}: not on crates.io"]
+    assert registry.asked == [(n, LINE) for n in sorted(TEN)]
+
+
 def test_an_unreachable_registry_is_not_an_answer(root):
     # Mutation: catch URLError and return True, or False, and the audit either
     # passes or fails on a transport blip. Neither is an answer; it must raise.
@@ -277,6 +294,15 @@ def test_a_leading_v_on_the_version_is_dropped(root):
     result = audit.audit(root, "v" + LINE, metadata=publishable_fixture(), urlopen=registry, packer=Packer())
     assert result.problems == []
     assert {version for _name, version in registry.asked} == {LINE}
+
+
+def test_only_one_leading_v_is_dropped(root):
+    # `removeprefix`, not `lstrip`: a doubled `v` is a typo to report, not to
+    # silently accept as the line.
+    registry = Registry()
+    result = audit.audit(root, "vv" + LINE, metadata=publishable_fixture(), urlopen=registry, packer=Packer())
+    assert {version for _name, version in registry.asked} == {"v" + LINE}
+    assert result.problems[0].startswith("tairitsu: the workspace declares 0.6.0, the audited line is v0.6.0")
 
 
 def test_without_a_version_the_workspace_line_is_audited(root):

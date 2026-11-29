@@ -35,9 +35,14 @@ WORKFLOW = ROOT / ".github" / "workflows" / "crates-release.yml"
 PUBLISH_WORKFLOW = ROOT / ".github" / "workflows" / "npm-release.yml"
 SHELL_ENV = {"PATH": "/usr/bin:/bin"}
 
-_ROOT_VERSION = next(
-    line.split('"')[1] for line in (ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines() if line.startswith("version")
-)
+def _root_version() -> str:
+    """The root's `[workspace.package] version`, read as TOML the way the job's compare step does."""
+    import tomllib
+
+    return tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+
+
+_ROOT_VERSION = _root_version()
 
 # event, REQUESTED as the job's env computes it, the version the job must resolve, compare exit code
 SHAPES = [
