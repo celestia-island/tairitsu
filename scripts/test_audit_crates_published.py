@@ -28,8 +28,23 @@ LINE = "0.6.0"
 FAMILY = ["tairitsu", "tairitsu-macros", "tairitsu-web"]
 
 
+def publishable_fixture(version: str = LINE) -> dict:
+    """A workspace with the three publishable crates and nothing else.
+
+    Every audit test runs on this: a mutation of the selection rule must red the
+    test that reads the rule, not nine that merely share a fixture with it.
+    """
+    return {
+        "packages": [
+            {"name": "tairitsu", "version": version, "manifest_path": "/w/packages/runtime/Cargo.toml"},
+            {"name": "tairitsu-macros", "version": version, "manifest_path": "/w/packages/macros/Cargo.toml"},
+            {"name": "tairitsu-web", "version": version, "manifest_path": "/w/packages/web/Cargo.toml"},
+        ]
+    }
+
+
 def metadata_fixture(version: str = LINE) -> dict:
-    """A workspace with three publishable crates and three the Publish workflow skips."""
+    """The three publishable crates plus three the Publish workflow skips."""
     return {
         "packages": [
             {"name": "tairitsu", "version": version, "manifest_path": "/w/packages/runtime/Cargo.toml"},
@@ -111,6 +126,17 @@ def test_the_crate_set_is_the_publish_workflows():
     assert sorted(audit.publishable_crates(metadata_fixture())) == FAMILY
 
 
+def test_a_missing_cargo_binary_cannot_be_decided(tmp_path, capsys, monkeypatch):
+    # Mutation: let FileNotFoundError reach main's OSError arm and the run says
+    # "crates.io could not be asked" about a missing toolchain.
+    def no_cargo(*a, **k):
+        raise FileNotFoundError(2, "No such file or directory", "cargo")
+
+    monkeypatch.setattr(audit.subprocess, "run", no_cargo)
+    assert audit.main([str(tmp_path), "--version", LINE, "--registry-only"]) == 2
+    assert "cannot decide: `cargo` was not found on PATH" in capsys.readouterr().err
+
+
 def test_cargo_metadata_without_a_json_document_cannot_be_decided(tmp_path, monkeypatch):
     # Mutation: let the decode error escape (a traceback, exit 1 — "problems
     # found") or return an empty dict (which the next test turns into a
@@ -132,13 +158,20 @@ def test_a_failing_cargo_metadata_cannot_be_decided(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("manifest", [b"\xff\xfe[workspace.package]\nversion = \"0.6.0\"\n", b'[workspace.package]\nversion = "0.6.0\n'])
-def test_a_root_manifest_that_cannot_be_read_cannot_be_decided(tmp_path, capsys, monkeypatch, manifest):
-    # Mutation: let the decode or parse error escape as a traceback (exit 1,
-    # "problems found") — the audit could not read the tree; that is exit 2.
+def test_a_root_manifest_that_cannot_be_read_cannot_be_decided(tmp_path, capsys, manifest):
+    # The line is read before cargo is asked, so this is our message, not
+    # cargo's. Mutation: let the decode or parse error escape as a traceback
+    # (exit 1, "problems found"); or read it after cargo and the arm is dead.
     (tmp_path / "Cargo.toml").write_bytes(manifest)
-    monkeypatch.setattr(audit, "cargo_metadata", lambda root: metadata_fixture())
     assert audit.main([str(tmp_path), "--registry-only"]) == 2
     assert "cannot decide: the root manifest could not be read" in capsys.readouterr().err
+
+
+def test_a_root_manifest_cargo_rejects_cannot_be_decided(tmp_path, capsys):
+    # With a version given the manifest is not read by the audit; cargo is
+    # asked first and refuses. Exit 2 either way, with cargo's own words.
+    (tmp_path / "Cargo.toml").write_text('[workspace.package]\nversion = "0.6.0\n', encoding="utf-8")
+    assert audit.main([str(tmp_path), "--version", LINE, "--registry-only"]) == 2
 
 
 def test_zero_publishable_crates_cannot_be_a_pass(root):
@@ -156,7 +189,7 @@ def test_zero_publishable_crates_cannot_be_a_pass(root):
 def test_a_complete_line_passes_and_packages_every_crate(root):
     registry = everything_published()
     packer = Packer()
-    result = audit.audit(root, LINE, metadata=metadata_fixture(), urlopen=registry, packer=packer)
+    result = audit.audit(root, LINE, metadata=publishable_fixture(), urlopen=registry, packer=packer)
     assert result.problems == []
     assert result.line == LINE
     assert sorted(packer.packaged) == FAMILY
@@ -167,14 +200,14 @@ def test_a_missing_crate_is_named_and_packaging_is_skipped(root):
     # Mutation: read a 404 as "published" and the missing macros crate passes.
     registry = Registry((name, LINE) for name in FAMILY if name != "tairitsu-macros")
     packer = Packer()
-    result = audit.audit(root, LINE, metadata=metadata_fixture(), urlopen=registry, packer=packer)
+    result = audit.audit(root, LINE, metadata=publishable_fixture(), urlopen=registry, packer=packer)
     assert result.problems == ["tairitsu-macros 0.6.0: not on crates.io"]
     assert packer.packaged == [], "every dependent would fail for that same missing crate"
 
 
 def test_every_missing_crate_is_reported_not_only_the_first(root):
     registry = Registry([("tairitsu", LINE)])
-    result = audit.audit(root, LINE, metadata=metadata_fixture(), urlopen=registry, packer=Packer())
+    result = audit.audit(root, LINE, metadata=publishable_fixture(), urlopen=registry, packer=Packer())
     assert result.problems == ["tairitsu-macros 0.6.0: not on crates.io", "tairitsu-web 0.6.0: not on crates.io"]
 
 
@@ -183,7 +216,7 @@ def test_an_unreachable_registry_is_not_an_answer(root):
     # passes or fails on a transport blip. Neither is an answer; it must raise.
     registry = Registry(unreachable=True)
     with pytest.raises(urllib.error.URLError):
-        audit.audit(root, LINE, metadata=metadata_fixture(), urlopen=registry, packer=Packer())
+        audit.audit(root, LINE, metadata=publishable_fixture(), urlopen=registry, packer=Packer())
 
 
 def test_crate_is_published_distinguishes_404_from_every_other_status():
@@ -224,7 +257,7 @@ def test_the_workspace_version_must_equal_the_released_line(tmp_path):
     # next version audits as if it still were the released one.
     (tmp_path / "Cargo.toml").write_text('[workspace.package]\nversion = "0.6.1"\n', encoding="utf-8")
     packer = Packer()
-    result = audit.audit(tmp_path, LINE, metadata=metadata_fixture("0.6.1"), urlopen=everything_published(), packer=packer)
+    result = audit.audit(tmp_path, LINE, metadata=publishable_fixture("0.6.1"), urlopen=everything_published(), packer=packer)
     assert result.problems == [f"{name}: the workspace declares 0.6.1, the audited line is 0.6.0" for name in FAMILY]
     assert packer.packaged == []
 
@@ -233,7 +266,7 @@ def test_registry_only_asks_the_registry_and_nothing_else(tmp_path):
     (tmp_path / "Cargo.toml").write_text('[workspace.package]\nversion = "0.6.1"\n', encoding="utf-8")
     registry = everything_published()
     packer = Packer()
-    result = audit.audit(tmp_path, LINE, registry_only=True, metadata=metadata_fixture("0.6.1"), urlopen=registry, packer=packer)
+    result = audit.audit(tmp_path, LINE, registry_only=True, metadata=publishable_fixture("0.6.1"), urlopen=registry, packer=packer)
     assert result.problems == []
     assert packer.packaged == []
     assert sorted(registry.asked) == [(name, LINE) for name in FAMILY]
@@ -241,14 +274,14 @@ def test_registry_only_asks_the_registry_and_nothing_else(tmp_path):
 
 def test_a_leading_v_on_the_version_is_dropped(root):
     registry = everything_published()
-    result = audit.audit(root, "v" + LINE, metadata=metadata_fixture(), urlopen=registry, packer=Packer())
+    result = audit.audit(root, "v" + LINE, metadata=publishable_fixture(), urlopen=registry, packer=Packer())
     assert result.problems == []
     assert {version for _name, version in registry.asked} == {LINE}
 
 
 def test_without_a_version_the_workspace_line_is_audited(root):
     registry = everything_published()
-    result = audit.audit(root, None, metadata=metadata_fixture(), urlopen=registry, packer=Packer())
+    result = audit.audit(root, None, metadata=publishable_fixture(), urlopen=registry, packer=Packer())
     assert result.line == LINE
     assert {version for _name, version in registry.asked} == {LINE}
 
@@ -256,7 +289,7 @@ def test_without_a_version_the_workspace_line_is_audited(root):
 def test_without_any_version_there_is_nothing_to_audit(tmp_path):
     (tmp_path / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
-        audit.audit(tmp_path, None, metadata=metadata_fixture(), urlopen=everything_published(), packer=Packer())
+        audit.audit(tmp_path, None, metadata=publishable_fixture(), urlopen=everything_published(), packer=Packer())
     assert exc.value.code == 2
 
 
@@ -265,7 +298,7 @@ def test_without_any_version_there_is_nothing_to_audit(tmp_path):
 
 def test_a_requested_crate_outside_the_family_is_a_problem(root):
     packer = Packer()
-    result = audit.audit(root, LINE, ["tairitsu", "nope"], metadata=metadata_fixture(), urlopen=everything_published(), packer=packer)
+    result = audit.audit(root, LINE, ["tairitsu", "nope"], metadata=publishable_fixture(), urlopen=everything_published(), packer=packer)
     assert result.problems == ["nope: not a publishable crate of this workspace"]
     assert packer.packaged == ["tairitsu"], "the crates that do exist are still audited"
 
@@ -274,7 +307,7 @@ def test_a_subset_is_audited_as_given_and_says_it_is_one(root, capsys, monkeypat
     # Mutation: a subset that reports like the whole line and a green run of
     # one crate reads as a green line of three.
     registry = everything_published()
-    result = audit.audit(root, LINE, ["tairitsu-web"], metadata=metadata_fixture(), urlopen=registry, packer=Packer())
+    result = audit.audit(root, LINE, ["tairitsu-web"], metadata=publishable_fixture(), urlopen=registry, packer=Packer())
     assert result.problems == []
     assert registry.asked == [("tairitsu-web", LINE)]
     assert result.subset is True and result.publishable == 3
@@ -285,13 +318,13 @@ def test_a_subset_is_audited_as_given_and_says_it_is_one(root, capsys, monkeypat
 
 
 def test_the_whole_line_is_not_reported_as_a_subset(root):
-    result = audit.audit(root, LINE, metadata=metadata_fixture(), urlopen=everything_published(), packer=Packer())
+    result = audit.audit(root, LINE, metadata=publishable_fixture(), urlopen=everything_published(), packer=Packer())
     assert result.subset is False and result.publishable == 3
 
 
 def test_a_packaging_failure_is_a_problem(root):
     packer = Packer({"tairitsu-web": ["tairitsu-web: `cargo package -p tairitsu-web --list` exited 101 — nope"]})
-    result = audit.audit(root, LINE, metadata=metadata_fixture(), urlopen=everything_published(), packer=packer)
+    result = audit.audit(root, LINE, metadata=publishable_fixture(), urlopen=everything_published(), packer=packer)
     assert result.problems == ["tairitsu-web: `cargo package -p tairitsu-web --list` exited 101 — nope"]
 
 
@@ -325,9 +358,15 @@ def test_main_cannot_decide_is_2_never_0(capsys, monkeypatch):
     assert "cannot decide" in capsys.readouterr().err
 
 
-def test_package_crate_reports_the_exit_code_and_first_error(tmp_path, monkeypatch):
+def test_package_crate_runs_both_commands_and_reports_the_failure(tmp_path, monkeypatch):
+    # Mutation: drop `--no-verify` and only a message about it goes missing —
+    # so the two commands are pinned here, in order, as well as the report.
+    commands = []
+
     def fake_run(command, cwd, capture_output, text):
-        assert command[:3] == ["cargo", "package", "-p"] and cwd == str(tmp_path)
+        commands.append(command)
+        assert cwd == str(tmp_path)
+
         if "--list" in command:
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
@@ -339,4 +378,17 @@ def test_package_crate_reports_the_exit_code_and_first_error(tmp_path, monkeypat
 
     monkeypatch.setattr(audit.subprocess, "run", fake_run)
     problems = audit.package_crate(tmp_path, "tairitsu")
+    assert commands == [["cargo", "package", "-p", "tairitsu", "--list"], ["cargo", "package", "-p", "tairitsu", "--no-verify"]]
     assert problems == ["tairitsu: `cargo package -p tairitsu --no-verify` exited 101 — error: failed to prepare local package for uploading"]
+
+
+def test_package_crate_is_quiet_when_both_commands_succeed(tmp_path, monkeypatch):
+    commands = []
+
+    def fake_run(command, cwd, capture_output, text):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(audit.subprocess, "run", fake_run)
+    assert audit.package_crate(tmp_path, "tairitsu-web") == []
+    assert [c[-1] for c in commands] == ["--list", "--no-verify"]

@@ -132,6 +132,9 @@ def test_the_package_check_waits_for_publish():
     assert job["if"] == "github.event_name != 'push'"
     needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
     assert needs == ["verify-version"]
+    # Ten crates, `--list` and `--no-verify` each, after a toolchain install on a
+    # cold runner: measured at 35 s to 5 min; a shorter budget would cut runs short.
+    assert job["timeout-minutes"] == 60
     publish = yaml.safe_load(PUBLISH_WORKFLOW.read_text(encoding="utf-8"))["name"]
     assert _triggers()["workflow_run"] == {"workflows": [publish], "types": ["completed"]}
 
@@ -207,7 +210,7 @@ def test_the_audit_step_is_fed_by_the_verified_version_only():
     # binding back (a hand-started subset would read green like the whole line).
     assert _env_of("package-check", "Audit") == {"VERSION": "${{ needs.verify-version.outputs.version }}"}
     run = _step("package-check", "Audit")["run"]
-    assert '${VERSION:+--version "$VERSION"}' in run and "--crates" not in run
+    assert '${VERSION:+--version "$VERSION"}' in run and "--crates" not in run and "--registry-only" not in run
 
 
 def test_the_hand_started_lane_has_no_subset_to_choose():

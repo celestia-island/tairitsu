@@ -35,10 +35,11 @@ name: Publish crates
 # agree because "Publish" refuses a tag that does not name its own
 # `[workspace.package] version`; `verify-version` repeats that comparison rather
 # than trusting the run's conclusion, so a tag "Publish" refused is refused here
-# too. A "Publish" started by hand on a branch fails its own tag check and names
-# the branch here, not a version: the tree's own line is what gets audited.
-# Either way the audit states a fact about crates.io — every publishable crate
-# of the line is there and packages — not about the "Publish" run behind it.
+# too. A "Publish" started by hand on a branch fails its own tag check; its run
+# completes all the same and triggers this workflow, where `head_branch` is the
+# branch, not a version: the tree's own line is what gets audited. Either way
+# the audit states a fact about crates.io — every publishable crate of the line
+# is there and packages — not about the "Publish" run behind it.
 on:
   push:
     tags: [v*]

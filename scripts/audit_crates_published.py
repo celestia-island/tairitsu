@@ -14,9 +14,14 @@ The crate set is the Publish workflow's own: a name that starts with the family
 prefix, `publish` not `[]`, not under `examples/` (`publish_crates.py` and the
 `check-exists` step there use the same rule).
 
+`--registry-only` asks the registry only (the workflow never passes it); a run
+of the workflow therefore ends in one of:
+
 Exit codes: 0 — every selected crate of the line is on the registry and packages;
-1 — the audit decided and found problems (each one named); 2 — the audit could not
-decide (no metadata, no publishable crate, registry unreachable).
+1 — the audit decided and found problems (each one named; when a crate is missing
+from the registry, packaging is not attempted and the run is red naming it);
+2 — the audit could not decide (no version to audit, no metadata, no publishable
+crate, registry unreachable).
 """
 
 from __future__ import annotations
@@ -76,10 +81,15 @@ def publishable_crates(metadata: dict) -> dict[str, str]:
 
 
 def cargo_metadata(root: Path) -> dict:
-    result = subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--no-deps"],
-        cwd=str(root), capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps"],
+            cwd=str(root), capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        print("cannot decide: `cargo` was not found on PATH — the audit needs cargo", file=sys.stderr)
+        raise SystemExit(2)
+
     if result.returncode != 0:
         print(result.stderr, file=sys.stderr)
         raise SystemExit(2)
@@ -133,8 +143,8 @@ class AuditResult:
     """What the audit looked at and what it found.
 
     `subset` is true when `--crates` narrowed the audit: the success line then
-    says how many publishable crates were not looked at, so a green subset is
-    never read as a green line.
+    says how many publishable crates were not looked at. The workflow never
+    passes `--crates`; on its lanes a green run is the whole line.
     """
 
     def __init__(self, line: str, crates: list[str], problems: list[str], publishable: int | None = None) -> None:
@@ -160,18 +170,20 @@ def audit(
     complete. Exits with 2 when nothing can be decided.
     """
     root = Path(root)
+    # The line is read before cargo is asked, so a root manifest that cannot be
+    # read is reported as exactly that — not as cargo's complaint about it.
+    want = (version or "").lstrip("v").strip() or workspace_version(root)
+
+    if not want:
+        print("no version to audit: pass --version, or declare [workspace.package].version", file=sys.stderr)
+        raise SystemExit(2)
+
     have = publishable_crates(metadata if metadata is not None else cargo_metadata(root))
 
     if not have:
         # Zero publishable crates is never "nothing to audit": the rule above
         # drifted, or the checkout is not a workspace.
         print("no publishable crate resolved — refusing to read that as a pass", file=sys.stderr)
-        raise SystemExit(2)
-
-    want = (version or "").lstrip("v").strip() or workspace_version(root)
-
-    if not want:
-        print("no version to audit: pass --version, or declare [workspace.package].version", file=sys.stderr)
         raise SystemExit(2)
 
     selected = sorted(have) if not crates else list(dict.fromkeys(crates))
