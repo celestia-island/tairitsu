@@ -152,6 +152,40 @@ def test_the_package_check_waits_for_publish():
     assert _triggers()["workflow_run"] == {"workflows": [publish], "types": ["completed"]}
 
 
+def test_the_verified_version_is_what_the_audit_step_receives():
+    # The producing end: the job's output is the resolve step's, and the resolve
+    # step is the one with `id: version`. Mutation: point the output at another
+    # step and `VERSION` is empty, the audit runs without `--version`, and it
+    # falls back to the tree's line — the behaviour this change removes.
+    job = _jobs()["verify-version"]
+    assert job["outputs"] == {"version": "${{ steps.version.outputs.version }}"}
+    resolve = _step("verify-version", "Resolve")
+    assert resolve["id"] == "version"
+    assert "GITHUB_OUTPUT" in resolve["run"]
+
+
+def test_no_step_or_job_can_be_made_non_fatal():
+    # Mutation: `continue-on-error: true` on the comparison and a wrong version
+    # stops being red; nothing else in the repository would notice.
+    for name, job in _jobs().items():
+        assert "continue-on-error" not in job, name
+        for step in job["steps"]:
+            assert "continue-on-error" not in step, (name, step.get("name"))
+
+
+def test_the_comparison_reads_the_workspace_line_not_the_first_version_line(tmp_path):
+    # The root manifest carries one `version =` line today, so the TOML read and
+    # the old positional read agree on this tree. A manifest whose first
+    # `version =` line is not the workspace's tells them apart.
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace.metadata.old]\nversion = "0.0.1"\n\n[workspace.package]\nversion = "0.6.0"\n', encoding="utf-8"
+    )
+    compare = _step("verify-version", "Compare")["run"].replace("${{ steps.version.outputs.version }}", "0.6.0")
+    proc = subprocess.run(["bash", "-euo", "pipefail", "-c", compare], cwd=tmp_path, env=SHELL_ENV, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "Released line: 0.6.0" in proc.stdout
+
+
 def test_no_job_publishes():
     # Publishing has one owner (`npm-release.yml`). Mutation: a `publish` job with
     # a `cargo publish`, a `CRATES_IO_API_TOKEN` or an environment reappears here.

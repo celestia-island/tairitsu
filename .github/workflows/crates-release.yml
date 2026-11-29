@@ -15,8 +15,8 @@ name: Publish crates
 # release already satisfied (`^0.5.14`) it was green while packaging against
 # the previous line — v0.5.23 to v0.5.26 all passed within a minute of their
 # tag, before anything had been uploaded. With a floor only the new release
-# satisfies (`^0.6.0`) it was red on v0.6.0 until the publish had landed. Either
-# way it said nothing about the release; after the publish the same two
+# satisfies (`^0.6.0`) it was red on v0.6.0, and stayed red. Either way it said
+# nothing about the release; after the publish the same two
 # commands resolve against the released line, and a crate of the line that is
 # not on the registry is named — where `publish_crates.py` prints a note after
 # a failed upload and exits 0.

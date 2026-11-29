@@ -312,6 +312,14 @@ def test_without_a_version_the_workspace_line_is_audited(root):
     assert {version for _name, version in registry.asked} == {LINE}
 
 
+def test_the_workspace_line_wins_over_a_root_package_line(tmp_path):
+    # A root that declares both tables is audited on the workspace line the
+    # members inherit. Mutation: the `[package]` version preferred and the
+    # audit follows the root crate alone.
+    (tmp_path / "Cargo.toml").write_text('[package]\nversion = "0.1.0"\n\n[workspace.package]\nversion = "0.6.0"\n', encoding="utf-8")
+    assert audit.workspace_version(tmp_path) == "0.6.0"
+
+
 def test_without_any_version_there_is_nothing_to_audit(tmp_path):
     (tmp_path / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
