@@ -184,6 +184,9 @@ def test_the_comparison_reads_the_workspace_line_not_the_first_version_line(tmp_
     proc = subprocess.run(["bash", "-euo", "pipefail", "-c", compare], cwd=tmp_path, env=SHELL_ENV, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "Released line: 0.6.0" in proc.stdout
+    # The fixture discriminates: the old positional read answers something else.
+    positional = subprocess.run(["bash", "-c", "grep -oP '^\\s*version\\s*=\\s*\"\\K[^\"]+' Cargo.toml | head -1"], cwd=tmp_path, env=SHELL_ENV, capture_output=True, text=True)
+    assert positional.stdout.strip() == "0.0.1"
 
 
 def test_no_job_publishes():
@@ -203,8 +206,9 @@ def test_no_job_publishes():
 
 def test_the_crate_rule_has_not_drifted_between_its_four_copies():
     # The rule "which crates are published" is written four times: in
-    # `publish_crates.py`, in the `PACKAGES` list and in the `check-exists`
-    # step of `npm-release.yml`, and in the audit script. Mutation: add or drop
+    # `publish_crates.py`, in the `PACKAGES` list of `npm-release.yml`, in the
+    # `check-exists` step of `npm-release.yml`, and in the audit script.
+    # Mutation: add or drop
     # a crate in one copy only and the publish, its own pre-check and the audit
     # stop talking about the same set.
     sys.path.insert(0, str(ROOT / "scripts"))

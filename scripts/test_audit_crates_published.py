@@ -351,6 +351,17 @@ def test_a_subset_is_audited_as_given_and_says_it_is_one(root, capsys, monkeypat
     assert "all 1 audited crate(s) of line 0.6.0 are on crates.io and package — the requested subset; 2 publishable crate(s) not audited" in capsys.readouterr().out
 
 
+def test_a_subset_is_still_compared_with_the_line(tmp_path):
+    # `--crates` narrows which crates are looked at, not whether they are
+    # compared with the audited line. Mutation: skip the comparison for a
+    # subset and a workspace that has moved on reports a clean subset.
+    (tmp_path / "Cargo.toml").write_text('[workspace.package]\nversion = "0.6.1"\n', encoding="utf-8")
+    packer = Packer()
+    result = audit.audit(tmp_path, LINE, ["tairitsu-web"], metadata=publishable_fixture("0.6.1"), urlopen=everything_published(), packer=packer)
+    assert result.problems == ["tairitsu-web: the workspace declares 0.6.1, the audited line is 0.6.0"]
+    assert packer.packaged == []
+
+
 def test_the_whole_line_is_not_reported_as_a_subset(root):
     result = audit.audit(root, LINE, metadata=publishable_fixture(), urlopen=everything_published(), packer=Packer())
     assert result.subset is False and result.publishable == 3
@@ -420,6 +431,7 @@ def test_package_crate_runs_both_commands_and_reports_the_failure(tmp_path, monk
 
         class Result:
             returncode = 101
+            stdout = ""
             stderr = "warning: unused\nerror: failed to prepare local package for uploading\nCaused by:\n  boom"
 
         return Result()
@@ -428,6 +440,17 @@ def test_package_crate_runs_both_commands_and_reports_the_failure(tmp_path, monk
     problems = audit.package_crate(tmp_path, "tairitsu")
     assert commands == [["cargo", "package", "-p", "tairitsu", "--list"], ["cargo", "package", "-p", "tairitsu", "--no-verify"]]
     assert problems == ["tairitsu: `cargo package -p tairitsu --no-verify` exited 101 — error: failed to prepare local package for uploading"]
+
+
+def test_package_crate_echoes_what_cargo_said(tmp_path, capsys, monkeypatch):
+    # Mutation: capture and drop the output and an hour-long job logs nothing
+    # until it ends — the old job streamed, the audit must not go silent.
+    def fake_run(command, cwd, capture_output, text):
+        return subprocess.CompletedProcess(command, 0, stdout=f"Packaged 3 files for {command[3]}\n", stderr="")
+
+    monkeypatch.setattr(audit.subprocess, "run", fake_run)
+    assert audit.package_crate(tmp_path, "tairitsu") == []
+    assert capsys.readouterr().out.count("Packaged 3 files for tairitsu") == 2
 
 
 def test_package_crate_is_quiet_when_both_commands_succeed(tmp_path, monkeypatch):

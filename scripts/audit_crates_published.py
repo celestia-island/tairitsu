@@ -130,6 +130,12 @@ def package_crate(root: Path, name: str) -> list[str]:
     for extra in (["--list"], ["--no-verify"]):
         command = ["cargo", "package", "-p", name, *extra]
         result = subprocess.run(command, cwd=str(root), capture_output=True, text=True)
+        # The old job streamed these two commands; the audit echoes what cargo
+        # said, so a slow or hung package is visible in the log as it happens
+        # per crate, and the hour's budget is not spent in silence.
+        sys.stdout.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        sys.stdout.flush()
 
         if result.returncode != 0:
             first_error = next(
