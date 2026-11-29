@@ -26,14 +26,19 @@ name: Publish crates
 # `cargo publish`, and lost the race with `400: crate version already uploaded`,
 # turning a successful release into a red check. Publishing has one owner now.
 #
-# Both moments are also open to `workflow_dispatch` for a manual check.
+# Both moments are also open to `workflow_dispatch` for a manual check, which
+# audits every publishable crate of the line the tree declares; there is no
+# subset to choose from here, so a green run means the whole line.
 #
 # After "Publish", the run is for the commit that workflow ran for
 # (`head_sha`) and the line is the tag that started it (`head_branch`). Those
 # agree because "Publish" refuses a tag that does not name its own
-# `[workspace.package] version`; when it did not, `verify-version` here refuses
-# the same commit. A "Publish" started by hand on a branch names the branch, not
-# a version, and the tree's own line is what gets audited.
+# `[workspace.package] version`; `verify-version` repeats that comparison rather
+# than trusting the run's conclusion, so a tag "Publish" refused is refused here
+# too. A "Publish" started by hand on a branch fails its own tag check and names
+# the branch here, not a version: the tree's own line is what gets audited.
+# Either way the audit states a fact about crates.io — every publishable crate
+# of the line is there and packages — not about the "Publish" run behind it.
 on:
   push:
     tags: [v*]
@@ -45,10 +50,6 @@ on:
       version:
         description: "Version to check (must equal [workspace.package] version, e.g. 0.6.0)"
         required: true
-        type: string
-      crates:
-        description: "Space-separated subset to check and package (default: every publishable crate)"
-        required: false
         type: string
 
 permissions:
@@ -112,6 +113,5 @@ jobs:
       - name: Audit the released crates line
         env:
           VERSION: ${{ needs.verify-version.outputs.version }}
-          CRATES: ${{ inputs.crates }}
         run: |
-          python3 scripts/audit_crates_published.py ${VERSION:+--version "$VERSION"} ${CRATES:+--crates "$CRATES"}
+          python3 scripts/audit_crates_published.py ${VERSION:+--version "$VERSION"}

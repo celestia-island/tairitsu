@@ -130,12 +130,19 @@ def package_crate(root: Path, name: str) -> list[str]:
 
 
 class AuditResult:
-    """What the audit looked at and what it found."""
+    """What the audit looked at and what it found.
 
-    def __init__(self, line: str, crates: list[str], problems: list[str]) -> None:
+    `subset` is true when `--crates` narrowed the audit: the success line then
+    says how many publishable crates were not looked at, so a green subset is
+    never read as a green line.
+    """
+
+    def __init__(self, line: str, crates: list[str], problems: list[str], publishable: int | None = None) -> None:
         self.line = line
         self.crates = crates
         self.problems = problems
+        self.publishable = publishable if publishable is not None else len(crates)
+        self.subset = len(crates) < self.publishable
 
 
 def audit(
@@ -188,7 +195,7 @@ def audit(
         for name in known:
             problems.extend(packer(root, name))
 
-    return AuditResult(want, known, problems + unknown)
+    return AuditResult(want, known, problems + unknown, len(have))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -206,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
     except (urllib.error.URLError, OSError) as exc:
         print(f"cannot decide: crates.io could not be asked — {exc}", file=sys.stderr)
         return 2
+    except ValueError as exc:  # a manifest that is not UTF-8 or not TOML
+        print(f"cannot decide: the root manifest could not be read — {exc}", file=sys.stderr)
+        return 2
 
     if result.problems:
         print(f"{len(result.problems)} problem(s) with the released line {result.line}:")
@@ -214,8 +224,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     audited = len(result.crates)
-    what = "is on crates.io" if args.registry_only else "is on crates.io and packages"
-    print(f"all {audited} audited crate(s) of line {result.line} {what}")
+    what = "are on crates.io" if args.registry_only else "are on crates.io and package"
+    subset = f" — the requested subset; {result.publishable - audited} publishable crate(s) not audited" if result.subset else ""
+    print(f"all {audited} audited crate(s) of line {result.line} {what}{subset}")
     return 0
 
 

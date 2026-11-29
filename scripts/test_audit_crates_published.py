@@ -121,6 +121,26 @@ def test_cargo_metadata_without_a_json_document_cannot_be_decided(tmp_path, monk
     assert exc.value.code == 2
 
 
+def test_a_failing_cargo_metadata_cannot_be_decided(tmp_path, monkeypatch):
+    # Mutation: a non-zero exit read as "no crates" (an empty package list) and
+    # the refusal comes from the wrong guard, with the wrong message; or as a
+    # pass. Exit 2, here, is the one that says what happened.
+    monkeypatch.setattr(audit.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 101, stdout="", stderr="error: could not find Cargo.toml"))
+    with pytest.raises(SystemExit) as exc:
+        audit.cargo_metadata(tmp_path)
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("manifest", [b"\xff\xfe[workspace.package]\nversion = \"0.6.0\"\n", b'[workspace.package]\nversion = "0.6.0\n'])
+def test_a_root_manifest_that_cannot_be_read_cannot_be_decided(tmp_path, capsys, monkeypatch, manifest):
+    # Mutation: let the decode or parse error escape as a traceback (exit 1,
+    # "problems found") — the audit could not read the tree; that is exit 2.
+    (tmp_path / "Cargo.toml").write_bytes(manifest)
+    monkeypatch.setattr(audit, "cargo_metadata", lambda root: metadata_fixture())
+    assert audit.main([str(tmp_path), "--registry-only"]) == 2
+    assert "cannot decide: the root manifest could not be read" in capsys.readouterr().err
+
+
 def test_zero_publishable_crates_cannot_be_a_pass(root):
     # Mutation: return an empty problem list for an empty crate set and this
     # passes silently — the audit would be green on a checkout that is not a
@@ -250,11 +270,23 @@ def test_a_requested_crate_outside_the_family_is_a_problem(root):
     assert packer.packaged == ["tairitsu"], "the crates that do exist are still audited"
 
 
-def test_a_subset_is_audited_as_given(root):
+def test_a_subset_is_audited_as_given_and_says_it_is_one(root, capsys, monkeypatch):
+    # Mutation: a subset that reports like the whole line and a green run of
+    # one crate reads as a green line of three.
     registry = everything_published()
     result = audit.audit(root, LINE, ["tairitsu-web"], metadata=metadata_fixture(), urlopen=registry, packer=Packer())
     assert result.problems == []
     assert registry.asked == [("tairitsu-web", LINE)]
+    assert result.subset is True and result.publishable == 3
+
+    monkeypatch.setattr(audit, "audit", lambda *a, **k: result)
+    assert audit.main(["--version", LINE]) == 0
+    assert "all 1 audited crate(s) of line 0.6.0 are on crates.io and package — the requested subset; 2 publishable crate(s) not audited" in capsys.readouterr().out
+
+
+def test_the_whole_line_is_not_reported_as_a_subset(root):
+    result = audit.audit(root, LINE, metadata=metadata_fixture(), urlopen=everything_published(), packer=Packer())
+    assert result.subset is False and result.publishable == 3
 
 
 def test_a_packaging_failure_is_a_problem(root):
@@ -275,7 +307,7 @@ def test_main_reports_each_problem_and_exits_1(capsys, monkeypatch):
 def test_main_passes_only_on_a_complete_line(capsys, monkeypatch):
     monkeypatch.setattr(audit, "audit", lambda *a, **k: audit.AuditResult(LINE, FAMILY, []))
     assert audit.main(["--version", LINE]) == 0
-    assert "all 3 audited crate(s) of line 0.6.0 is on crates.io and packages" in capsys.readouterr().out
+    assert "all 3 audited crate(s) of line 0.6.0 are on crates.io and package" in capsys.readouterr().out
 
 
 def test_main_cannot_decide_is_2_never_0(capsys, monkeypatch):

@@ -9,8 +9,12 @@ every event the workflow has, one row each; the two `run:` blocks are read from
 the workflow file, the `${{ … }}` expressions are substituted the way the runner
 does, and the blocks run against this repository's own root manifest.
 
-The crate rule exists in three places — `publish_crates.py`, the `PACKAGES`
-list in `npm-release.yml`, and the audit script — and one test keeps them equal.
+The crate rule exists in four places — `publish_crates.py`, the `PACKAGES`
+list and the `check-exists` step of `npm-release.yml`, and the audit script —
+and one test keeps them equal. The wiring between the steps (which expression
+feeds which `env:` key, what each checkout fetches, what the run line passes) is
+pinned by text: nothing else in the repository reads it. The hand-started lane
+has no subset input, so a green run always means the whole line.
 
 Run with: pytest scripts/test_crates_release_workflow.py -v
 """
@@ -50,6 +54,9 @@ SHAPES = [
     ("workflow_run", "v" + _ROOT_VERSION, _ROOT_VERSION, 0),
     # Publish for an older tag than this checkout: the tag is kept, not re-pointed.
     ("workflow_run", "v0.0.1", "0.0.1", 1),
+    # Publish for a tag that is not a version at all (its own verify refused it):
+    # nothing is named, and the tree's line is audited.
+    ("workflow_run", "vnot-a-version", _ROOT_VERSION, 0),
     # Publish started by hand on a branch: `head_branch` is the branch, not a
     # version — the tree's own line is what gets audited.
     ("workflow_run", "master", _ROOT_VERSION, 0),
@@ -62,6 +69,7 @@ SHAPE_IDS = [
     "hand-started-other-line",
     "publish-by-the-tag",
     "publish-older-tag",
+    "publish-tag-not-a-version",
     "publish-on-a-branch",
 ]
 
@@ -81,12 +89,12 @@ def _triggers() -> dict:
     return on if isinstance(on, dict) else {}
 
 
-def _resolve(event: str, requested: str) -> str:
+def _resolve(event: str, requested: str, cwd: Path = ROOT) -> str:
     """Run the job's first `run:` block for `event` with `REQUESTED=requested`; return the resolved version."""
     run = _step("verify-version", "Resolve")["run"].replace("${{ github.event_name }}", event)
     with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
         proc = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", run], cwd=ROOT,
+            ["bash", "-euo", "pipefail", "-c", run], cwd=cwd,
             env={**SHELL_ENV, "REQUESTED": requested, "GITHUB_OUTPUT": out.name},
             capture_output=True, text=True,
         )
@@ -107,12 +115,23 @@ def test_every_event_shape_resolves_the_version_it_must(event: str, requested: s
     assert _compare(resolved) == compare_rc
 
 
+def test_the_fallback_reads_the_first_version_line_of_the_root_manifest(tmp_path):
+    # Mutation: `head -1` -> `tail -1` and the fallback reads a later table's
+    # `version` as the line. The repository's own manifest has one such line,
+    # so the check needs a manifest with two.
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace.package]\nversion = "0.6.0"\n\n[workspace.metadata.release]\nversion = "0.0.1"\n', encoding="utf-8"
+    )
+    assert _resolve("workflow_run", "master", cwd=tmp_path) == "0.6.0"
+
+
 def test_the_package_check_waits_for_publish():
     # Mutation: drop the `if` and the package check runs on the tag push
     # again, before the registry holds the line.
     job = _jobs()["package-check"]
     assert job["if"] == "github.event_name != 'push'"
-    assert job["needs"] == "verify-version"
+    needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
+    assert needs == ["verify-version"]
     publish = yaml.safe_load(PUBLISH_WORKFLOW.read_text(encoding="utf-8"))["name"]
     assert _triggers()["workflow_run"] == {"workflows": [publish], "types": ["completed"]}
 
@@ -132,11 +151,12 @@ def test_no_job_publishes():
             assert "cargo publish" not in text and "CRATES_IO_API_TOKEN" not in text and "secrets." not in text, (name, step.get("name"))
 
 
-def test_the_crate_rule_has_not_drifted_between_its_three_copies():
-    # The rule "which crates are published" lives three times: in
-    # `publish_crates.py`, in the `PACKAGES` list of `npm-release.yml`, and in
-    # the audit script. Mutation: add or drop a crate in one copy only and the
-    # publish, its own pre-check and the audit stop talking about the same set.
+def test_the_crate_rule_has_not_drifted_between_its_four_copies():
+    # The rule "which crates are published" is written four times: in
+    # `publish_crates.py`, in the `PACKAGES` list and in the `check-exists`
+    # step of `npm-release.yml`, and in the audit script. Mutation: add or drop
+    # a crate in one copy only and the publish, its own pre-check and the audit
+    # stop talking about the same set.
     sys.path.insert(0, str(ROOT / "scripts"))
     import audit_crates_published as audit  # noqa: E402  (imports scripts/ via sys.path above)
     import publish_crates  # noqa: E402
@@ -144,6 +164,55 @@ def test_the_crate_rule_has_not_drifted_between_its_three_copies():
     listed = re.findall(r"'([a-z0-9-]+):packages/", PUBLISH_WORKFLOW.read_text(encoding="utf-8"))
     published = set(publish_crates.get_workspace_packages())
     audited = set(audit.publishable_crates(audit.cargo_metadata(ROOT)))
+    # The `check-exists` step prints its own list: run its embedded program.
+    check_exists = next(
+        s for s in yaml.safe_load(PUBLISH_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish-crates"]["steps"]
+        if s.get("id") == "check-exists"
+    )["run"]
+    body = check_exists.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0] + "\n"
+    prechecked = subprocess.run([sys.executable, "-"], input=body, cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
 
-    assert audited == published == set(listed)
+    assert audited == published == set(listed) == set(prechecked)
     assert len(listed) == len(set(listed)), "a crate listed twice in PACKAGES"
+
+
+# ── the wiring between the steps ─────────────────────────────────────────────
+
+
+def _env_of(job: str, name_prefix: str) -> dict:
+    return _step(job, name_prefix)["env"]
+
+
+def test_the_requested_version_comes_from_the_right_place_for_each_event():
+    # Mutation: `github.ref_name` -> `github.ref` (a tag push then resolves
+    # `refs/tags/v0.6.0` and the comparison refuses every tag), or an arm
+    # dropped (a dispatch's input or a Publish run's tag no longer arrives).
+    assert _env_of("verify-version", "Resolve") == {
+        "REQUESTED": "${{ github.event_name == 'push' && github.ref_name || github.event_name == 'workflow_dispatch' && inputs.version || github.event.workflow_run.head_branch }}"
+    }
+
+
+def test_both_jobs_check_out_the_commit_the_publish_ran_for():
+    # Mutation: `github.ref` alone — on a `workflow_run` that is the default
+    # branch, and the audit reads master's manifest instead of the tag's.
+    for job in ("verify-version", "package-check"):
+        checkout = _jobs()[job]["steps"][0]
+        assert checkout["uses"].startswith("actions/checkout"), job
+        assert checkout["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.ref }}", job
+
+
+def test_the_audit_step_is_fed_by_the_verified_version_only():
+    # Mutation: `VERSION` from the dispatch input instead of `verify-version`
+    # (a Publish run audits whatever the input says, unchecked), or a `CRATES`
+    # binding back (a hand-started subset would read green like the whole line).
+    assert _env_of("package-check", "Audit") == {"VERSION": "${{ needs.verify-version.outputs.version }}"}
+    run = _step("package-check", "Audit")["run"]
+    assert '${VERSION:+--version "$VERSION"}' in run and "--crates" not in run
+
+
+def test_the_hand_started_lane_has_no_subset_to_choose():
+    # The audit's claim is about every publishable crate; a `crates` input
+    # would let a hand-started run audit two of ten and read green.
+    inputs = _triggers()["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"version"}
+    assert inputs["version"]["required"] is True
