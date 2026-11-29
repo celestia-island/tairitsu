@@ -55,11 +55,11 @@ SHAPES = [
     # Publish for an older tag than this checkout: the tag is kept, not re-pointed.
     ("workflow_run", "v0.0.1", "0.0.1", 1),
     # Publish for a tag that is not a version at all (its own verify refused it):
-    # nothing is named, and the tree's line is audited.
-    ("workflow_run", "vnot-a-version", _ROOT_VERSION, 0),
-    # Publish started by hand on a branch: `head_branch` is the branch, not a
-    # version — the tree's own line is what gets audited.
-    ("workflow_run", "master", _ROOT_VERSION, 0),
+    # nothing is named, and the audit refuses — it does not audit the tree's line.
+    ("workflow_run", "vnot-a-version", None, None),
+    # Publish started by hand on a branch (its own tag check failed): `head_branch`
+    # is the branch, not a version — refused, nothing to audit.
+    ("workflow_run", "master", None, None),
 ]
 SHAPE_IDS = [
     "tag-push",
@@ -89,17 +89,20 @@ def _triggers() -> dict:
     return on if isinstance(on, dict) else {}
 
 
-def _resolve(event: str, requested: str, cwd: Path = ROOT) -> str:
-    """Run the job's first `run:` block for `event` with `REQUESTED=requested`; return the resolved version."""
+def _resolve(event: str, requested: str) -> tuple[int, str]:
+    """Run the job's first `run:` block for `event` with `REQUESTED=requested`.
+
+    Returns `(exit code, resolved version)`; a refused run is `(1, "")`.
+    """
     run = _step("verify-version", "Resolve")["run"].replace("${{ github.event_name }}", event)
     with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
         proc = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", run], cwd=cwd,
+            ["bash", "-euo", "pipefail", "-c", run], cwd=ROOT,
             env={**SHELL_ENV, "REQUESTED": requested, "GITHUB_OUTPUT": out.name},
             capture_output=True, text=True,
         )
-        assert proc.returncode == 0, proc.stderr
-        return next(line.split("=", 1)[1] for line in Path(out.name).read_text().splitlines() if line.startswith("version="))
+        version = next((line.split("=", 1)[1] for line in Path(out.name).read_text().splitlines() if line.startswith("version=")), "")
+        return proc.returncode, version
 
 
 def _compare(version: str) -> int:
@@ -109,20 +112,25 @@ def _compare(version: str) -> int:
 
 
 @pytest.mark.parametrize(("event", "requested", "version", "compare_rc"), SHAPES, ids=SHAPE_IDS)
-def test_every_event_shape_resolves_the_version_it_must(event: str, requested: str, version: str, compare_rc: int):
-    resolved = _resolve(event, requested)
+def test_every_event_shape_resolves_or_refuses_as_it_must(event: str, requested: str, version, compare_rc):
+    rc, resolved = _resolve(event, requested)
+
+    if version is None:
+        # A Publish run that names no version is refused before any comparison.
+        assert rc == 1 and resolved == ""
+        return
+
+    assert rc == 0, resolved
     assert resolved == version
     assert _compare(resolved) == compare_rc
 
 
-def test_the_fallback_reads_the_first_version_line_of_the_root_manifest(tmp_path):
-    # Mutation: `head -1` -> `tail -1` and the fallback reads a later table's
-    # `version` as the line. The repository's own manifest has one such line,
-    # so the check needs a manifest with two.
-    (tmp_path / "Cargo.toml").write_text(
-        '[workspace.package]\nversion = "0.6.0"\n\n[workspace.metadata.release]\nversion = "0.0.1"\n', encoding="utf-8"
-    )
-    assert _resolve("workflow_run", "master", cwd=tmp_path) == "0.6.0"
+def test_a_refused_publish_run_says_which_branch_it_ran_for():
+    # The refusal names what the Publish run was for, so the red run is readable.
+    run = _step("verify-version", "Resolve")["run"].replace("${{ github.event_name }}", "workflow_run")
+    proc = subprocess.run(["bash", "-euo", "pipefail", "-c", run], cwd=ROOT, env={**SHELL_ENV, "REQUESTED": "master", "GITHUB_OUTPUT": "/dev/null"}, capture_output=True, text=True)
+    assert proc.returncode == 1
+    assert "::error::the Publish run names no version (head_branch is 'master'); nothing to audit" in proc.stdout
 
 
 def test_the_package_check_waits_for_publish():

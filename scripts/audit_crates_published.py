@@ -12,7 +12,7 @@ released line and the audit says whether the family is complete.
 
 The crate set is the Publish workflow's own: a name that starts with the family
 prefix, `publish` not `[]`, not under `examples/` (`publish_crates.py` and the
-`check-exists` step there use the same rule).
+`check-exists` step there select the same set; a test keeps the four equal).
 
 `--registry-only` asks the registry only (the workflow never passes it); a run
 of the workflow therefore ends in one of:
@@ -21,7 +21,8 @@ Exit codes: 0 — every selected crate of the line is on the registry and packag
 1 — the audit decided and found problems (each one named; when a crate is missing
 from the registry, packaging is not attempted and the run is red naming it);
 2 — the audit could not decide (no version to audit, no metadata, no publishable
-crate, registry unreachable).
+crate, no `cargo`, a registry it could not ask or that answered with anything
+but 200 or 404).
 """
 
 from __future__ import annotations
@@ -101,7 +102,7 @@ def cargo_metadata(root: Path) -> dict:
         raise SystemExit(2)
 
 
-def crate_is_published(name: str, version: str, urlopen=urllib.request.urlopen) -> bool:
+def crate_is_published(name: str, version: str, urlopen=None) -> bool:
     """Whether crates.io lists `name` at `version`.
 
     A 404 is the answer "not published". Any other failure — transport error,
@@ -109,9 +110,10 @@ def crate_is_published(name: str, version: str, urlopen=urllib.request.urlopen) 
     read as either answer.
     """
     request = urllib.request.Request(API.format(name=name, version=version), headers={"User-Agent": USER_AGENT})
+    opener = urlopen or urllib.request.urlopen  # resolved per call, so a test can stand in for the transport
 
     try:
-        with urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+        with opener(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             if response.status == 200:
                 return True
             raise urllib.error.HTTPError(request.full_url, response.status, "unexpected status", {}, None)
@@ -161,7 +163,7 @@ def audit(
     crates: list[str] | None = None,
     registry_only: bool = False,
     metadata: dict | None = None,
-    urlopen=urllib.request.urlopen,
+    urlopen=None,
     packer=package_crate,
 ) -> AuditResult:
     """Audit the released line `version` (the workspace's own when unset).
@@ -172,7 +174,7 @@ def audit(
     root = Path(root)
     # The line is read before cargo is asked, so a root manifest that cannot be
     # read is reported as exactly that — not as cargo's complaint about it.
-    want = (version or "").lstrip("v").strip() or workspace_version(root)
+    want = (version or "").removeprefix("v").strip() or workspace_version(root)
 
     if not want:
         print("no version to audit: pass --version, or declare [workspace.package].version", file=sys.stderr)
@@ -197,8 +199,10 @@ def audit(
             if have[name] != want:
                 problems.append(f"{name}: the workspace declares {have[name]}, the audited line is {want}")
 
+    opener = urlopen or urllib.request.urlopen
+
     for name in known:
-        if not crate_is_published(name, want, urlopen):
+        if not crate_is_published(name, want, opener):
             problems.append(f"{name} {want}: not on crates.io")
 
     # Packaging resolves against the registry: with a crate of the line

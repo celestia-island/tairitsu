@@ -343,6 +343,20 @@ def test_main_passes_only_on_a_complete_line(capsys, monkeypatch):
     assert "all 3 audited crate(s) of line 0.6.0 are on crates.io and package" in capsys.readouterr().out
 
 
+def test_main_turns_a_status_that_is_not_an_answer_into_2(capsys, monkeypatch):
+    # A 429 or a 5xx from crates.io is raised by `crate_is_published`; `main`
+    # must read it as "could not ask" (exit 2), never as "problems found" (1)
+    # or as a pass (0).
+    def too_many(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", {}, io.BytesIO())
+
+    monkeypatch.setattr(audit, "cargo_metadata", lambda root: publishable_fixture())
+    monkeypatch.setattr(audit.urllib.request, "urlopen", too_many)
+    monkeypatch.setattr(audit, "package_crate", lambda root, name: [])
+    assert audit.main(["--version", LINE]) == 2
+    assert "cannot decide" in capsys.readouterr().err
+
+
 def test_main_cannot_decide_is_2_never_0(capsys, monkeypatch):
     # Mutation: return 0 from these arms and an undecided audit is green.
     def undecided(*a, **k):

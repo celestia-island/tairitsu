@@ -17,11 +17,13 @@ name: Publish crates
 # tag, before anything had been uploaded. With a floor only the new release
 # satisfies (`^0.6.0`) it was red on v0.6.0 until the publish had landed. Either
 # way it said nothing about the release; after the publish the same two
-# commands resolve against the released line, and a crate that did not land is
-# named instead of hidden behind `publish_crates.py`'s exit 0.
+# commands resolve against the released line, and a crate of the line that is
+# not on the registry is named — where `publish_crates.py` prints a note after
+# a failed upload and exits 0.
 #
-# History: until v0.5.24 this workflow published `tairitsu-macros` + `tairitsu`
-# itself and raced the other lane — on v0.5.24 its publish step probed for
+# History: until publishing moved to `npm-release.yml`, this workflow published
+# `tairitsu-macros` + `tairitsu` itself and raced the other lane — on v0.5.24
+# its publish step probed for
 # `tairitsu-macros`, did not see it (the other lane uploaded it in between), ran
 # `cargo publish`, and lost the race with `400: crate version already uploaded`,
 # turning a successful release into a red check. Publishing has one owner now.
@@ -35,11 +37,11 @@ name: Publish crates
 # agree because "Publish" refuses a tag that does not name its own
 # `[workspace.package] version`; `verify-version` repeats that comparison rather
 # than trusting the run's conclusion, so a tag "Publish" refused is refused here
-# too. A "Publish" started by hand on a branch fails its own tag check; its run
-# completes all the same and triggers this workflow, where `head_branch` is the
-# branch, not a version: the tree's own line is what gets audited. Either way
-# the audit states a fact about crates.io — every publishable crate of the line
-# is there and packages — not about the "Publish" run behind it.
+# too. A "Publish" run that names no version — started by hand on a branch, or
+# for a tag that is not a version — is refused here as well: `verify-version`
+# exits with "nothing to audit" instead of auditing whatever the tree declares.
+# A run that passes states a fact about crates.io — every publishable crate of
+# the line is there and packages — not about the "Publish" run behind it.
 on:
   push:
     tags: [v*]
@@ -82,7 +84,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             case "${REQUESTED}" in
               v[0-9]*) echo "version=${REQUESTED#v}" >> "$GITHUB_OUTPUT" ;;
-              *) echo "version=$(grep -oP '^\s*version\s*=\s*"\K[^"]+' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT" ;;
+              *) echo "::error::the Publish run names no version (head_branch is '${REQUESTED}'); nothing to audit"; exit 1 ;;
             esac
           else
             echo "version=${REQUESTED#v}" >> "$GITHUB_OUTPUT"
