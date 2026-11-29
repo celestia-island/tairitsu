@@ -84,7 +84,11 @@ def cargo_metadata(root: Path) -> dict:
         print(result.stderr, file=sys.stderr)
         raise SystemExit(2)
 
-    return json.loads(result.stdout)
+    try:
+        return json.loads(result.stdout)
+    except ValueError as exc:  # json.JSONDecodeError is a ValueError
+        print(f"cargo metadata printed no JSON document — {exc}", file=sys.stderr)
+        raise SystemExit(2)
 
 
 def crate_is_published(name: str, version: str, urlopen=urllib.request.urlopen) -> bool:

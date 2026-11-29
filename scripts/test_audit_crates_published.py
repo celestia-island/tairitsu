@@ -111,6 +111,16 @@ def test_the_crate_set_is_the_publish_workflows():
     assert sorted(audit.publishable_crates(metadata_fixture())) == FAMILY
 
 
+def test_cargo_metadata_without_a_json_document_cannot_be_decided(tmp_path, monkeypatch):
+    # Mutation: let the decode error escape (a traceback, exit 1 — "problems
+    # found") or return an empty dict (which the next test turns into a
+    # refusal); neither says what happened. Exit 2 does.
+    monkeypatch.setattr(audit.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout="warning: something\n", stderr=""))
+    with pytest.raises(SystemExit) as exc:
+        audit.cargo_metadata(tmp_path)
+    assert exc.value.code == 2
+
+
 def test_zero_publishable_crates_cannot_be_a_pass(root):
     # Mutation: return an empty problem list for an empty crate set and this
     # passes silently — the audit would be green on a checkout that is not a

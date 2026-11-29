@@ -27,6 +27,13 @@ name: Publish crates
 # turning a successful release into a red check. Publishing has one owner now.
 #
 # Both moments are also open to `workflow_dispatch` for a manual check.
+#
+# After "Publish", the run is for the commit that workflow ran for
+# (`head_sha`) and the line is the tag that started it (`head_branch`). Those
+# agree because "Publish" refuses a tag that does not name its own
+# `[workspace.package] version`; when it did not, `verify-version` here refuses
+# the same commit. A "Publish" started by hand on a branch names the branch, not
+# a version, and the tree's own line is what gets audited.
 on:
   push:
     tags: [v*]

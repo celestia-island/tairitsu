@@ -4,17 +4,22 @@
 The `verify-version` job decides which version `package-check` audits, and that
 decision depends on the event: a tag names its line, a hand-started run passes
 its input through, and a `Publish` run that was started by hand on a branch
-names the branch — there the tree's own line is the one to audit. These tests
-run the job's two `run:` blocks — read from the workflow file, with the
-`${{ … }}` expressions substituted the way the runner does — for every event
-shape the workflow has, against this repository's own root manifest.
+names the branch — there the tree's own line is the one to audit. `SHAPES` is
+every event the workflow has, one row each; the two `run:` blocks are read from
+the workflow file, the `${{ … }}` expressions are substituted the way the runner
+does, and the blocks run against this repository's own root manifest.
+
+The crate rule exists in three places — `publish_crates.py`, the `PACKAGES`
+list in `npm-release.yml`, and the audit script — and one test keeps them equal.
 
 Run with: pytest scripts/test_crates_release_workflow.py -v
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -23,7 +28,42 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "crates-release.yml"
+PUBLISH_WORKFLOW = ROOT / ".github" / "workflows" / "npm-release.yml"
 SHELL_ENV = {"PATH": "/usr/bin:/bin"}
+
+_ROOT_VERSION = next(
+    line.split('"')[1] for line in (ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines() if line.startswith("version")
+)
+
+# event, REQUESTED as the job's env computes it, the version the job must resolve, compare exit code
+SHAPES = [
+    # A tag names its line; the `v` goes.
+    ("push", "v" + _ROOT_VERSION, _ROOT_VERSION, 0),
+    # A tag that is not the line is refused: the tag wins over the manifest.
+    ("push", "v0.0.1", "0.0.1", 1),
+    # A hand-started run passes its input through, with or without the `v`.
+    ("workflow_dispatch", _ROOT_VERSION, _ROOT_VERSION, 0),
+    ("workflow_dispatch", "v" + _ROOT_VERSION, _ROOT_VERSION, 0),
+    # … and another line is refused by the comparison.
+    ("workflow_dispatch", "0.0.1", "0.0.1", 1),
+    # Publish started by the tag: `head_branch` is the tag.
+    ("workflow_run", "v" + _ROOT_VERSION, _ROOT_VERSION, 0),
+    # Publish for an older tag than this checkout: the tag is kept, not re-pointed.
+    ("workflow_run", "v0.0.1", "0.0.1", 1),
+    # Publish started by hand on a branch: `head_branch` is the branch, not a
+    # version — the tree's own line is what gets audited.
+    ("workflow_run", "master", _ROOT_VERSION, 0),
+]
+SHAPE_IDS = [
+    "tag-push",
+    "tag-not-the-line",
+    "hand-started",
+    "hand-started-with-v",
+    "hand-started-other-line",
+    "publish-by-the-tag",
+    "publish-older-tag",
+    "publish-on-a-branch",
+]
 
 
 def _jobs() -> dict:
@@ -39,12 +79,6 @@ def _triggers() -> dict:
     doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     on = doc.get(True) if True in doc else doc.get("on")
     return on if isinstance(on, dict) else {}
-
-
-def _root_version() -> str:
-    return next(
-        line.split('"')[1] for line in (ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines() if line.startswith("version")
-    )
 
 
 def _resolve(event: str, requested: str) -> str:
@@ -66,46 +100,11 @@ def _compare(version: str) -> int:
     return subprocess.run(["bash", "-euo", "pipefail", "-c", run], cwd=ROOT, env=SHELL_ENV, capture_output=True, text=True).returncode
 
 
-@pytest.mark.parametrize(("event", "requested"), [("push", "v{root}"), ("workflow_dispatch", "{root}"), ("workflow_dispatch", "v{root}")])
-def test_the_tag_or_the_hand_started_input_names_the_line(event: str, requested: str):
-    line = _root_version()
-    version = _resolve(event, requested.format(root=line))
-    assert version == line
-    assert _compare(version) == 0
-
-
-@pytest.mark.parametrize(("event", "requested"), [("push", "v0.0.1"), ("workflow_dispatch", "0.0.1")])
-def test_a_line_the_manifest_does_not_declare_is_refused(event: str, requested: str):
-    # The tag (or the input) wins over the manifest: a mismatch is the job's
-    # refusal, never silently replaced by what the tree declares.
-    version = _resolve(event, requested)
-    assert version == "0.0.1"
-    assert _compare(version) == 1
-
-
-def test_a_publish_run_started_by_the_tag_is_audited_at_that_tag():
-    line = _root_version()
-    version = _resolve("workflow_run", "v" + line)
-    assert version == line
-    assert _compare(version) == 0
-
-
-def test_a_publish_run_started_on_a_branch_audits_the_trees_own_line():
-    # `workflow_run.head_branch` is the branch there ("master"), not a
-    # version. Mutation: treat any string as a version and the job refuses
-    # every hand-started Publish run.
-    line = _root_version()
-    version = _resolve("workflow_run", "master")
-    assert version == line
-    assert _compare(version) == 0
-
-
-def test_a_publish_run_for_another_tag_keeps_that_tag():
-    line = _root_version()
-    version = _resolve("workflow_run", "v0.0.1")
-    assert version == "0.0.1", "an older tag's run must not be re-pointed at the tree's line"
-    if line != "0.0.1":
-        assert _compare(version) == 1
+@pytest.mark.parametrize(("event", "requested", "version", "compare_rc"), SHAPES, ids=SHAPE_IDS)
+def test_every_event_shape_resolves_the_version_it_must(event: str, requested: str, version: str, compare_rc: int):
+    resolved = _resolve(event, requested)
+    assert resolved == version
+    assert _compare(resolved) == compare_rc
 
 
 def test_the_package_check_waits_for_publish():
@@ -114,7 +113,7 @@ def test_the_package_check_waits_for_publish():
     job = _jobs()["package-check"]
     assert job["if"] == "github.event_name != 'push'"
     assert job["needs"] == "verify-version"
-    publish = yaml.safe_load((ROOT / ".github" / "workflows" / "npm-release.yml").read_text(encoding="utf-8"))["name"]
+    publish = yaml.safe_load(PUBLISH_WORKFLOW.read_text(encoding="utf-8"))["name"]
     assert _triggers()["workflow_run"] == {"workflows": [publish], "types": ["completed"]}
 
 
@@ -131,3 +130,20 @@ def test_no_job_publishes():
         for step in job["steps"]:
             text = yaml.safe_dump(step)
             assert "cargo publish" not in text and "CRATES_IO_API_TOKEN" not in text and "secrets." not in text, (name, step.get("name"))
+
+
+def test_the_crate_rule_has_not_drifted_between_its_three_copies():
+    # The rule "which crates are published" lives three times: in
+    # `publish_crates.py`, in the `PACKAGES` list of `npm-release.yml`, and in
+    # the audit script. Mutation: add or drop a crate in one copy only and the
+    # publish, its own pre-check and the audit stop talking about the same set.
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import audit_crates_published as audit  # noqa: E402  (imports scripts/ via sys.path above)
+    import publish_crates  # noqa: E402
+
+    listed = re.findall(r"'([a-z0-9-]+):packages/", PUBLISH_WORKFLOW.read_text(encoding="utf-8"))
+    published = set(publish_crates.get_workspace_packages())
+    audited = set(audit.publishable_crates(audit.cargo_metadata(ROOT)))
+
+    assert audited == published == set(listed)
+    assert len(listed) == len(set(listed)), "a crate listed twice in PACKAGES"
