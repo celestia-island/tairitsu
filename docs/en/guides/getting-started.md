@@ -8,7 +8,7 @@ A simple single-page guestbook application — server-side rendering with client
 
 ## Table of Contents
 
-1. [Why Tairitsu?](#why-tairitsu)
+1. [What Tairitsu unifies](#what-tairitsu-unifies)
 2. [Installation](#installation)
 3. [Your First Component](#your-first-component)
 4. [Adding State with Signals](#adding-state-with-signals)
@@ -20,7 +20,7 @@ A simple single-page guestbook application — server-side rendering with client
 
 ---
 
-## Why Tairitsu?
+## What Tairitsu unifies
 
 Traditional web frameworks keep server and client as separate concerns:
 

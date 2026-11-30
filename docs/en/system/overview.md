@@ -50,7 +50,7 @@ graph TD
 
 ## Core Design Decisions
 
-### Why Component Model instead of wasm-bindgen?
+### Component Model instead of wasm-bindgen
 
 | wasm-bindgen path | WIT path (Tairitsu) |
 |:--|:--|
@@ -61,7 +61,7 @@ graph TD
 
 Tairitsu bets on the Component Model becoming the standard for browser-wasm interop, eliminating the need for wasm-bindgen's JS glue layer.
 
-### Why Docker-like Image/Container/Registry?
+### Docker-like Image/Container/Registry lifecycle
 
 WASM components need lifecycle management just like containers:
 

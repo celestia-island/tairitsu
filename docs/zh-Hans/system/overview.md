@@ -50,7 +50,7 @@ graph TD
 
 ## 核心设计决策
 
-### 为什么选择 Component Model 而非 wasm-bindgen？
+### Component Model 而非 wasm-bindgen
 
 | wasm-bindgen 路径 | WIT 路径（Tairitsu） |
 |:--|:--|
@@ -61,7 +61,7 @@ graph TD
 
 Tairitsu 押注 Component Model 将成为浏览器-wasm 互操作的标准，从而消除对 wasm-bindgen JS 胶水层的需求。
 
-### 为什么采用 Docker-like 的 Image/Container/Registry？
+### Docker-like 的 Image/Container/Registry 生命周期
 
 WASM 组件需要类似容器的生命周期管理：
 

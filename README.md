@@ -33,7 +33,7 @@
 
 > Write components once, run them anywhere — server, browser, edge. All communication typed via WIT. The same WASM component talks to a server database, renders HTML via SSR, and handles browser DOM events — all through a single WIT interface definition.
 
-## Why Tairitsu?
+## What Tairitsu does
 
 Tairitsu unifies two worlds that are typically separate:
 
