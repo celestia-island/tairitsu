@@ -399,6 +399,28 @@ export const platformHelpers_exports = {
     );
   },
 
+  /**
+   * ClipboardOps::copy_to_clipboard — the host half of the wasm boundary.
+   *
+   * CONTRACT LIMIT (user direction 2026-12-01, family copy paths converge):
+   * this is a SYNCHRONOUS bool slot, so a write that only settles later
+   * (the async clipboard API) cannot report its real result through this
+   * signature — `true` here means "the write was HANDED to the browser",
+   * not "the clipboard verifiably holds the text". The known-cost side of
+   * that limit: a refused async write (denied permission, lost focus) still
+   * reports true. The lagrange mirror diverges to an async Promise<boolean>
+   * contract (src/comments/clipboard.ts) in the SAME wave — see
+   * celestia-island/lagrange #221 (at the time of this writing it is that
+   * repo's open PR, not yet master; this comment describes the state once
+   * both PRs land) — and hikari's clipboard hub awaits the write — hosts
+   * that need the honest result consume those, and an async ClipboardOps
+   * slot is the tairitsu-side follow-up if this contract ever widens.
+   *
+   * What this slot CAN do synchronously, it now does: the legacy textarea +
+   * execCommand path reads execCommand's FALSE return as the failure it is
+   * (it used to return true unconditionally, reporting success for writes
+   * that verifiably never landed — the same defect hikari #409 fixed).
+   */
   copyToClipboard(text: string) {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
@@ -411,8 +433,7 @@ export const platformHelpers_exports = {
     document.body.appendChild(ta);
     ta.select();
     try {
-      document.execCommand("copy");
-      return true;
+      return document.execCommand("copy");
     } catch {
       return false;
     } finally {
