@@ -285,6 +285,11 @@ export const platformHelpers_exports = {
     );
   },
 
+  // Mirrors browser-glue platformHelpers.copyToClipboard (keep in sync).
+  // Contract limit: the synchronous bool slot cannot carry the async
+  // write's real result — `true` means "handed to the browser". See the
+  // long form on platformHelpers.copyToClipboard (user direction
+  // 2026-12-01, family copy paths converge).
   copyToClipboard(text: string) {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
@@ -297,8 +302,7 @@ export const platformHelpers_exports = {
     document.body.appendChild(ta);
     ta.select();
     try {
-      document.execCommand("copy");
-      return true;
+      return document.execCommand("copy");
     } catch {
       return false;
     } finally {
