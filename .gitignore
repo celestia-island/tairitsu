@@ -81,3 +81,6 @@ Cargo.lock
 
 # Staging directory used by scripts/sync_wit.py while it swaps a copy tree.
 *.sync-tmp/
+
+# mimosa security-scan state
+.mimosa/
