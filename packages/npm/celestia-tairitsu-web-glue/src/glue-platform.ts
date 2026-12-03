@@ -82,17 +82,42 @@ export const platformHelpers_exports = {
   },
   createResizeObserver(callbackId) {
     const observer = new ResizeObserver((entries) => {
-      if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/resize-observer-callbacks@0.2.0"]) {
-        const entryHandles = entries.map(entry => {
-          if (!globalThis.__resizeObserverEntryHandles) {
-            globalThis.__resizeObserverEntryHandles = new Map();
-            globalThis.__nextResizeObserverEntry = 1n;
-          }
-          const handle = globalThis.__nextResizeObserverEntry++;
-          globalThis.__resizeObserverEntryHandles.set(handle, entry);
-          return handle;
-        });
-        globalThis.__wasmExports["tairitsu-browser:full/resize-observer-callbacks@0.2.0"]?.onResize?.(callbackId, entryHandles);
+      const guest = globalThis.__wasmExports?.["tairitsu-browser:full/resize-observer-callbacks@0.2.0"];
+      const handler = guest?.onResize;
+      if (!handler) return;
+      if (!globalThis.__resizeObserverEntryHandles) {
+        globalThis.__resizeObserverEntryHandles = new Map();
+        globalThis.__nextResizeObserverEntry = 1n;
+      }
+      // WIT declares `on-resize(callback-id, entries: list<resize-entry>)` and
+      // `resize-entry` is a record `{ target: u64, content-rect: dom-rect }`:
+      // the wrapper converts each element field by field, so a `u64` entry
+      // handle in that slot is a TypeError at the wasm boundary (the guest never
+      // hears the resize and the page gets an uncaught error). The entry itself
+      // is still parked in `__resizeObserverEntryHandles` for the
+      // `resize-observer-entry` getters; `target` is minted with
+      // `__storeElement` because that is the table `get-target` reads.
+      const entryValues = entries.map(entry => {
+        const handle = globalThis.__nextResizeObserverEntry++;
+        globalThis.__resizeObserverEntryHandles.set(handle, entry);
+        const rect = entry.contentRect ?? {};
+        return {
+          target: globalThis.__storeElement(entry.target) ?? 0n,
+          contentRect: {
+            x: Number(rect.x ?? 0),
+            y: Number(rect.y ?? 0),
+            width: Number(rect.width ?? 0),
+            height: Number(rect.height ?? 0),
+          },
+        };
+      });
+      // A throwing guest must not escape into the DOM observer loop: one
+      // component bug would otherwise become an unhandled page error on every
+      // resize of every element (same shape as the runtime glue).
+      try {
+        handler(callbackId, entryValues);
+      } catch (error) {
+        console.error("[tairitsu-glue] resize-observer dispatch error:", error);
       }
     });
     return globalThis.__storeElement(observer);
@@ -262,23 +287,39 @@ export const platformHelpers_exports = {
     maximumAge: number,
   ) {
     if (!navigator.geolocation) return;
+    // `on-position-success(callback-id, position: geo-position)` and
+    // `on-position-error(callback-id, error: geo-position-error)` each take ONE
+    // record (`jco types`: `onPositionSuccess(callbackId, position: GeoPosition)`).
+    // The loose `latitude, longitude` / `code, message` arguments this used to
+    // pass made the wrapper read a record off a number — a TypeError at the wasm
+    // boundary on the very first callback. `option<f64>` fields become optional
+    // properties; `accuracy` and `message` are the required ones.
+    const optional = value => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/geolocation-callbacks@0.2.0"]) {
-          globalThis.__wasmExports["tairitsu-browser:full/geolocation-callbacks@0.2.0"]?.onPositionSuccess?.(
-            successCallbackId,
-            pos.coords.latitude,
-            pos.coords.longitude,
-          );
+        const guest = globalThis.__wasmExports?.["tairitsu-browser:full/geolocation-callbacks@0.2.0"];
+        const handler = guest?.onPositionSuccess;
+        const coords = pos.coords ?? {};
+        if (handler) {
+          handler(successCallbackId, {
+            latitude: Number(coords.latitude ?? 0),
+            longitude: Number(coords.longitude ?? 0),
+            altitude: optional(coords.altitude),
+            accuracy: Number(coords.accuracy ?? 0),
+            altitudeAccuracy: optional(coords.altitudeAccuracy),
+            heading: optional(coords.heading),
+            speed: optional(coords.speed),
+          });
         }
       },
       (err) => {
-        if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/geolocation-callbacks@0.2.0"]) {
-          globalThis.__wasmExports["tairitsu-browser:full/geolocation-callbacks@0.2.0"]?.onPositionError?.(
-            errorCallbackId,
-            err.code,
-            err.message,
-          );
+        const guest = globalThis.__wasmExports?.["tairitsu-browser:full/geolocation-callbacks@0.2.0"];
+        const handler = guest?.onPositionError;
+        if (handler) {
+          handler(errorCallbackId, {
+            code: Number(err?.code ?? 0),
+            message: String(err?.message ?? ""),
+          });
         }
       },
       { enableHighAccuracy, timeout, maximumAge },
