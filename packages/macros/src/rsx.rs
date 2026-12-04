@@ -47,7 +47,15 @@ pub enum RsxAttr {
     Onclick(Expr),
     InnerHtml(Expr), // dangerous_inner_html attribute
     Ref(Expr),       // ref_ attribute for element references
-    Other { name: String, value: Expr },
+    /// `key: "id"` — the element's identity for the differ, NOT an HTML
+    /// attribute. It routes to `VElement::key` so that two different
+    /// components rendering the same tag into the same slot are replaced
+    /// instead of being patched into each other (see `diff_element`).
+    Key(Expr),
+    Other {
+        name: String,
+        value: Expr,
+    },
 }
 
 pub enum RsxChild {
@@ -172,6 +180,7 @@ impl Parse for RsxElement {
                             "onclick" => RsxAttr::Onclick(content.parse()?),
                             "dangerous_inner_html" => RsxAttr::InnerHtml(content.parse()?),
                             "ref_" => RsxAttr::Ref(content.parse()?),
+                            "key" => RsxAttr::Key(content.parse()?),
                             _ => RsxAttr::Other {
                                 name,
                                 value: content.parse()?,
@@ -507,6 +516,14 @@ pub fn expand_rsx(element: RsxElement) -> TokenStream2 {
             RsxAttr::Ref(expr) => {
                 ref_attr = Some(expr);
             }
+            RsxAttr::Key(expr) => {
+                // Keys are whatever the author writes: a literal, a format!
+                // or an index (`key: i` in a list, the common React shape).
+                // The element's key is a String, so stringify whatever the
+                // expression evaluates to.
+                let key_code = interpolate_expr(expr);
+                other_attrs.push(quote! { .key((#key_code).to_string()) });
+            }
             RsxAttr::Other { name, value } => {
                 // Only treat on_* as event handlers for known HTML elements
                 if is_known_html {
@@ -744,6 +761,15 @@ fn expand_custom_component(element: RsxElement) -> TokenStream2 {
             RsxAttr::Ref(expr) => {
                 // For custom components, pass ref_ as a prop
                 props_fields.push(quote! { ref_: #expr });
+            }
+            RsxAttr::Key(expr) => {
+                // A key on a custom component is passed through as a prop, the
+                // way React hands it to the element: the component decides what
+                // to do with it (typically by putting it on its root element).
+                // Stringified for the same reason as above: keys are whatever
+                // the author writes.
+                let expr = interpolate_expr(expr);
+                props_fields.push(quote! { key: (#expr).to_string() });
             }
             RsxAttr::Other { name, value } => {
                 // Convert attribute name to Rust field name
