@@ -69,6 +69,10 @@ fn diff_node(old: &VNode, new: &VNode, patches: &mut Vec<Patch>) {
 /// because an element is diffed against a specific old element by the time we
 /// get here (`UpdateChild` recurses with `diff_element` directly); deciding
 /// it is a different node is this function's job.
+///
+/// MUT: element-identity-tag-only (compare the tag alone and
+/// `same_tag_with_different_keys_is_replaced_wholesale` plus
+/// `key_on_one_side_only_is_a_mismatch` go red: 148 pass / 2 fail, measured).
 fn same_element_identity(old: &VElement, new: &VElement) -> bool {
     old.tag == new.tag && old.key == new.key
 }
@@ -395,6 +399,7 @@ mod tests {
     /// them into each other is what made the old node's transitions run into
     /// the new view and the children get diffed by index across two unrelated
     /// trees (one patch per frame, the "fly out / fly in").
+    /// MUT: element-identity-tag-only.
     #[test]
     fn same_tag_with_different_keys_is_replaced_wholesale() {
         let old = VNode::Element(Box::new(VElement::new("div").key("world")));

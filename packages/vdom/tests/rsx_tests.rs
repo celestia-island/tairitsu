@@ -17,6 +17,8 @@ fn test_rsx_simple_element() {
 
 /// `key:` is the element's identity for the differ, not an HTML attribute:
 /// it lands on `VElement::key` and never in `attributes`. Before this it was
+/// MUT: rsx-key-is-identity (route `key:` back to `.apply_attr` and these go
+/// red: the key lands in `attributes`, measured)
 /// emitted as `key="..."` on the DOM node, so keyed diff never ran for rsx
 /// output and two components rendering the same tag into one slot were
 /// patched into each other.
@@ -54,6 +56,7 @@ fn rsx_key_accepts_an_expression() {
 /// `key: i` with a plain index is the common list shape (and what hikari's
 /// InputWrapper writes). Before this it became `key="0"` on the DOM node and
 /// the differ never saw it; it is now the element's identity.
+/// MUT: rsx-key-accepts-index (same mutation as above: `key="0"` on the DOM).
 #[test]
 fn rsx_key_accepts_an_index() {
     let items = ["a", "b"];

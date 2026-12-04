@@ -6,6 +6,8 @@
 // (jco: `requireString`). `navigator.clipboard.writeText` resolves with nothing,
 // so the mirror must hand over the empty string: omitting the value made the
 // wrapper throw inside `.then`, which `.catch` then reported as a rejection —
+// MUT: npm-glue-clipboard-promise-value (revert #186 in src/glue-platform.ts and
+// the two value-shape tests go red: 2 pass / 2 fail, measured)
 // a write that SUCCEEDED reached the component as a failure.
 //
 // The fake guest below mimics the wrapper on that one point: a missing string

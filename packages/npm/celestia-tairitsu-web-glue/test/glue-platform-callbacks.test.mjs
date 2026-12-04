@@ -8,6 +8,8 @@
 // converts those records field by field, so the glue must hand over plain
 // objects in the shape the WIT declares. Passing a `u64` entry handle, or two
 // loose numbers, is a TypeError at the wasm boundary: the component never hears
+// MUT: npm-glue-callbacks-pass-records (revert #185 in src/glue-platform.ts and
+// these five go red: 0 pass / 5 fail, measured)
 // the callback and the page gets an uncaught error on every resize.
 //
 // The module under test is the shipped source file, imported directly (Node
