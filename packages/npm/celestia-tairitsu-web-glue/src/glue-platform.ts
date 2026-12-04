@@ -14,6 +14,20 @@ let _nextTimeoutId = 1;
 let _animationCallbacks = new Map();
 let _nextAnimationId = 1;
 
+/**
+ * One promise id per in-flight promise handed to the component's
+ * `on-promise-resolved` / `on-promise-rejected`. The three promise producers
+ * here used to mint `globalThis.__nextHandle ?? 1` and only increment a counter
+ * that already existed — nothing in this package ever defined it, so until some
+ * other script did, every fetch and every clipboard read/write in flight shared
+ * the id `1` and settled each other's callbacks.
+ */
+function nextPromiseId(): bigint {
+  const id = globalThis.__nextHandle ?? 1n;
+  globalThis.__nextHandle = id + 1n;
+  return id;
+}
+
 export const platformHelpers_exports = {
   innerWidth() {
     return window.innerWidth;
@@ -191,11 +205,16 @@ export const platformHelpers_exports = {
 
   clipboardWriteTextPromise(text: string) {
     if (!navigator.clipboard?.writeText) return 0n;
-    const id = globalThis.__nextHandle ?? 1;
-    if (globalThis.__nextHandle !== undefined) globalThis.__nextHandle++;
+    const id = nextPromiseId();
     navigator.clipboard.writeText(text).then(() => {
       if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]) {
-        globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]?.onPromiseResolved?.(id);
+        // `on-promise-resolved(promise-id, value: string)` — the value is
+        // REQUIRED (jco: `requireString`), and `navigator.clipboard.writeText`
+        // resolves with nothing, so the honest value is the empty string.
+        // Omitting it made the wrapper throw inside `.then`, which `.catch`
+        // then reported as a rejection: a write that SUCCEEDED reached the
+        // component as a failure.
+        globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]?.onPromiseResolved?.(id, "");
       }
     }).catch((err) => {
       if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]) {
@@ -210,8 +229,7 @@ export const platformHelpers_exports = {
 
   clipboardReadTextPromise() {
     if (!navigator.clipboard?.readText) return 0n;
-    const id = globalThis.__nextHandle ?? 1;
-    if (globalThis.__nextHandle !== undefined) globalThis.__nextHandle++;
+    const id = nextPromiseId();
     navigator.clipboard.readText().then((text) => {
       if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]) {
         globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]?.onPromiseResolved?.(id, text);
@@ -228,8 +246,7 @@ export const platformHelpers_exports = {
   },
 
   fetchPromise(url: string, options: string | null) {
-    const id = globalThis.__nextHandle ?? 1;
-    if (globalThis.__nextHandle !== undefined) globalThis.__nextHandle++;
+    const id = nextPromiseId();
     const opts = options ? JSON.parse(options) : undefined;
     fetch(url, opts).then(async (resp) => {
       // 0.5.26 guest onPromiseResolved expects the body text (String);
