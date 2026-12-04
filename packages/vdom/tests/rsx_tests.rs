@@ -51,6 +51,36 @@ fn rsx_key_accepts_an_expression() {
     }
 }
 
+/// `key: i` with a plain index is the common list shape (and what hikari's
+/// InputWrapper writes). Before this it became `key="0"` on the DOM node and
+/// the differ never saw it; it is now the element's identity.
+#[test]
+fn rsx_key_accepts_an_index() {
+    let items = ["a", "b"];
+    let list: Vec<VNode> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| {
+            rsx! {
+                li { key: i, "{item}" }
+            }
+        })
+        .collect();
+    let keys: Vec<Option<String>> = list
+        .iter()
+        .map(|n| match n {
+            VNode::Element(elem) => elem.key.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keys, vec![Some("0".to_string()), Some("1".to_string())]);
+    for n in &list {
+        if let VNode::Element(elem) = n {
+            assert!(!elem.attributes.contains_key("key"));
+        }
+    }
+}
+
 #[test]
 fn test_rsx_element_with_class() {
     let node = rsx! {

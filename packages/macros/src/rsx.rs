@@ -517,8 +517,12 @@ pub fn expand_rsx(element: RsxElement) -> TokenStream2 {
                 ref_attr = Some(expr);
             }
             RsxAttr::Key(expr) => {
+                // Keys are whatever the author writes: a literal, a format!
+                // or an index (`key: i` in a list, the common React shape).
+                // The element's key is a String, so stringify whatever the
+                // expression evaluates to.
                 let key_code = interpolate_expr(expr);
-                other_attrs.push(quote! { .key(#key_code) });
+                other_attrs.push(quote! { .key((#key_code).to_string()) });
             }
             RsxAttr::Other { name, value } => {
                 // Only treat on_* as event handlers for known HTML elements
@@ -762,8 +766,10 @@ fn expand_custom_component(element: RsxElement) -> TokenStream2 {
                 // A key on a custom component is passed through as a prop, the
                 // way React hands it to the element: the component decides what
                 // to do with it (typically by putting it on its root element).
+                // Stringified for the same reason as above: keys are whatever
+                // the author writes.
                 let expr = interpolate_expr(expr);
-                props_fields.push(quote! { key: #expr });
+                props_fields.push(quote! { key: (#expr).to_string() });
             }
             RsxAttr::Other { name, value } => {
                 // Convert attribute name to Rust field name

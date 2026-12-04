@@ -427,9 +427,9 @@ impl VElement {
         self
     }
 
-    /// Set the element's identity for the differ. Accepts anything that
-    /// converts into a `String` so the rsx `key:` attribute can pass its
-    /// interpolated expression straight through.
+    /// Set the element's identity for the differ. `AsRef<str>` takes the
+    /// `String` the rsx `key:` attribute stringifies its expression into as
+    /// well as `&str` callers, so every key form ends up as one identity.
     pub fn key(mut self, key: impl AsRef<str>) -> Self {
         self.key = Some(key.as_ref().to_string());
         self
