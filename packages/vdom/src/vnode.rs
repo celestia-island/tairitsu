@@ -427,8 +427,11 @@ impl VElement {
         self
     }
 
-    pub fn key(mut self, key: &str) -> Self {
-        self.key = Some(key.to_string());
+    /// Set the element's identity for the differ. Accepts anything that
+    /// converts into a `String` so the rsx `key:` attribute can pass its
+    /// interpolated expression straight through.
+    pub fn key(mut self, key: impl AsRef<str>) -> Self {
+        self.key = Some(key.as_ref().to_string());
         self
     }
 

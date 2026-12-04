@@ -48,8 +48,33 @@ fn diff_node(old: &VNode, new: &VNode, patches: &mut Vec<Patch>) {
     }
 }
 
+/// Two elements are the same node only when both their tag AND their key
+/// match (two absent keys count as a match). This is the identity rule React
+/// and Vue 3 apply before any attribute is compared, and it is what keeps
+/// transitions and element state from leaking between unrelated components
+/// that merely render the same tag.
+///
+/// Comparing the tag alone is not enough. Two different components that both
+/// render a `div` into the same slot — a world map and a region list, a
+/// loading placeholder and the loaded table — were treated as "the same node
+/// with new attributes": the old node kept its identity, the new class was
+/// written onto it, and the browser ran the old node's `transition` /
+/// `animation` into the new view. The children were then diffed by index
+/// across two unrelated trees, so each patch landed on the live DOM in its own
+/// frame and the swap looked like the old view falling apart and the new one
+/// growing in. With the key in the identity check a mismatched pair becomes
+/// a single `ReplaceNode`: one frame, a fresh node, nothing carried over.
+///
+/// The key has to participate here rather than only in `diff_children`
+/// because an element is diffed against a specific old element by the time we
+/// get here (`UpdateChild` recurses with `diff_element` directly); deciding
+/// it is a different node is this function's job.
+fn same_element_identity(old: &VElement, new: &VElement) -> bool {
+    old.tag == new.tag && old.key == new.key
+}
+
 fn diff_element(old: &VElement, new: &VElement, patches: &mut Vec<Patch>) {
-    if old.tag != new.tag {
+    if !same_element_identity(old, new) {
         patches.push(Patch::ReplaceNode {
             node: VNode::Element(Box::new(new.clone())),
         });
@@ -57,6 +82,10 @@ fn diff_element(old: &VElement, new: &VElement, patches: &mut Vec<Patch>) {
     }
 
     for (key, value) in &new.attributes {
+        // Identity (tag + key) already matched above; the key is not an attribute.
+        if key == "key" {
+            continue;
+        }
         if let Some(old_value) = old.attributes.get(key) {
             if old_value != value {
                 patches.push(Patch::UpdateAttribute {
@@ -360,6 +389,136 @@ fn longest_increasing_subsequence_set(arr: &[usize]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two different components rendering the same tag into the same slot
+    /// carry different keys: the swap must be a single ReplaceNode. Patching
+    /// them into each other is what made the old node's transitions run into
+    /// the new view and the children get diffed by index across two unrelated
+    /// trees (one patch per frame, the "fly out / fly in").
+    #[test]
+    fn same_tag_with_different_keys_is_replaced_wholesale() {
+        let old = VNode::Element(Box::new(VElement::new("div").key("world")));
+        let new = VNode::Element(Box::new(VElement::new("div").key("region")));
+
+        let patches = diff(Some(&old), &new);
+
+        assert_eq!(patches.len(), 1, "a key mismatch is one ReplaceNode");
+        assert!(matches!(patches[0], Patch::ReplaceNode { .. }));
+    }
+
+    /// The same key on both sides is the same node: it is updated in place
+    /// (attribute patches, no replacement), so a re-render that keeps the key
+    /// keeps its element and its state.
+    #[test]
+    fn same_tag_with_same_key_is_updated_in_place() {
+        let old = VNode::Element(Box::new(
+            VElement::new("div").key("region").attr("class", "old"),
+        ));
+        let new = VNode::Element(Box::new(
+            VElement::new("div").key("region").attr("class", "new"),
+        ));
+
+        let patches = diff(Some(&old), &new);
+
+        assert!(
+            !patches
+                .iter()
+                .any(|p| matches!(p, Patch::ReplaceNode { .. })),
+            "an equal key must not replace the node"
+        );
+        assert!(matches!(patches[0], Patch::UpdateAttribute { .. }));
+    }
+
+    /// Elements without keys keep the previous behaviour: same tag, same node.
+    #[test]
+    fn unkeyed_same_tag_is_still_updated_in_place() {
+        let old = VNode::Element(Box::new(VElement::new("div").attr("class", "old")));
+        let new = VNode::Element(Box::new(VElement::new("div").attr("class", "new")));
+
+        let patches = diff(Some(&old), &new);
+
+        assert!(!patches
+            .iter()
+            .any(|p| matches!(p, Patch::ReplaceNode { .. })));
+    }
+
+    /// A key on only one side is a mismatch: the keyed element is a different
+    /// node from the unkeyed one it replaces.
+    #[test]
+    fn key_on_one_side_only_is_a_mismatch() {
+        let old = VNode::Element(Box::new(VElement::new("div")));
+        let new = VNode::Element(Box::new(VElement::new("div").key("x")));
+
+        let patches = diff(Some(&old), &new);
+        assert!(matches!(patches[0], Patch::ReplaceNode { .. }));
+
+        let old = VNode::Element(Box::new(VElement::new("div").key("x")));
+        let new = VNode::Element(Box::new(VElement::new("div")));
+
+        let patches = diff(Some(&old), &new);
+        assert!(matches!(patches[0], Patch::ReplaceNode { .. }));
+    }
+
+    /// The nested case the map page hits: a root that keeps its identity with
+    /// a child slot that swaps between two keyed subtrees. The root is kept;
+    /// the child is removed and re-inserted (the keyed children path), which
+    /// builds a fresh node — never an in-place patch against the other subtree.
+    #[test]
+    fn keyed_swap_inside_a_stable_parent_replaces_only_the_child() {
+        let old_child = VNode::Element(Box::new(VElement::new("div").key("a")));
+        let new_child = VNode::Element(Box::new(VElement::new("div").key("b")));
+        let old = VNode::Element(Box::new(VElement::new("section").child(old_child)));
+        let new = VNode::Element(Box::new(VElement::new("section").child(new_child)));
+
+        let patches = diff(Some(&old), &new);
+
+        assert!(
+            !patches
+                .iter()
+                .any(|p| matches!(p, Patch::ReplaceNode { .. })),
+            "the parent keeps its identity"
+        );
+        assert!(
+            !patches
+                .iter()
+                .any(|p| matches!(p, Patch::UpdateChild { .. })),
+            "the swapped child must not be patched in place"
+        );
+        let removes = patches
+            .iter()
+            .filter(|p| matches!(p, Patch::RemoveChild { .. }))
+            .count();
+        let inserts = patches
+            .iter()
+            .filter(|p| matches!(p, Patch::InsertChild { .. }))
+            .count();
+        assert_eq!((removes, inserts), (1, 1), "one removal, one insertion");
+    }
+
+    /// The same slot WITHOUT keys is the bug this change guards against at the
+    /// element level: when the parent itself is reached through
+    /// `diff_element` (an `UpdateChild` recursing), two same-tag children with
+    /// different keys must still be replaced rather than patched. That path is
+    /// `same_element_identity`, covered by the tests above; this one pins the
+    /// opposite — equal keys inside a stable parent stay in place.
+    #[test]
+    fn equal_keys_inside_a_stable_parent_are_updated_in_place() {
+        let old_child =
+            VNode::Element(Box::new(VElement::new("div").key("a").attr("class", "old")));
+        let new_child =
+            VNode::Element(Box::new(VElement::new("div").key("a").attr("class", "new")));
+        let old = VNode::Element(Box::new(VElement::new("section").child(old_child)));
+        let new = VNode::Element(Box::new(VElement::new("section").child(new_child)));
+
+        let patches = diff(Some(&old), &new);
+
+        assert!(
+            !patches
+                .iter()
+                .any(|p| matches!(p, Patch::RemoveChild { .. } | Patch::InsertChild { .. })),
+            "an equal key keeps the child node"
+        );
+    }
     use crate::vnode::{Classes, Style, VElement, VText};
 
     #[test]

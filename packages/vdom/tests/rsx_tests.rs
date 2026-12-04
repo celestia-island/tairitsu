@@ -15,6 +15,42 @@ fn test_rsx_simple_element() {
     }
 }
 
+/// `key:` is the element's identity for the differ, not an HTML attribute:
+/// it lands on `VElement::key` and never in `attributes`. Before this it was
+/// emitted as `key="..."` on the DOM node, so keyed diff never ran for rsx
+/// output and two components rendering the same tag into one slot were
+/// patched into each other.
+#[test]
+fn rsx_key_is_the_element_identity_not_an_attribute() {
+    let node = rsx! {
+        div { key: "region", class: "map" }
+    };
+
+    match node {
+        VNode::Element(elem) => {
+            assert_eq!(elem.key.as_deref(), Some("region"));
+            assert!(
+                !elem.attributes.contains_key("key"),
+                "key must not be written to the DOM"
+            );
+            assert_eq!(elem.class.to_string(), "map");
+        }
+        _ => panic!("Expected element node"),
+    }
+}
+
+#[test]
+fn rsx_key_accepts_an_expression() {
+    let id = 7;
+    let node = rsx! {
+        li { key: format!("item-{id}") }
+    };
+    match node {
+        VNode::Element(elem) => assert_eq!(elem.key.as_deref(), Some("item-7")),
+        _ => panic!("Expected element node"),
+    }
+}
+
 #[test]
 fn test_rsx_element_with_class() {
     let node = rsx! {
