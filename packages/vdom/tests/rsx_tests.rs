@@ -15,6 +15,72 @@ fn test_rsx_simple_element() {
     }
 }
 
+/// `key:` is the element's identity for the differ, not an HTML attribute:
+/// it lands on `VElement::key` and never in `attributes`. Before this it was
+/// emitted as `key="..."` on the DOM node, so keyed diff never ran for rsx
+/// output and two components rendering the same tag into one slot were
+/// patched into each other.
+#[test]
+fn rsx_key_is_the_element_identity_not_an_attribute() {
+    let node = rsx! {
+        div { key: "region", class: "map" }
+    };
+
+    match node {
+        VNode::Element(elem) => {
+            assert_eq!(elem.key.as_deref(), Some("region"));
+            assert!(
+                !elem.attributes.contains_key("key"),
+                "key must not be written to the DOM"
+            );
+            assert_eq!(elem.class.to_string(), "map");
+        }
+        _ => panic!("Expected element node"),
+    }
+}
+
+#[test]
+fn rsx_key_accepts_an_expression() {
+    let id = 7;
+    let node = rsx! {
+        li { key: format!("item-{id}") }
+    };
+    match node {
+        VNode::Element(elem) => assert_eq!(elem.key.as_deref(), Some("item-7")),
+        _ => panic!("Expected element node"),
+    }
+}
+
+/// `key: i` with a plain index is the common list shape (and what hikari's
+/// InputWrapper writes). Before this it became `key="0"` on the DOM node and
+/// the differ never saw it; it is now the element's identity.
+#[test]
+fn rsx_key_accepts_an_index() {
+    let items = ["a", "b"];
+    let list: Vec<VNode> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| {
+            rsx! {
+                li { key: i, "{item}" }
+            }
+        })
+        .collect();
+    let keys: Vec<Option<String>> = list
+        .iter()
+        .map(|n| match n {
+            VNode::Element(elem) => elem.key.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keys, vec![Some("0".to_string()), Some("1".to_string())]);
+    for n in &list {
+        if let VNode::Element(elem) = n {
+            assert!(!elem.attributes.contains_key("key"));
+        }
+    }
+}
+
 #[test]
 fn test_rsx_element_with_class() {
     let node = rsx! {
