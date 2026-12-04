@@ -1,7 +1,7 @@
 //! rsx! output tests: what the macro builds for elements, classes, text and
 //! keys. The `key:` tests below pin the element-identity contract that
 //! `diff_element` relies on (a key is the differ's identity, never an HTML
-//! attribute).
+//! attribute). MUT: rsx-key-is-identity.
 
 use tairitsu_macros::rsx;
 use tairitsu_vdom::VNode;
