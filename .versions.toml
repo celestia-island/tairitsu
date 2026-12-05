@@ -34,7 +34,7 @@
 # the glue's line moves on its own source change, and 0.6.0 ships with 0.6.1.
 
 [track]
-cargo = "0.6.1"
+cargo = "0.6.2"
 npm = "0.6.2"
 
 [exempt.npm]
