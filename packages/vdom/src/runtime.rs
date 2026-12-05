@@ -547,6 +547,34 @@ fn render_component(id: ComponentId) {
     }
 }
 
+/// Called by the embedder's applier when a `ReplaceNode` lands on the
+/// component's own root element: every holder of that root (the mount root
+/// the embedder keeps for `apply_patches`, the reconcile root) must follow
+/// the new element, or every later patch is addressed to a detached node.
+///
+/// The hook is the embedder's because the runtime does not know which DOM
+/// node is the root; the embedder passes the raw handle it uses.
+pub fn set_root_replaced_callback(callback: impl Fn(u64) + 'static) {
+    ROOT_REPLACED.with(|c| *c.borrow_mut() = Some(std::rc::Rc::new(callback)));
+}
+
+/// Notify the embedder that a component's root element was replaced.
+/// `new_handle` is the embedder's own handle for the new root.
+pub fn on_root_replaced(new_handle: u64) {
+    let cb = ROOT_REPLACED.with(|c| c.borrow().as_ref().map(std::rc::Rc::clone));
+    if let Some(cb) = cb {
+        cb(new_handle);
+    }
+}
+
+/// The embedder's "the root was replaced" hook.
+type RootReplacedHook = std::rc::Rc<dyn Fn(u64)>;
+
+thread_local! {
+    static ROOT_REPLACED: std::cell::RefCell<Option<RootReplacedHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub fn store_initial_vnode(id: ComponentId, vnode: VNode) {
     RUNTIME.with(|runtime| {
         runtime.borrow_mut().component_vnodes.insert(id, vnode);

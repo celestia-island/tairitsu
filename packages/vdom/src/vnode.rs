@@ -180,6 +180,9 @@ fn push_flattened(children: &mut Vec<VNode>, child: VNode) {
 pub struct VElement {
     pub tag: String,
     pub key: Option<String>,
+    /// Which component macro rendered this element; part of its identity for
+    /// the differ (component_type AND tag AND key).
+    pub component_type: Option<&'static str>,
     pub attributes: HashMap<String, String>,
     pub children: Vec<VNode>,
     pub style: Style,
@@ -196,6 +199,7 @@ impl PartialEq for VElement {
     fn eq(&self, other: &Self) -> bool {
         self.tag == other.tag
             && self.key == other.key
+            && self.component_type == other.component_type
             && self.attributes == other.attributes
             && self.children == other.children
             && self.style == other.style
@@ -247,6 +251,7 @@ impl fmt::Debug for VElement {
         f.debug_struct("VElement")
             .field("tag", &self.tag)
             .field("key", &self.key)
+            .field("component_type", &self.component_type)
             .field("attributes", &self.attributes)
             .field("children", &self.children)
             .field("style", &self.style)
@@ -281,6 +286,7 @@ impl Clone for VElement {
         Self {
             tag: self.tag.clone(),
             key: self.key.clone(),
+            component_type: self.component_type,
             attributes: self.attributes.clone(),
             children: self.children.clone(),
             style: self.style.clone(),
@@ -377,6 +383,7 @@ impl VElement {
         Self {
             tag: tag.to_string(),
             key: None,
+            component_type: None,
             attributes: HashMap::new(),
             children: Vec::new(),
             style: Style::new(),
@@ -988,6 +995,18 @@ pub fn el(tag: &str) -> VElement {
 }
 
 impl VNode {
+    /// Stamp a component's type on the root element this node is, and return
+    /// it. The component macro wraps every component body in this so the
+    /// differ can tell two components that render the same tag apart (see
+    /// VElement::component_type). Fragments, text and dynamic text have no
+    /// single root to stamp and come back unchanged.
+    pub fn with_component_type(mut self, component_type: &'static str) -> Self {
+        if let VNode::Element(elem) = &mut self {
+            elem.component_type = Some(component_type);
+        }
+        self
+    }
+
     /// Creates an empty text node
     pub fn empty() -> Self {
         VNode::Text(VText::new(""))

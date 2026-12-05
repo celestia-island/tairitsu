@@ -4,7 +4,10 @@
 //! with the web platform's DOM manipulation capabilities.
 
 use anyhow::Result;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use tairitsu_vdom::Patch;
 
@@ -69,6 +72,33 @@ pub fn init_runtime(root_element: WitElement) {
         }
     });
 
+    // Follow the root when a ReplaceNode lands on it. root_ref is what every
+    // later patch batch is addressed from; without this it keeps pointing at
+    // the node that was replaced, and every patch after the first root swap is
+    // applied to a detached tree while the document shows nothing.
+    //
+    // The hook fires from inside apply_patches, which holds a borrow on
+    // root_ref for the whole batch, so it must not write root_ref directly:
+    // it parks the new handle in a Cell and the next batch (and the reconcile
+    // guard) pick it up before borrowing.
+    let pending_root: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
+    {
+        let pending: Rc<Cell<Option<u64>>> = Rc::clone(&pending_root);
+        tairitsu_vdom::runtime::set_root_replaced_callback(move |new_handle| {
+            pending.set(Some(new_handle));
+        });
+    }
+    let take_root: Rc<dyn Fn() -> WitElement> = Rc::new({
+        let root_ref = Rc::clone(&root_ref);
+        let pending = Rc::clone(&pending_root);
+        move || -> WitElement {
+            if let Some(h) = pending.take() {
+                *root_ref.borrow_mut() = WitElement::from_raw(h);
+            }
+            root_ref.borrow().clone()
+        }
+    });
+
     // Reconcile guard: after every patch batch, compare the live DOM child
     // count at the mount root against the fresh vnode's expectation. A
     // mismatch means the stored vnode baseline and the DOM drifted apart
@@ -78,14 +108,14 @@ pub fn init_runtime(root_element: WitElement) {
     tairitsu_vdom::runtime::set_reconcile_callback({
         // Only the wasm body reads this; on a native target the binding is
         // unused, so it carries the underscore.
-        let _root_ref_reconcile: Rc<RefCell<WitElement>> = Rc::clone(&root_ref);
+        let take_root_reconcile: Rc<dyn Fn() -> WitElement> = Rc::clone(&take_root);
         move |component_id: tairitsu_vdom::ComponentId,
               expected: usize,
               vnode: tairitsu_vdom::VNode| {
             #[cfg(target_family = "wasm")]
             {
                 use tairitsu_vdom::platform::DomOps;
-                let root = _root_ref_reconcile.borrow();
+                let root = take_root_reconcile();
                 let Ok(platform) = crate::WitPlatform::new() else {
                     return;
                 };
@@ -120,9 +150,9 @@ pub fn init_runtime(root_element: WitElement) {
 
     // Set up the apply_patches callback
     tairitsu_vdom::runtime::set_apply_patches_callback({
-        let root_ref_clone: Rc<RefCell<WitElement>> = Rc::clone(&root_ref);
+        let take_root_apply: Rc<dyn Fn() -> WitElement> = Rc::clone(&take_root);
         move |component_id: tairitsu_vdom::ComponentId, patches: Vec<Patch>| {
-            let root = root_ref_clone.borrow();
+            let root = take_root_apply();
             #[cfg(target_family = "wasm")]
             {
                 if let Ok(platform) = crate::WitPlatform::new() {

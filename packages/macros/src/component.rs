@@ -22,10 +22,32 @@ pub fn expand_component(_attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
+/// The component body as a block expression: evaluates the original body and
+/// stamps the component's type on the root it returns.
+///
+/// rsx inlines a component call into the caller's tree, so without this the
+/// virtual tree has no component boundary at all: two different components
+/// that both render a div into one slot are, as far as the differ can see,
+/// the same node. The wrapper puts "<module_path>::<fn name>" on the single
+/// root element; the differ then treats a different component type as a
+/// different node and replaces it wholesale. A body that returns a fragment
+/// or text has no single root and is returned untouched.
+fn component_block_tokens(input: &ItemFn) -> TokenStream2 {
+    let fn_name = &input.sig.ident;
+    let fn_block = &input.block;
+    let type_name = quote! { concat!(module_path!(), "::", stringify!(#fn_name)) };
+    quote! {
+        {
+            let __component_node: ::tairitsu_vdom::VNode = #fn_block;
+            ::tairitsu_vdom::VNode::with_component_type(__component_node, #type_name)
+        }
+    }
+}
+
 fn expand_component_impl(mut input: ItemFn) -> Result<TokenStream2> {
     let fn_name = &input.sig.ident;
+    let component_block = component_block_tokens(&input);
     let fn_vis = &input.vis;
-    let fn_block = &input.block;
     let fn_return = &input.sig.output;
 
     // Check if the function takes a single Props parameter (e.g., `props: BackgroundProps`)
@@ -205,7 +227,7 @@ fn expand_component_impl(mut input: ItemFn) -> Result<TokenStream2> {
             #[allow(unused_variables)]
             #[allow(clippy::needless_update)]
             #fn_vis fn #fn_name(props: #props_type) #fn_return {
-                #fn_block
+                #component_block
             }
         }
     } else {
@@ -230,7 +252,7 @@ fn expand_component_impl(mut input: ItemFn) -> Result<TokenStream2> {
             #[allow(clippy::needless_update)]
             #fn_vis fn #fn_name(props: #props_name) #fn_return {
                 #(#prop_bindings)*
-                #fn_block
+                #component_block
             }
         }
     };
