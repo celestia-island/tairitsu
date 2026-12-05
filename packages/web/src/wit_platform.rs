@@ -965,6 +965,9 @@ pub mod wasm_impl {
 
     thread_local! {
         static CURRENT_RENDER_COMPONENT: RefCell<Option<tairitsu_vdom::ComponentId>> = RefCell::new(None);
+        /// The root handle the current apply batch is addressed from, so a
+        /// ReplaceNode can tell whether it replaced the root itself.
+        pub(super) static CURRENT_ROOT: RefCell<Option<u64>> = RefCell::new(None);
     }
 
     pub fn with_render_component<T>(id: tairitsu_vdom::ComponentId, f: impl FnOnce() -> T) -> T {
@@ -3142,6 +3145,22 @@ pub mod wasm_impl {
         parent: &WitElement,
         patches: &[tairitsu_vdom::Patch],
     ) -> Result<()> {
+        // The root this batch is addressed from. Only this top-level entry
+        // records it: an UpdateChild recurses into the inner body below for
+        // its own parent, and if that overwrote the record, a ReplaceNode on
+        // an inner child would be mistaken for a root replacement and the
+        // embedder's root would be pointed at a grandchild.
+        crate::wit_platform::wasm_impl::CURRENT_ROOT
+            .with(|r| *r.borrow_mut() = Some(parent.as_raw()));
+        apply_patch_list_inner(platform, parent, patches)
+    }
+
+    /// The recursive body of [`apply_patch_list`]; it never re-records the root.
+    fn apply_patch_list_inner(
+        platform: &WitPlatform,
+        parent: &WitElement,
+        patches: &[tairitsu_vdom::Patch],
+    ) -> Result<()> {
         for position in super::patch_apply_order(patches) {
             apply_patch(platform, parent, &patches[position])?;
         }
@@ -3222,6 +3241,15 @@ pub mod wasm_impl {
                         element.as_raw(),
                     );
                     tairitsu_vdom::runtime::on_element_removed(element.as_raw());
+                    // If the node just replaced was the component's own root,
+                    // every holder of that root must follow the new element.
+                    let was_root = crate::wit_platform::wasm_impl::CURRENT_ROOT
+                        .with(|r| r.borrow().is_some_and(|h| h == element.as_raw()));
+                    if was_root {
+                        crate::wit_platform::wasm_impl::CURRENT_ROOT
+                            .with(|r| *r.borrow_mut() = Some(new_element.as_raw()));
+                        tairitsu_vdom::runtime::on_root_replaced(new_element.as_raw());
+                    }
                     settle_changed_children(platform, &parent);
                     return Ok(());
                 }
@@ -3290,8 +3318,9 @@ pub mod wasm_impl {
                 let child = get_child_at(element, *index)?;
                 if let Some(child_element) = child {
                     // Apply the nested patches to the child — sibling list,
-                    // same two-pass index discipline as the root batch.
-                    apply_patch_list(platform, &child_element, child_patches)?;
+                    // same two-pass index discipline as the root batch. An
+                    // inner batch: it must not re-record the root.
+                    apply_patch_list_inner(platform, &child_element, child_patches)?;
                 }
             }
 

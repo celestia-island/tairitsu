@@ -48,11 +48,14 @@ fn diff_node(old: &VNode, new: &VNode, patches: &mut Vec<Patch>) {
     }
 }
 
-/// Two elements are the same node only when both their tag AND their key
-/// match (two absent keys count as a match). This is the identity rule React
-/// and Vue 3 apply before any attribute is compared, and it is what keeps
-/// transitions and element state from leaking between unrelated components
-/// that merely render the same tag.
+/// Two elements are the same node only when their component type, tag AND
+/// key all match (two absent keys or two absent component types count as a
+/// match). This is the identity rule React and Vue 3 apply before any
+/// attribute is compared, and it is what keeps transitions and element state
+/// from leaking between unrelated components that merely render the same tag.
+/// The component type is stamped on a component's root by the component macro,
+/// so two different components are told apart even when neither carries a key
+/// and their markup is byte-identical (tests/component_identity_tests.rs).
 ///
 /// Comparing the tag alone is not enough. Two different components that both
 /// render a `div` into the same slot — a world map and a region list, a
@@ -74,7 +77,10 @@ fn diff_node(old: &VNode, new: &VNode, patches: &mut Vec<Patch>) {
 /// `same_tag_with_different_keys_is_replaced_wholesale` plus
 /// `key_on_one_side_only_is_a_mismatch` go red: 148 pass / 2 fail, measured).
 fn same_element_identity(old: &VElement, new: &VElement) -> bool {
-    old.tag == new.tag && old.key == new.key
+    // The component type comes first because it is the strongest fact: when
+    // two different components render into one slot, nothing else about the
+    // two trees is comparable, so they are replaced whatever tag and key say.
+    old.component_type == new.component_type && old.tag == new.tag && old.key == new.key
 }
 
 fn diff_element(old: &VElement, new: &VElement, patches: &mut Vec<Patch>) {
