@@ -22,10 +22,39 @@ impl<T> std::fmt::Debug for StateSetter<T> {
     }
 }
 
+/// Declare a piece of component state, kept for the component's lifetime.
+///
+/// Inside a component render (`with_component` / `render_component`) the state
+/// lives in a hook slot identified by the render-scoped hook cursor, so two
+/// `use_state` calls in one component get two independent cells, each keeping
+/// its value across re-renders.
+///
+/// Hooks must be called **unconditionally and in the same order on every
+/// render** (React's rule of hooks): the cursor — not the call site's name —
+/// is the slot identity, so a conditional or early-returned `use_state` shifts
+/// every later hook into its neighbour's slot (wrong values, or a downcast
+/// panic when the types differ).
+///
+/// Outside a component there is no cursor to key on; the state then falls back
+/// to a fresh empty component and a single fixed slot, as before.
 pub fn use_state<T: Clone + Default + 'static>(initial: T) -> (Rc<RefCell<T>>, StateSetter<T>) {
-    let component_id =
-        runtime::active_component_id().unwrap_or_else(|| runtime::use_component(VNode::empty));
-    let state = runtime::hook_slot(component_id, "use_state", || Rc::new(RefCell::new(initial)));
+    let Some(component_id) = runtime::active_component_id() else {
+        // No active component: keep the historical path byte for byte — a
+        // fresh empty component and the one fixed slot every call shares.
+        let component_id = runtime::use_component(VNode::empty);
+        let state =
+            runtime::hook_slot(component_id, "use_state", || Rc::new(RefCell::new(initial)));
+        return (
+            Rc::clone(&state),
+            StateSetter {
+                inner: state,
+                component_id,
+            },
+        );
+    };
+
+    let key = format!("hook#{}", runtime::next_hook_index());
+    let state = runtime::hook_slot(component_id, &key, || Rc::new(RefCell::new(initial)));
     let setter = StateSetter {
         inner: Rc::clone(&state),
         component_id,
@@ -56,5 +85,87 @@ mod tests {
 
         set_state.set(42);
         assert_eq!(*_state.borrow(), 42);
+    }
+
+    #[test]
+    fn two_use_state_of_different_types_in_one_component_do_not_panic() {
+        let id = runtime::use_component(VNode::empty);
+
+        // Before the cursor, both calls shared the literal key "use_state",
+        // so the second `hook_slot` downcast into the first one's type and
+        // panicked.
+        runtime::with_component(id, || {
+            let (count, set_count) = use_state(0u32);
+            let (label, set_label) = use_state(String::new());
+
+            set_count.set(7);
+            set_label.set("seven".to_string());
+
+            assert_eq!(*count.borrow(), 7);
+            assert_eq!(*label.borrow(), "seven".to_string());
+        });
+    }
+
+    #[test]
+    fn two_use_state_of_same_type_are_independent() {
+        let id = runtime::use_component(VNode::empty);
+
+        runtime::with_component(id, || {
+            let (first, set_first) = use_state(1u32);
+            let (second, set_second) = use_state(2u32);
+
+            assert_eq!(*first.borrow(), 1);
+            assert_eq!(*second.borrow(), 2);
+
+            // With one shared slot these two handles alias the same cell.
+            set_first.set(10);
+            assert_eq!(*first.borrow(), 10);
+            assert_eq!(*second.borrow(), 2, "second cell must not see the write");
+
+            set_second.set(20);
+            assert_eq!(*first.borrow(), 10);
+            assert_eq!(*second.borrow(), 20);
+        });
+    }
+
+    #[test]
+    fn use_state_keeps_its_slot_across_renders_of_the_same_component() {
+        let id = runtime::use_component(VNode::empty);
+
+        runtime::with_component(id, || {
+            let (value, setter) = use_state(0u32);
+            assert_eq!(*value.borrow(), 0, "first render starts from `initial`");
+            setter.set(1);
+            assert_eq!(
+                *value.borrow(),
+                1,
+                "the setter and the handle must share one cell"
+            );
+        });
+
+        let seen = runtime::with_component(id, || *use_state(0u32).0.borrow());
+
+        assert_eq!(seen, 1, "second render must read the slot's current value");
+    }
+
+    #[test]
+    fn two_instances_of_the_same_render_fn_have_independent_hook_slots() {
+        fn render() -> u32 {
+            *use_state(0u32).0.borrow()
+        }
+
+        let first = runtime::use_component(VNode::empty);
+        let second = runtime::use_component(VNode::empty);
+
+        runtime::with_component(first, || {
+            let (_value, setter) = use_state(0u32);
+            setter.set(42);
+        });
+
+        let seen_first = runtime::with_component(first, render);
+        let seen_second = runtime::with_component(second, render);
+
+        assert_eq!(seen_first, 42, "first instance keeps its own slot");
+        assert_eq!(seen_second, 0, "second instance must not read the first's");
     }
 }

@@ -38,6 +38,10 @@ thread_local! {
 /// Retrieve or initialize a hook slot for the given component and key.
 /// Returns a clone of the stored value if present, otherwise stores and
 /// returns the result of `init_fn`.
+///
+/// The key is the slot's identity. Hooks that want one slot per call site
+/// should key their slot on [`next_hook_index`] rather than on the hook's
+/// name — see the ordering rule on that function.
 pub fn hook_slot<T: Clone + 'static>(
     component_id: ComponentId,
     key: &str,
@@ -56,17 +60,27 @@ pub fn hook_slot<T: Clone + 'static>(
 }
 
 /// Clear all hook slots for a component (called during cleanup).
+///
+/// Also drops the component's hook cursor: a component whose slots are gone
+/// must not inherit a stale position, or a later render of a re-registered id
+/// would start numbering its hooks from the middle.
 pub fn clear_hook_slots(component_id: ComponentId) {
     HOOK_SLOT.with(|slots| {
         slots
             .borrow_mut()
             .retain(|(cid, _), _| *cid != component_id);
     });
+    let _ = RUNTIME.try_with(|runtime| {
+        runtime.borrow_mut().hook_cursors.remove(&component_id);
+    });
 }
 
 /// Reset the hook slot counter (useful for testing).
 pub fn reset_hook_slots() {
     HOOK_SLOT.with(|slots| slots.borrow_mut().clear());
+    let _ = RUNTIME.try_with(|runtime| {
+        runtime.borrow_mut().hook_cursors.clear();
+    });
 }
 
 /// Inner state of the reactive runtime
@@ -89,6 +103,11 @@ struct RuntimeInner {
     raf_id: Option<u32>,
     effect_handles: HashMap<ComponentId, Vec<EffectHandle>>,
     element_to_component: HashMap<u64, ComponentId>,
+    /// Per-component hook cursor: how many hooks have run so far in the
+    /// current render of that component. Reset at the start of every render,
+    /// so the n-th hook call of a render is always slot `n` (see
+    /// [`next_hook_index`]).
+    hook_cursors: HashMap<ComponentId, usize>,
 }
 
 impl RuntimeInner {
@@ -108,6 +127,7 @@ impl RuntimeInner {
             raf_id: None,
             effect_handles: HashMap::new(),
             element_to_component: HashMap::new(),
+            hook_cursors: HashMap::new(),
         }
     }
 }
@@ -328,15 +348,37 @@ fn booking_is_overdue() -> bool {
 }
 
 /// Set the active component for dependency tracking.
+///
+/// The component's hook cursor starts at 0 inside `f` — whatever the
+/// enclosing scope had used of this component's slots does not leak in — and
+/// afterwards the cursor sits where `f` left it. Nesting is therefore safe
+/// both ways: a component rendered from inside another component's render
+/// numbers its hooks from 0, and a component re-entered later in the same
+/// outer render picks up its own numbering where the child stopped instead of
+/// re-addressing slots that are already taken.
 pub fn with_component<T>(id: ComponentId, f: impl FnOnce() -> T) -> T {
     RUNTIME.with(|runtime| {
         let mut rt = runtime.borrow_mut();
         let prev = rt.active_component;
+        // Entering starts this component's numbering at 0; on the way out its
+        // slot cursor holds the position `f` actually reached in this
+        // component's slots, and that is what the enclosing scope keeps. That
+        // matters when one component re-enters another: inner (inside outer)
+        // and outer (re-entered from inside inner) draw their slots from the
+        // same per-component cursor, so a child's numbering routinely lands
+        // above the parent's. Restoring whatever the parent had when it
+        // entered would hand the parent slots the child already took.
+        let prev_cursor = rt.hook_cursors.get(&id).copied();
+        rt.hook_cursors.insert(id, 0);
         rt.active_component = Some(id);
         drop(rt);
         let result = f();
         RUNTIME.with(|runtime| {
-            runtime.borrow_mut().active_component = prev;
+            let mut rt = runtime.borrow_mut();
+            rt.active_component = prev;
+            if prev_cursor.is_none() && rt.hook_cursors.get(&id) == Some(&0) {
+                rt.hook_cursors.remove(&id);
+            }
         });
         result
     })
@@ -345,6 +387,34 @@ pub fn with_component<T>(id: ComponentId, f: impl FnOnce() -> T) -> T {
 /// Get the ID of the currently active component, if any.
 pub fn active_component_id() -> Option<ComponentId> {
     RUNTIME.with(|runtime| runtime.borrow().active_component)
+}
+
+/// Reserve the next hook slot index for the currently active component.
+///
+/// Returns 0 when no component is active (so callers must not treat the value
+/// as a slot identity outside a render), otherwise the cursor's current value,
+/// which the cursor then advances past.
+///
+/// # Ordering contract
+///
+/// Hooks must be called **unconditionally and in the same order on every
+/// render** (the React rule). The cursor — not the hook's name — is the slot
+/// identity: the first `use_state` of a render is always slot `hook#0`, the
+/// second is `hook#1`. Calling a hook conditionally, or returning early before
+/// the later hooks run, shifts the numbering and makes the following hooks
+/// read the slots of their neighbours (values of the wrong phase, and a
+/// downcast panic when the neighbour's type differs).
+pub fn next_hook_index() -> usize {
+    RUNTIME.with(|runtime| {
+        let mut rt = runtime.borrow_mut();
+        let Some(id) = rt.active_component else {
+            return 0;
+        };
+        let cursor = rt.hook_cursors.entry(id).or_insert(0);
+        let index = *cursor;
+        *cursor = index.wrapping_add(1);
+        index
+    })
 }
 
 /// Track a signal dependency for the current component.
@@ -476,6 +546,11 @@ fn render_component(id: ComponentId) {
         let prev = rt.active_component;
         rt.active_component = Some(id);
         let _ = prev;
+
+        // A render starts at hook 0: the cursor is the slot identity, so it
+        // must not carry over the previous render's final position (see
+        // `next_hook_index`).
+        rt.hook_cursors.insert(id, 0);
 
         // Stop previous render's effect handles so they don't accumulate.
         if let Some(handles) = rt.effect_handles.remove(&id) {
@@ -1046,5 +1121,87 @@ mod tests {
             assert_eq!(rt.element_to_component.get(&401), None);
             assert!(!rt.render_functions.contains_key(&id));
         });
+    }
+
+    fn cursor_of(id: ComponentId) -> Option<usize> {
+        RUNTIME.with(|runtime| runtime.borrow().hook_cursors.get(&id).copied())
+    }
+
+    #[test]
+    fn test_next_hook_index_without_active_component_is_zero() {
+        assert_eq!(active_component_id(), None);
+        assert_eq!(next_hook_index(), 0);
+        assert_eq!(next_hook_index(), 0, "no component, no cursor to advance");
+    }
+
+    #[test]
+    fn next_hook_index_resets_each_render() {
+        let id = use_component(|| VNode::Text(crate::vnode::VText::new("test")));
+
+        let first = with_component(id, || {
+            let indices = vec![next_hook_index(), next_hook_index(), next_hook_index()];
+            indices
+        });
+        assert_eq!(first, vec![0, 1, 2]);
+
+        // A second entry must start over instead of continuing at 3.
+        let second = with_component(id, || vec![next_hook_index(), next_hook_index()]);
+        assert_eq!(second, vec![0, 1]);
+    }
+
+    #[test]
+    fn with_component_restores_the_outer_cursor() {
+        let outer = use_component(|| VNode::Text(crate::vnode::VText::new("outer")));
+        let inner = use_component(|| VNode::Text(crate::vnode::VText::new("inner")));
+
+        let before = with_component(outer, || {
+            let first = next_hook_index();
+            with_component(inner, || {
+                next_hook_index();
+                next_hook_index();
+            });
+            let second = next_hook_index();
+            (first, second)
+        });
+
+        assert_eq!(before.0, 0, "the outer component numbers from 0");
+        assert_eq!(
+            before.1, 1,
+            "the outer component's own numbering continues after the nested render"
+        );
+        assert_eq!(cursor_of(outer), Some(2));
+        assert_eq!(cursor_of(inner), Some(2));
+    }
+
+    #[test]
+    fn test_clear_hook_slots_drops_the_component_cursor() {
+        let id = use_component(|| VNode::Text(crate::vnode::VText::new("test")));
+
+        with_component(id, || {
+            next_hook_index();
+        });
+        assert_eq!(cursor_of(id), Some(1));
+
+        clear_hook_slots(id);
+        assert_eq!(cursor_of(id), None);
+    }
+
+    #[test]
+    fn test_reset_hook_slots_clears_every_cursor() {
+        let a = use_component(|| VNode::Text(crate::vnode::VText::new("a")));
+        let b = use_component(|| VNode::Text(crate::vnode::VText::new("b")));
+
+        with_component(a, || {
+            next_hook_index();
+        });
+        with_component(b, || {
+            next_hook_index();
+        });
+        assert_eq!(cursor_of(a), Some(1));
+        assert_eq!(cursor_of(b), Some(1));
+
+        reset_hook_slots();
+        assert_eq!(cursor_of(a), None);
+        assert_eq!(cursor_of(b), None);
     }
 }
