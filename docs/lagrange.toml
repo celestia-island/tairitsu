@@ -1,5 +1,6 @@
 [site]
 title = "Tairitsu"
+logo = "https://celestia.world/logos/tairitsu.webp"
 description = "Core WASM Component Model runtime — Container, Registry, WIT binding, RON/Binary interop"
 
 cname = "tairitsu.docs.celestia.world"
