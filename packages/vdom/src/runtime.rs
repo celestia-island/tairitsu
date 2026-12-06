@@ -349,36 +349,39 @@ fn booking_is_overdue() -> bool {
 
 /// Set the active component for dependency tracking.
 ///
-/// The component's hook cursor starts at 0 inside `f` — whatever the
-/// enclosing scope had used of this component's slots does not leak in — and
-/// afterwards the cursor sits where `f` left it. Nesting is therefore safe
-/// both ways: a component rendered from inside another component's render
-/// numbers its hooks from 0, and a component re-entered later in the same
-/// outer render picks up its own numbering where the child stopped instead of
-/// re-addressing slots that are already taken.
+/// # Hook cursor
+///
+/// The cursor is kept **per component id**. Entering always resets this
+/// component's cursor to 0, so a component rendered from inside another
+/// component's body numbers its hooks from `#0` and never consumes the
+/// enclosing component's numbering. Leaving changes nothing: the cursor holds
+/// the position `f` reached, and a different component's entry and exit never
+/// touch this component's cursor.
+///
+/// The same id must therefore not be entered while it is already active.
+/// Synchronous same-id re-entry means a component is rendering itself inside
+/// its own render: the inner call would reset the cursor while the outer frame
+/// is still numbering, and the outer frame's later hooks would collide with
+/// the inner ones. It panics instead of silently mixing slots.
 pub fn with_component<T>(id: ComponentId, f: impl FnOnce() -> T) -> T {
     RUNTIME.with(|runtime| {
         let mut rt = runtime.borrow_mut();
         let prev = rt.active_component;
-        // Entering starts this component's numbering at 0; on the way out its
-        // slot cursor holds the position `f` actually reached in this
-        // component's slots, and that is what the enclosing scope keeps. That
-        // matters when one component re-enters another: inner (inside outer)
-        // and outer (re-entered from inside inner) draw their slots from the
-        // same per-component cursor, so a child's numbering routinely lands
-        // above the parent's. Restoring whatever the parent had when it
-        // entered would hand the parent slots the child already took.
-        let prev_cursor = rt.hook_cursors.get(&id).copied();
-        rt.hook_cursors.insert(id, 0);
+        if prev == Some(id) { // MUT-5: the synchronous same-id re-entry guard
+            panic!(
+                "with_component: component {id} re-entered its own render — a component must not render itself synchronously"
+            );
+        }
+        // Entering starts this component's numbering at 0. Nothing is restored
+        // on the way out: the cursor stays where `f` left it, and it is per
+        // id, so it is invisible to whichever component was active around this
+        // call.
+        rt.hook_cursors.insert(id, 0); // MUT-2: the per-entry cursor reset
         rt.active_component = Some(id);
         drop(rt);
         let result = f();
         RUNTIME.with(|runtime| {
-            let mut rt = runtime.borrow_mut();
-            rt.active_component = prev;
-            if prev_cursor.is_none() && rt.hook_cursors.get(&id) == Some(&0) {
-                rt.hook_cursors.remove(&id);
-            }
+            runtime.borrow_mut().active_component = prev;
         });
         result
     })
@@ -410,7 +413,7 @@ pub fn next_hook_index() -> usize {
         let Some(id) = rt.active_component else {
             return 0;
         };
-        let cursor = rt.hook_cursors.entry(id).or_insert(0);
+        let cursor = rt.hook_cursors.entry(id).or_insert(0); // MUT-3: the advance
         let index = *cursor;
         *cursor = index.wrapping_add(1);
         index
@@ -549,7 +552,7 @@ fn render_component(id: ComponentId) {
 
         // A render starts at hook 0: the cursor is the slot identity, so it
         // must not carry over the previous render's final position (see
-        // `next_hook_index`).
+        // `next_hook_index`). MUT-1 removes this line.
         rt.hook_cursors.insert(id, 0);
 
         // Stop previous render's effect handles so they don't accumulate.
@@ -1150,27 +1153,46 @@ mod tests {
     }
 
     #[test]
-    fn with_component_restores_the_outer_cursor() {
+    fn with_component_keeps_the_outer_numbering_across_a_nested_render() {
         let outer = use_component(|| VNode::Text(crate::vnode::VText::new("outer")));
         let inner = use_component(|| VNode::Text(crate::vnode::VText::new("inner")));
 
-        let before = with_component(outer, || {
+        let seen = with_component(outer, || {
             let first = next_hook_index();
-            with_component(inner, || {
-                next_hook_index();
-                next_hook_index();
-            });
+            // The nested component has its own cursor: it numbers from #0 and
+            // must not consume the outer component's numbering.
+            let nested = with_component(inner, || (next_hook_index(), next_hook_index()));
             let second = next_hook_index();
-            (first, second)
+            (first, nested, second)
         });
 
-        assert_eq!(before.0, 0, "the outer component numbers from 0");
+        assert_eq!(seen.0, 0, "the outer component numbers from 0");
         assert_eq!(
-            before.1, 1,
-            "the outer component's own numbering continues after the nested render"
+            seen.1,
+            (0, 1),
+            "the nested component's cursor starts at 0 again"
+        );
+        assert_eq!(
+            seen.2, 1,
+            "the outer component continues its own numbering after the nested render"
         );
         assert_eq!(cursor_of(outer), Some(2));
         assert_eq!(cursor_of(inner), Some(2));
+    }
+
+    #[test]
+    #[should_panic(expected = "re-entered its own render")]
+    fn with_component_rejects_synchronous_same_id_re_entry() {
+        let id = use_component(|| VNode::Text(crate::vnode::VText::new("recursive")));
+
+        with_component(id, || {
+            next_hook_index();
+            // A component rendering itself inside its own render: the inner
+            // call would reset the cursor to 0 while the outer frame is still
+            // numbering, so the outer frame's later hooks would collide with
+            // the inner ones. It must fail loudly instead of mixing slots.
+            with_component(id, next_hook_index);
+        });
     }
 
     #[test]
