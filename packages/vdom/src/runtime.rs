@@ -1350,6 +1350,38 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "render_component: component")]
+    fn render_component_rejects_synchronous_same_id_re_entry() {
+        // MUT-6: the `if prev == Some(id) { panic!(…) }` guard in
+        // `render_component`. Delete it and this test stops panicking: the
+        // inner render resets the cursor to 0 while the outer frame is still
+        // numbering, so the two frames' hooks mix slots.
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let slot: Rc<Cell<Option<ComponentId>>> = Rc::new(Cell::new(None));
+        let depth: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+        let slot_render = Rc::clone(&slot);
+        let depth_render = Rc::clone(&depth);
+
+        let id = use_component(move || {
+            if let Some(me) = slot_render.get() {
+                // Re-enter our own render synchronously, exactly once: the
+                // depth latch keeps the no-guard variant from recursing
+                // forever (a stack overflow would abort instead of failing
+                // the assertion).
+                if depth_render.replace(depth_render.get() + 1) == 0 {
+                    render_component(me);
+                }
+            }
+            VNode::empty()
+        });
+
+        slot.set(Some(id));
+        render_component(id);
+    }
+
+    #[test]
     fn test_clear_hook_slots_drops_the_component_cursor() {
         let id = use_component(|| VNode::Text(crate::vnode::VText::new("test")));
 
