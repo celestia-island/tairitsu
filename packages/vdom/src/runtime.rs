@@ -356,13 +356,21 @@ fn booking_is_overdue() -> bool {
 /// component's body numbers its hooks from `#0` and never consumes the
 /// enclosing component's numbering. Leaving changes nothing: the cursor holds
 /// the position `f` reached, and a different component's entry and exit never
-/// touch this component's cursor.
+/// touch this component's cursor — which is why the enclosing scope keeps its
+/// own numbering across a nested render instead of restoring an outer
+/// position that the nested component's hooks would then collide with.
 ///
 /// The same id must therefore not be entered while it is already active.
 /// Synchronous same-id re-entry means a component is rendering itself inside
 /// its own render: the inner call would reset the cursor while the outer frame
-/// is still numbering, and the outer frame's later hooks would collide with
-/// the inner ones. It panics instead of silently mixing slots.
+/// is still numbering, so the two frames share one slot space — same-typed
+/// hooks silently alias each other's state and differently-typed ones panic on
+/// the slot downcast. It panics up front instead. Genuine recursive rendering
+/// needs a `(id, depth)` cursor (or a host-side mechanism) and is a follow-up,
+/// not something this cursor supports.
+///
+/// Both this function and [`render_component`](fn@render_component) save and
+/// restore the enclosing active component.
 pub fn with_component<T>(id: ComponentId, f: impl FnOnce() -> T) -> T {
     RUNTIME.with(|runtime| {
         let mut rt = runtime.borrow_mut();
@@ -527,12 +535,24 @@ pub fn flush_render() {
 /// Carefully structured to avoid holding `borrow_mut()` across user code
 /// (the render function / apply-patches callback) which may trigger signal
 /// writes that call `notify_signal` → `borrow()`.
+///
+/// Like [`with_component`], this saves the enclosing active component and
+/// restores it afterwards, and it rejects synchronous same-id re-entry. A
+/// top-level render (the usual case: `flush_render` from an event handler) has
+/// no enclosing component, so the restore is a no-op there; a render started
+/// *from inside another component's render* returns to that component instead
+/// of dropping to `None`, which would send the parent's later hooks down the
+/// no-active-component fallback (a fresh empty component plus the literal slot
+/// key) and bypass the parent's cursor.
 fn render_component(id: ComponentId) {
     // Phase 1: extract what we need while borrowed, then release.
     struct Extracted {
         render_fn: RenderFn,
         old_vnode: Option<VNode>,
         apply_patches_cb: Option<ApplyPatchesCallback>,
+        /// The component that was active before this render started; restored
+        /// in Phase 5 (see the function doc).
+        previous_component: Option<ComponentId>,
     }
 
     let extracted: Option<Extracted> = RUNTIME.with(|runtime| {
@@ -547,8 +567,12 @@ fn render_component(id: ComponentId) {
         };
 
         let prev = rt.active_component;
+        if prev == Some(id) { // MUT-6: synchronous same-id re-entry guard
+            panic!(
+                "render_component: component {id} re-entered its own render — a component must not render itself synchronously"
+            );
+        }
         rt.active_component = Some(id);
-        let _ = prev;
 
         // A render starts at hook 0: the cursor is the slot identity, so it
         // must not carry over the previous render's final position (see
@@ -569,6 +593,7 @@ fn render_component(id: ComponentId) {
             render_fn,
             old_vnode,
             apply_patches_cb,
+            previous_component: prev,
         })
     });
 
@@ -615,8 +640,10 @@ fn render_component(id: ComponentId) {
     // runtime borrow and OUTSIDE the apply-patches callback borrow: the
     // repair re-renders the subtree directly, it does not recurse into
     // render_component, so no guard recursion is possible.
+    // MUT-7: restoring the enclosing component here is what keeps a nested
+    // render's parent on its own cursor.
     RUNTIME.with(|runtime| {
-        runtime.borrow_mut().active_component = None;
+        runtime.borrow_mut().active_component = ext.previous_component;
     });
     let reconcile = RUNTIME.with(|runtime| runtime.borrow().reconcile_callback.clone());
     if let Some(cb) = reconcile {
@@ -1128,6 +1155,133 @@ mod tests {
 
     fn cursor_of(id: ComponentId) -> Option<usize> {
         RUNTIME.with(|runtime| runtime.borrow().hook_cursors.get(&id).copied())
+    }
+
+    type SlotCell<T> = std::rc::Rc<std::cell::RefCell<T>>;
+
+    thread_local! {
+        /// `true` until the first render takes it: only the first render stores
+        /// its first slot cell in `YIELD`.
+        static FIRST_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// The first render leaves its `hook#0` cell here so the test can write
+        /// through the exact `RefCell` the next render will read back.
+        static YIELD: std::cell::RefCell<Option<SlotCell<u32>>> = const { std::cell::RefCell::new(None) };
+        static RECORD: std::cell::RefCell<Vec<(u32, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A `use_state`-shaped slot read for the cursor tests: the slot key is the
+    /// hook cursor, so the *n*-th hook of a render is always this component's
+    /// `hook#n`. `init` runs only when the slot does not exist yet.
+    fn slot_with<T: Clone + 'static>(id: ComponentId, init: impl FnOnce() -> T) -> SlotCell<T> {
+        let key = format!("hook#{}", next_hook_index());
+        hook_slot(id, &key, move || {
+            std::rc::Rc::new(std::cell::RefCell::new(init()))
+        })
+    }
+
+    /// `render_component` must hand the enclosing component back when it
+    /// returns, and must reject rendering the component that is already active.
+    ///
+    /// Phase 5 used to force `active_component = None`. A render started from
+    /// inside another component's body then left the parent inactive, and the
+    /// parent's later `use_state`/`use_signal` fell into the no-active-component
+    /// fallback (fresh empty component + literal slot key) instead of reading
+    /// the parent's own cursor.
+    #[test]
+    fn render_component_restores_the_enclosing_component() {
+        let child_id: std::rc::Rc<std::cell::Cell<Option<ComponentId>>> =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let child_for_render = std::rc::Rc::clone(&child_id);
+        let child = use_component(move || {
+            let id = child_for_render.get().expect("the child id is known");
+            let _slot = slot_with(id, || 0u32);
+            VNode::empty()
+        });
+        child_id.set(Some(child));
+        set_apply_patches_callback(|_, _| {});
+
+        let parent = use_component(VNode::empty);
+        let (outer_before, inner_seen, outer_after) = with_component(parent, || {
+            let before = (next_hook_index(), active_component_id());
+            // The real flush path has no nested caller today, so drive the
+            // nesting the way an in-body render would: mark the child dirty
+            // while the parent is active, then drain it.
+            mark_dirty(child);
+            let seen = (
+                active_component_id(),
+                RUNTIME.with(|r| r.borrow().hook_cursors.get(&child).copied()),
+            );
+            let after = (next_hook_index(), active_component_id());
+            (before, seen, after)
+        });
+
+        assert_eq!(outer_before, (0, Some(parent)), "the parent is active");
+        assert_eq!(
+            inner_seen,
+            (Some(parent), Some(1)),
+            "the child's render must come back to the parent (MUT-7 target)"
+        );
+        assert_eq!(
+            outer_after,
+            (1, Some(parent)),
+            "the parent keeps numbering on its own cursor"
+        );
+    }
+
+    #[test]
+    fn render_component_resets_the_cursor_between_passes() {
+        let id_slot: std::rc::Rc<std::cell::Cell<Option<ComponentId>>> =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let record = std::rc::Rc::clone(
+            &RECORD.with(|r| std::rc::Rc::new(std::cell::RefCell::new(r.borrow().clone()))),
+        );
+
+        let id_for_render = std::rc::Rc::clone(&id_slot);
+        let record_in_render = std::rc::Rc::clone(&record);
+        let id = use_component(move || {
+            let id = id_for_render
+                .get()
+                .expect("the id is known before the first render");
+            let count = slot_with(id, || 0u32); // MUT-1 target: render_component resets here
+            let label = slot_with(id, String::new);
+            if FIRST_RENDER.with(|f| f.replace(false)) {
+                YIELD.with(|y| *y.borrow_mut() = Some(std::rc::Rc::clone(&count)));
+            }
+            record_in_render
+                .borrow_mut()
+                .push((*count.borrow(), label.borrow().clone()));
+            VNode::empty()
+        });
+        id_slot.set(Some(id));
+        set_apply_patches_callback(|_, _| {});
+        // Render inline: the first pass then runs inside `render_component`
+        // (not inside `mark_dirty`'s fallback), and pass 2 runs off the setter's
+        // `mark_dirty`.
+        set_schedule_callback(|render| render());
+
+        mark_dirty(id);
+        assert_eq!(
+            record.borrow().as_slice(),
+            &[(0, String::new())],
+            "pass 1 must create the slots at hook#0/hook#1"
+        );
+
+        // Pass 2 through the same cell the render created: no new slot, the
+        // stored value is what the next render must read back.
+        YIELD.with(|y| {
+            let cell = y
+                .borrow_mut()
+                .take()
+                .expect("pass 1 must have stored its first slot");
+            *cell.borrow_mut() = 42;
+        });
+        mark_dirty(id);
+
+        assert_eq!(
+            record.borrow().as_slice(),
+            &[(0, String::new()), (42, String::new())],
+            "pass 2 must read the same hook#0/hook#1 slots, not fresh #2/#3 ones"
+        );
     }
 
     #[test]

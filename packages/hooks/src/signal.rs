@@ -14,14 +14,24 @@ use tairitsu_vdom::{runtime, Classes, Signal, Style, VNode};
 /// its value and its re-render binding survive re-renders. `initial` runs only
 /// on the render that creates the slot.
 ///
+/// `initial` runs only on the render that creates the slot. Do not put a value
+/// that must be re-evaluated on every render (viewport sizes, `Date.now()`, a
+/// random number) into `initial`: it will stay at its first-render value. Read
+/// such a value through a per-render computation (`use_memo` or plain code in
+/// the render body) and `set` the signal explicitly when it must change.
+///
 /// Hooks must be called **unconditionally and in the same order on every
 /// render** (React's rule of hooks): the cursor — not the call site's name —
 /// is the slot identity, so a conditional or early-returned `use_signal`
 /// shifts every later hook into its neighbour's slot (an old value of the
-/// wrong phase, or a downcast panic when the types differ).
+/// wrong phase, or a downcast panic when the types differ). A component must
+/// likewise not render itself inside its own render — the two frames would
+/// share one cursor — which `with_component` / `render_component` reject.
 ///
-/// Outside a component there is no cursor to key on: each call then makes a
-/// fresh signal, exactly as before. For state that outlives a render by
+/// Outside a component the cursor does not advance (`next_hook_index` returns
+/// 0 when no component is active), so no per-render slot exists: this function
+/// deliberately does not call `next_hook_index` there and keeps making a fresh
+/// signal per call, exactly as before. For state that outlives a render by
 /// design, use [`use_standalone_signal`].
 pub fn use_signal<T: Clone + 'static, F: FnOnce() -> T>(initial: F) -> ReactiveSignal<T> {
     let Some(component_id) = runtime::active_component_id() else {
@@ -255,7 +265,55 @@ mod tests {
     }
 
     #[test]
+    fn use_signal_initial_runs_only_once() {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let calls_render = std::rc::Rc::clone(&calls);
+
+        let id = runtime::use_component(tairitsu_vdom::VNode::empty);
+        // Keep the frame the first render books pending: it belongs to this
+        // same `with_component` frame, and draining it here would be a render
+        // of the component while that frame is still active.
+        runtime::set_schedule_callback(|_booked| {});
+
+        let rendered = runtime::with_component(id, || {
+            let signal = use_signal(|| {
+                calls_render.set(calls_render.get() + 1);
+                calls_render.get()
+            });
+            signal.get()
+        });
+
+        let second = runtime::with_component(id, || {
+            use_signal(|| {
+                calls_render.set(calls_render.get() + 1);
+                calls_render.get()
+            })
+            .get()
+        });
+
+        assert_eq!(
+            rendered, 1,
+            "the first render's `initial` provides the value"
+        );
+        assert_eq!(
+            second, 1,
+            "the second render must see the stored signal, not a new one"
+        );
+        assert_eq!(
+            calls.get(),
+            1,
+            "`initial` must run only on the render that creates the slot"
+        );
+    }
+
+    #[test]
     fn use_signal_persists_across_renders_of_the_same_component() {
+        // The first render happens inside this `with_component` frame, so the
+        // frame is still active when `set` books a render: keep the booking
+        // pending and let the *second* `with_component` frame be the one that
+        // runs after the booked update. (The nested frames here model a hook
+        // call site, not nesting between components.)
+        runtime::set_schedule_callback(|_booked| {});
         let id = runtime::use_component(tairitsu_vdom::VNode::empty);
 
         runtime::with_component(id, || {
@@ -270,6 +328,9 @@ mod tests {
 
     #[test]
     fn two_use_signal_of_different_types_in_one_component_do_not_panic() {
+        // The same hook calls twice would otherwise drain a render for the
+        // same frame while it is still active; keep the booked frame pending.
+        runtime::set_schedule_callback(|_booked| {});
         let id = runtime::use_component(tairitsu_vdom::VNode::empty);
 
         runtime::with_component(id, || {
@@ -286,6 +347,9 @@ mod tests {
 
     #[test]
     fn two_use_signal_of_same_type_are_independent() {
+        // The same hook calls twice would otherwise drain a render for the
+        // same frame while it is still active; keep the booked frame pending.
+        runtime::set_schedule_callback(|_booked| {});
         let id = runtime::use_component(tairitsu_vdom::VNode::empty);
 
         runtime::with_component(id, || {
@@ -301,6 +365,9 @@ mod tests {
 
     #[test]
     fn two_instances_of_the_same_component_have_independent_signals() {
+        // The same hook calls twice would otherwise drain a render for the
+        // same frame while it is still active; keep the booked frame pending.
+        runtime::set_schedule_callback(|_booked| {});
         fn render() -> u32 {
             use_signal(|| 0u32).get()
         }

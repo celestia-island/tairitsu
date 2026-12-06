@@ -29,14 +29,25 @@ impl<T> std::fmt::Debug for StateSetter<T> {
 /// `use_state` calls in one component get two independent cells, each keeping
 /// its value across re-renders.
 ///
+/// `initial` runs only on the render that creates the slot. Do not put a value
+/// that must be re-evaluated every render (viewport sizes, `Date.now()`, a
+/// random number) into `initial`: it stays at its first-render value. Read such
+/// a value through a per-render computation (`use_memo` or plain code in the
+/// render body) and `set` the state explicitly when it has to change.
+///
 /// Hooks must be called **unconditionally and in the same order on every
 /// render** (React's rule of hooks): the cursor — not the call site's name —
 /// is the slot identity, so a conditional or early-returned `use_state` shifts
 /// every later hook into its neighbour's slot (wrong values, or a downcast
-/// panic when the types differ).
+/// panic when the types differ). A component must likewise not render itself
+/// inside its own render — both frames would share one cursor, same-typed
+/// states would silently alias and differently-typed ones would panic on the
+/// slot downcast — which `with_component` / `render_component` reject up front.
 ///
-/// Outside a component there is no cursor to key on; the state then falls back
-/// to a fresh empty component and a single fixed slot, as before.
+/// Outside a component the cursor does not advance (`next_hook_index` returns 0
+/// when no component is active), so no per-render slot exists: this function
+/// deliberately does not call `next_hook_index` there and keeps the single
+/// fixed slot on a fresh empty component, as before.
 pub fn use_state<T: Clone + Default + 'static>(initial: T) -> (Rc<RefCell<T>>, StateSetter<T>) {
     let Some(component_id) = runtime::active_component_id() else {
         // No active component: keep the historical path byte for byte — a
