@@ -544,6 +544,13 @@ pub fn flush_render() {
 /// of dropping to `None`, which would send the parent's later hooks down the
 /// no-active-component fallback (a fresh empty component plus the literal slot
 /// key) and bypass the parent's cursor.
+///
+/// If the render function PANICS, Phase 5 never runs and `active_component`
+/// stays pointed at this component, so every later hook on the same thread
+/// would be slotted against it. The panic path is outside this contract: a
+/// host that catches unwind must reset the runtime itself. (Pre-existing for
+/// both entry points; recorded here because the per-id cursor is what makes a
+/// stale active component corrupt later renders.)
 fn render_component(id: ComponentId) {
     // Phase 1: extract what we need while borrowed, then release.
     struct Extracted {

@@ -11,10 +11,9 @@ use tairitsu_vdom::{runtime, Classes, Signal, Style, VNode};
 /// Inside a component render (`with_component` / `render_component`) the signal
 /// is stored in a hook slot identified by the render-scoped hook cursor: it is
 /// created once and the *same* signal is handed back on every later render, so
-/// its value and its re-render binding survive re-renders. `initial` runs only
-/// on the render that creates the slot.
+/// its value and its re-render binding survive re-renders.
 ///
-/// `initial` runs only on the render that creates the slot. Do not put a value
+/// `initial` runs only on the render that creates the slot, so do not put a value
 /// that must be re-evaluated on every render (viewport sizes, `Date.now()`, a
 /// random number) into `initial`: it will stay at its first-render value. Read
 /// such a value through a per-render computation (`use_memo` or plain code in
@@ -26,7 +25,10 @@ use tairitsu_vdom::{runtime, Classes, Signal, Style, VNode};
 /// shifts every later hook into its neighbour's slot (an old value of the
 /// wrong phase, or a downcast panic when the types differ). A component must
 /// likewise not render itself inside its own render — the two frames would
-/// share one cursor — which `with_component` / `render_component` reject.
+/// share one cursor — which `with_component` and `render_component` reject
+/// (a backstop: the render driver's own in-flight latch already defers a
+/// nested drain, and both guards fire while the runtime is mutably borrowed,
+/// so a removed guard surfaces as a `RefCell already borrowed` panic).
 ///
 /// Outside a component the cursor does not advance (`next_hook_index` returns
 /// 0 when no component is active), so no per-render slot exists: this function
