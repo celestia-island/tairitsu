@@ -375,7 +375,7 @@ pub fn with_component<T>(id: ComponentId, f: impl FnOnce() -> T) -> T {
     RUNTIME.with(|runtime| {
         let mut rt = runtime.borrow_mut();
         let prev = rt.active_component;
-        if prev == Some(id) { // MUT-5: the synchronous same-id re-entry guard
+        if prev == Some(id) {
             panic!(
                 "with_component: component {id} re-entered its own render — a component must not render itself synchronously"
             );
@@ -384,7 +384,7 @@ pub fn with_component<T>(id: ComponentId, f: impl FnOnce() -> T) -> T {
         // on the way out: the cursor stays where `f` left it, and it is per
         // id, so it is invisible to whichever component was active around this
         // call.
-        rt.hook_cursors.insert(id, 0); // MUT-2: the per-entry cursor reset
+        rt.hook_cursors.insert(id, 0);
         rt.active_component = Some(id);
         drop(rt);
         let result = f();
@@ -421,7 +421,7 @@ pub fn next_hook_index() -> usize {
         let Some(id) = rt.active_component else {
             return 0;
         };
-        let cursor = rt.hook_cursors.entry(id).or_insert(0); // MUT-3: the advance
+        let cursor = rt.hook_cursors.entry(id).or_insert(0);
         let index = *cursor;
         *cursor = index.wrapping_add(1);
         index
@@ -574,7 +574,7 @@ fn render_component(id: ComponentId) {
         };
 
         let prev = rt.active_component;
-        if prev == Some(id) { // MUT-6: synchronous same-id re-entry guard
+        if prev == Some(id) {
             panic!(
                 "render_component: component {id} re-entered its own render — a component must not render itself synchronously"
             );
@@ -583,7 +583,7 @@ fn render_component(id: ComponentId) {
 
         // A render starts at hook 0: the cursor is the slot identity, so it
         // must not carry over the previous render's final position (see
-        // `next_hook_index`). MUT-1 removes this line.
+        // `next_hook_index`).
         rt.hook_cursors.insert(id, 0);
 
         // Stop previous render's effect handles so they don't accumulate.
@@ -647,7 +647,7 @@ fn render_component(id: ComponentId) {
     // runtime borrow and OUTSIDE the apply-patches callback borrow: the
     // repair re-renders the subtree directly, it does not recurse into
     // render_component, so no guard recursion is possible.
-    // MUT-7: restoring the enclosing component here is what keeps a nested
+    // Restoring the enclosing component here is what keeps a nested
     // render's parent on its own cursor.
     RUNTIME.with(|runtime| {
         runtime.borrow_mut().active_component = ext.previous_component;
