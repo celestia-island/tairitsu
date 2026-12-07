@@ -15,13 +15,13 @@ importers:
         specifier: ^*
         version: 10.0.1(eslint@10.8.0)
       '@swc/cli':
-        specifier: ^0.*
+        specifier: ^0.8
         version: 0.8.1(@swc/core@1.15.47)
       '@swc/core':
         specifier: ^*
         version: 1.15.47
       esbuild:
-        specifier: ^0.*
+        specifier: ^0.28
         version: 0.28.1
       eslint:
         specifier: ^*
