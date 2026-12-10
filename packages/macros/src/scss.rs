@@ -561,6 +561,24 @@ mod tests {
     }
 
     #[test]
+    fn test_mid_compound_parent_selector_rewrites_both_sides() {
+        // The rewriter's documented contract: any non-ident character
+        // terminates a class candidate, so a mid-compound `&` splits
+        // `.foo&.bar` into two independently hashed names. grass rejects the
+        // shape itself, but the text-level contract is what used to guard
+        // this form — keep it pinned now that the rewriter can break builds.
+        let scss = ".foo&.bar { color: red; }";
+        let mut class_map = HashMap::new();
+        let hashed = process_class_names(scss, "hh", &mut class_map);
+        assert!(class_map.contains_key("foo"), "got: {hashed}");
+        assert!(class_map.contains_key("bar"), "got: {hashed}");
+        assert!(
+            hashed.contains(".foo_hh&.bar_hh"),
+            "both sides of the mid-compound & must be hashed, got: {hashed}"
+        );
+    }
+
+    #[test]
     fn test_inline_expansion_failure_is_a_compile_error() {
         // Pins the inline call site itself (expand_inline_scss), not just the
         // internals: reverting the call site to the old comment channel must
