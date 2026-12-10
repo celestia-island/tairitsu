@@ -8,6 +8,8 @@
 //! - Automatic class name hashing (CSS Modules style)
 //! - Scope-based isolation
 //! - Support for inline content, file paths, or resource ID lookup
+//! - Compilation failure is a hard compile error at the call site (never a
+//!   silent `/* CSS generation failed */` comment in the output)
 //!
 //! # Example
 //! ```ignore
@@ -42,6 +44,7 @@ use quote::quote;
 use sha2::{Digest, Sha256};
 
 /// Source of SCSS content
+#[derive(Debug)]
 pub enum ScssSource {
     /// Inline SCSS content
     Inline(String),
@@ -88,7 +91,11 @@ impl syn::parse::Parse for ScssInput {
         } else if lookahead.peek(syn::LitStr) {
             let lit: syn::LitStr = input.parse()?;
             let content = lit.value();
-            let is_inline_scss = content.contains('{') || content.contains('.');
+            // A bare string literal ending in `.scss` is a file path (the
+            // packager's stylesheet extractor has always read this form as a
+            // file); anything else that looks like SCSS is inline content.
+            let is_inline_scss =
+                !content.ends_with(".scss") && (content.contains('{') || content.contains('.'));
             let (scope, no_hash) = parse_scope(input)?;
             let source = if is_inline_scss {
                 ScssSource::Inline(content)
@@ -164,8 +171,20 @@ pub fn expand_scss(input: TokenStream) -> TokenStream {
 
 /// Expand inline SCSS content
 fn expand_inline_scss(content: &str, scope: Option<&str>, no_hash: bool) -> TokenStream2 {
-    let (css, class_map) = compile_scss_with_hashing(content, scope, no_hash);
-    generate_output(css, class_map)
+    match compile_scss_with_hashing(content, scope, no_hash) {
+        Ok((css, class_map)) => generate_output(css, class_map),
+        Err(err) => scss_error("inline SCSS", &err),
+    }
+}
+
+/// A grass failure is a hard compile error at the macro call site — never a
+/// silent comment inside the emitted CSS. (The old
+/// `/* CSS generation failed: ... */` placeholder shipped unstyled builds
+/// that compiled green.) The message names the origin and carries grass's own
+/// diagnostic with its line/column.
+fn scss_error(origin: &str, err: &str) -> TokenStream2 {
+    let msg = format!("scss!: SCSS compilation failed for {origin}:\n{err}");
+    quote! { ::core::compile_error!(#msg) }
 }
 
 /// Walk up from a crate root looking for hikari-theme's `styles/` directory.
@@ -208,7 +227,7 @@ fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStre
     let crate_root = match std::env::var("CARGO_MANIFEST_DIR") {
         Ok(v) => v,
         Err(_) => {
-            return quote! { compile_error!("CARGO_MANIFEST_DIR not set — cannot resolve SCSS file path") }
+            return quote! { ::core::compile_error!("CARGO_MANIFEST_DIR not set — cannot resolve SCSS file path") }
         }
     };
 
@@ -220,7 +239,7 @@ fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStre
         Err(err) => {
             let error_msg = format!("Failed to read SCSS file '{}': {}", path, err);
             return quote! {
-                compile_error!(#error_msg)
+                ::core::compile_error!(#error_msg)
             };
         }
     };
@@ -243,8 +262,12 @@ fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStre
         load_paths.push(load_path);
     }
 
+    let origin = format!("file \"{path}\"");
     let (css, class_map) =
-        compile_scss_inner(&content, scope, no_hash, &load_paths, Some(&full_path));
+        match compile_scss_inner(&content, scope, no_hash, &load_paths, Some(&full_path)) {
+            Ok(result) => result,
+            Err(err) => return scss_error(&origin, &err),
+        };
     wrap_with_dep_tracking(&full_path, generate_output(css, class_map))
 }
 
@@ -293,7 +316,7 @@ fn compile_scss_with_hashing(
     scss: &str,
     scope: Option<&str>,
     no_hash: bool,
-) -> (String, HashMap<String, String>) {
+) -> Result<(String, HashMap<String, String>), String> {
     compile_scss_inner(scss, scope, no_hash, &[], None)
 }
 
@@ -303,7 +326,7 @@ fn compile_scss_inner(
     no_hash: bool,
     load_paths: &[std::path::PathBuf],
     source_path: Option<&std::path::Path>,
-) -> (String, HashMap<String, String>) {
+) -> Result<(String, HashMap<String, String>), String> {
     let mut class_map = HashMap::new();
 
     let processed_scss = if no_hash {
@@ -332,15 +355,28 @@ fn compile_scss_inner(
         Some(p) if no_hash => grass::from_path(p, &options),
         _ => grass::from_string(&processed_scss, &options),
     };
-    let css = match compiled {
-        Ok(css) => css,
-        Err(e) => {
-            eprintln!("SCSS compilation failed: {}", e);
-            format!("/* CSS generation failed: {} */", e)
+    let css = compiled.map_err(|e| {
+        if no_hash {
+            // Compiled verbatim: grass's positions are the author's own.
+            e.to_string()
+        } else {
+            // Positions in `e` refer to the class-hashed rewrite, not the
+            // sheet as written (columns shift by the hash suffix and inline
+            // sources are named ./stdin). Re-run grass on the original text
+            // for a diagnostic against what the author actually wrote; if
+            // that compiles, the rewriting itself broke the sheet.
+            match grass::from_string(scss, &options) {
+                Err(original) => original.to_string(),
+                Ok(_) => format!(
+                    "the sheet compiles as written, but scss!'s class-name \
+                     rewriting (scope hashing) breaks it:\n{e}\n\
+                     pass no_hash to keep class names verbatim"
+                ),
+            }
         }
-    };
+    })?;
 
-    (css, class_map)
+    Ok((css, class_map))
 }
 
 /// Rewrite class selectors to their hashed names for CSS-Modules-style
@@ -514,6 +550,100 @@ fn process_class_names(scss: &str, hash: &str, class_map: &mut HashMap<String, S
 mod tests {
     use super::*;
 
+    /// Most fixtures are valid SCSS; unwrap so the assertions below stay
+    /// about the output, not about the Result plumbing.
+    fn compile_ok(
+        scss: &str,
+        scope: Option<&str>,
+        no_hash: bool,
+    ) -> (String, HashMap<String, String>) {
+        compile_scss_with_hashing(scss, scope, no_hash).expect("fixture SCSS must compile")
+    }
+
+    #[test]
+    fn test_inline_expansion_failure_is_a_compile_error() {
+        // Pins the inline call site itself (expand_inline_scss), not just the
+        // internals: reverting the call site to the old comment channel must
+        // turn this red (the internals-only tests stay green in that case).
+        let tokens = expand_inline_scss(".a { color: $nope; }", None, false).to_string();
+        assert!(tokens.contains("compile_error"), "got: {tokens}");
+        assert!(tokens.contains("inline SCSS"), "got: {tokens}");
+        assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
+    }
+
+    #[test]
+    fn test_file_expansion_failure_is_a_compile_error() {
+        // Pins the file call site: a broken sheet reached through file: must
+        // hard-fail with the real path in the message.
+        let dir = std::env::temp_dir().join(format!("tairitsu-scss-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("bad.scss");
+        std::fs::write(&bad, ".a { color: $nope; }").unwrap();
+        let tokens = expand_file_scss(bad.to_string_lossy().as_ref(), None, false).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("compile_error"), "got: {tokens}");
+        assert!(
+            tokens.contains(&dir.to_string_lossy().as_ref()),
+            "got: {tokens}"
+        );
+        assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
+    }
+
+    #[test]
+    fn test_file_expansion_success_keeps_dep_tracking() {
+        // The success path must route the sheet through include_str! so
+        // SCSS-only edits retrigger expansion (the dep-tracking wrap is the
+        // regression that once shipped stale CSS).
+        let dir = std::env::temp_dir().join(format!("tairitsu-scss-ok-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("ok.scss");
+        std::fs::write(&ok, ".a { color: red; }").unwrap();
+        let tokens = expand_file_scss(ok.to_string_lossy().as_ref(), None, true).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("include_str"), "got: {tokens}");
+        assert!(
+            tokens.contains(&dir.to_string_lossy().as_ref()),
+            "got: {tokens}"
+        );
+    }
+
+    #[test]
+    fn test_bare_string_literal_ending_in_scss_is_a_file_path() {
+        // The packager's stylesheet extractor has always read the bare-literal
+        // form as a file path; the parser used to dispatch it as inline content
+        // because the path contains a dot.
+        let input: ScssInput = syn::parse_str("\"styles/main.scss\"").unwrap();
+        assert!(
+            matches!(input.source, ScssSource::File(_)),
+            "got {:?}",
+            input.source
+        );
+        let input: ScssInput = syn::parse_str("\".a { color: red }\"").unwrap();
+        assert!(
+            matches!(input.source, ScssSource::Inline(_)),
+            "got {:?}",
+            input.source
+        );
+    }
+
+    #[test]
+    fn test_compile_failure_is_a_hard_error() {
+        // Regression: a grass failure used to emit
+        // `/* CSS generation failed: ... */` as the CSS and compile green —
+        // shipping unstyled builds. It must now be a hard error carrying the
+        // grass diagnostic.
+        let result = compile_scss_with_hashing(".button { color: $no_such_var; }", None, false);
+        let err = result.expect_err("broken SCSS must fail compilation");
+        assert!(err.contains("no_such_var"), "got: {err}");
+
+        // The token-level failure path emits a real compile_error! naming the
+        // origin, never a CSS comment.
+        let tokens = scss_error("inline SCSS", &err).to_string();
+        assert!(tokens.contains("compile_error"), "got: {tokens}");
+        assert!(tokens.contains("inline SCSS"), "got: {tokens}");
+        assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
+    }
+
     #[test]
     fn test_compile_basic_scss() {
         let scss = r#"
@@ -523,7 +653,7 @@ mod tests {
             }
         "#;
 
-        let (css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (css, class_map) = compile_ok(scss, None, false);
 
         assert!(css.contains("background:"));
         assert!(!class_map.is_empty());
@@ -541,7 +671,7 @@ mod tests {
             }
         "#;
 
-        let (css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (css, class_map) = compile_ok(scss, None, false);
 
         assert!(css.contains("width:"));
         assert!(class_map.contains_key("container"));
@@ -555,8 +685,8 @@ mod tests {
             }
         "#;
 
-        let (_css1, map1) = compile_scss_with_hashing(scss, Some("component1"), false);
-        let (_css2, map2) = compile_scss_with_hashing(scss, Some("component2"), false);
+        let (_css1, map1) = compile_ok(scss, Some("component1"), false);
+        let (_css2, map2) = compile_ok(scss, Some("component2"), false);
 
         assert_ne!(map1.get("button").unwrap(), map2.get("button").unwrap());
     }
@@ -569,7 +699,7 @@ mod tests {
             }
         "#;
 
-        let (css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (css, class_map) = compile_ok(scss, None, false);
 
         assert!(css.contains("url("));
         assert!(class_map.contains_key("card"));
@@ -584,7 +714,7 @@ mod tests {
             }
         "#;
 
-        let (css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (css, class_map) = compile_ok(scss, None, false);
 
         assert!(class_map.contains_key("foo"));
         assert!(class_map.contains_key("bar"));
@@ -601,18 +731,17 @@ mod tests {
             .button { background: rgba(122, 162, 247, 0.08); }
         ";
 
-        let (css, class_map) = compile_scss_with_hashing(scss, None, true);
+        let (css, class_map) = compile_ok(scss, None, true);
 
         assert!(class_map.is_empty());
         assert!(css.contains(".button"), "class kept verbatim, got: {css}");
         assert!(css.contains("0.08"), "decimal kept verbatim, got: {css}");
-        assert!(!css.contains("CSS generation failed"), "got: {css}");
     }
 
     #[test]
     fn test_hashed_output_keeps_leading_dot() {
         let scss = ".button { color: red; }";
-        let (css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (css, class_map) = compile_ok(scss, None, false);
 
         let hashed = class_map.get("button").unwrap();
         assert!(
@@ -631,9 +760,8 @@ mod tests {
             .card { background: $accent-bg; box-shadow: 0 2px 12px rgba(0, 0, 0, .06); opacity: 0.5; }
         ";
 
-        let (css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (css, class_map) = compile_ok(scss, None, false);
 
-        assert!(!css.contains("CSS generation failed"), "got: {css}");
         assert!(css.contains("0.08"), "got: {css}");
         assert!(css.contains(".06"), "got: {css}");
         assert!(css.contains("0.5"), "got: {css}");
@@ -653,7 +781,7 @@ mod tests {
             .card { content: '.from-string'; }
         ";
 
-        let (_css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (_css, class_map) = compile_ok(scss, None, false);
 
         assert!(class_map.contains_key("card"));
         assert!(!class_map.contains_key("from-line-comment"));
@@ -666,10 +794,11 @@ mod tests {
     fn test_sass_builtin_dot_calls_are_not_hashed() {
         let scss = r"
             @use 'sass:map';
+            $theme: (fg: black);
             .card { color: map.get($theme, fg); }
         ";
 
-        let (_css, class_map) = compile_scss_with_hashing(scss, None, false);
+        let (_css, class_map) = compile_ok(scss, None, false);
 
         assert!(class_map.contains_key("card"));
         assert!(
@@ -685,10 +814,10 @@ mod tests {
         std::fs::write(dir.join("_vars.scss"), "$c: #131e32;").unwrap();
 
         let scss = "@use 'vars' as v; .card { background: v.$c; }";
-        let (css, _map) = compile_scss_inner(scss, None, true, std::slice::from_ref(&dir), None);
+        let (css, _map) = compile_scss_inner(scss, None, true, std::slice::from_ref(&dir), None)
+            .expect("fixture compiles");
 
         std::fs::remove_dir_all(&dir).ok();
-        assert!(!css.contains("CSS generation failed"), "got: {css}");
         assert!(css.contains("#131e32"), "got: {css}");
     }
 
@@ -713,20 +842,23 @@ mod tests {
 
         let content = std::fs::read_to_string(&main).unwrap();
         let load_paths = vec![comp.clone(), dir.clone()];
-        let (css, _map) = compile_scss_inner(&content, None, true, &load_paths, Some(&main));
+        let (css, _map) = compile_scss_inner(&content, None, true, &load_paths, Some(&main))
+            .expect("fixture compiles");
 
         std::fs::remove_dir_all(&dir).ok();
-        assert!(!css.contains("CSS generation failed"), "got: {css}");
         assert!(css.contains("#131e32"), "got: {css}");
     }
 
     #[test]
     fn test_parent_selector_and_pseudo_classes_survive() {
+        // NOTE: valid SCSS only - the old fail-silent behaviour let this
+        // fixture carry inputs grass rejects (& mid-compound, undefined
+        // variables) and still pass on the pre-compile class map.
         let scss =
-            ".foo:hover { color: red; } .bar&.active { color: blue; } :not(.baz) { opacity: 1; }";
-        let (css, class_map) = compile_scss_with_hashing(scss, None, false);
+            ".foo:hover { color: red; } .ctx { &.active { color: blue; } } :not(.baz) { opacity: 1; }";
+        let (css, class_map) = compile_ok(scss, None, false);
 
-        for name in ["foo", "bar", "active", "baz"] {
+        for name in ["foo", "ctx", "active", "baz"] {
             let hashed = class_map
                 .get(name)
                 .unwrap_or_else(|| panic!("{name} hashed"));

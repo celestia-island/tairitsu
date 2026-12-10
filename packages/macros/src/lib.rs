@@ -66,6 +66,8 @@ pub fn rsx(input: TokenStream) -> TokenStream {
 /// - Scope-based isolation
 /// - Support for inline content or file paths
 /// - Returns (css, class_map) tuple
+/// - Compilation failure is a compile error at the macro call site (never a
+///   silent comment in the emitted CSS)
 ///
 /// # Example
 /// ```ignore
