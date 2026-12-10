@@ -80,6 +80,17 @@ def which_or_die(name: str, hint: str) -> str:
     return found
 
 
+GENERATED_DIRS = ("gen", "interface", "world")
+
+
+def _generated_mbt(tree: Path):
+    """`.mbt` files wit-bindgen wrote — never dependency sources."""
+    for name in GENERATED_DIRS:
+        d = tree / name
+        if d.is_dir():
+            yield from sorted(d.rglob("*.mbt"))
+
+
 def stage_escape(tree: Path, reserved: set[str]) -> int:
     """Rewrite only MoonBit-side identifiers the compiler refused.
 
@@ -90,7 +101,13 @@ def stage_escape(tree: Path, reserved: set[str]) -> int:
     if not reserved:
         return 0
     changed = 0
-    for f in sorted(tree.rglob("*.mbt")):
+    # Only the generated tree: `.mooncakes/` holds the source of every
+    # dependency, and `rglob` over the whole tree rewrote those too (measured:
+    # a tree with one dependency reported "2 file(s) rewritten"). Renaming a
+    # third party's identifiers is not ours to do, and the rewrite is persistent.
+    # `_build/` is compiler output and has no `.mbt`, but it is excluded by the
+    # same rule rather than by luck.
+    for f in sorted(_generated_mbt(tree)):
         src = f.read_text()
         out = src
         for w in reserved:
@@ -330,7 +347,8 @@ def cmd_selftest(_args) -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="mbc-selftest-"))
     try:
-        f = tmp / "a.mbt"
+        (tmp / "gen").mkdir()
+        f = tmp / "gen" / "a.mbt"
         f.write_text(
             'declare pub fn extend(x : UInt) -> UInt\n'
             'pub fn w(p : Int) -> Int {\n'
@@ -366,6 +384,19 @@ def cmd_selftest(_args) -> int:
     (oi / "gen" / "world").mkdir(parents=True)
     (oi / "gen" / "world" / "e.mbt").write_text("pub fn f() -> Int { 1 }\n")
     n, _pkgs = stage_overlay(ow, oi)
+    # MUT:escape-scope — rewriting dependency sources is not ours to do, and
+    # `rglob` over the tree did exactly that (a tree with one dependency
+    # reported "2 file(s) rewritten").
+    _d = Path(tmp) / "scopetree"
+    (_d / "gen").mkdir(parents=True)
+    (_d / "gen" / "top.mbt").write_text("pub fn extend(x : Int) -> Int { x }\n")
+    (_d / ".mooncakes" / "dep").mkdir(parents=True)
+    (_d / ".mooncakes" / "dep" / "lib.mbt").write_text("pub fn extend(x : Int) -> Int { x }\n")
+    _n = stage_escape(_d, {"extend"})
+    check("escape rewrites generated code", _n == 1, _n)
+    check("escape leaves dependency sources alone",
+          (_d / ".mooncakes" / "dep" / "lib.mbt").read_text().startswith("pub fn extend("))
+
     check("overlay copies mirrored path", n == 1 and (ow / "gen" / "world" / "e.mbt").exists())
     try:
         stage_overlay(ow, Path(tmp) / "definitely-missing")
