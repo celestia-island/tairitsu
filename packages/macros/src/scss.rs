@@ -364,19 +364,30 @@ fn compile_scss_inner(
             // sheet as written (columns shift by the hash suffix and inline
             // sources are named ./stdin). Re-run grass on the original text
             // for a diagnostic against what the author actually wrote; if
-            // that compiles, the rewriting itself broke the sheet.
-            match grass::from_string(scss, &options) {
-                Err(original) => original.to_string(),
-                Ok(_) => format!(
-                    "the sheet compiles as written, but scss!'s class-name \
-                     rewriting (scope hashing) breaks it:\n{e}\n\
-                     pass no_hash to keep class names verbatim"
-                ),
+            // that compiles, the rewriting itself broke the sheet. File
+            // sources re-run through from_path so the diagnostic names the
+            // real file, not ./stdin.
+            let original = match source_path {
+                Some(p) => grass::from_path(p, &options),
+                _ => grass::from_string(scss, &options),
+            };
+            match original {
+                Err(diagnostic) => diagnostic.to_string(),
+                Ok(_) => rewrite_broke_message(&e.to_string()),
             }
         }
     })?;
 
     Ok((css, class_map))
+}
+
+/// The sheet compiles as written but the class-name rewriting breaks it.
+fn rewrite_broke_message(hashed_err: &str) -> String {
+    format!(
+        "the sheet compiles as written, but scss!'s class-name \
+         rewriting (scope hashing) breaks it:\n{hashed_err}\n\
+         pass no_hash to keep class names verbatim"
+    )
 }
 
 /// Rewrite class selectors to their hashed names for CSS-Modules-style
@@ -579,6 +590,28 @@ mod tests {
     }
 
     #[test]
+    fn test_rewrite_broke_message_points_at_no_hash() {
+        let msg = rewrite_broke_message("Error: expected selector");
+        assert!(msg.contains("no_hash"), "got: {msg}");
+        assert!(msg.contains("expected selector"), "got: {msg}");
+    }
+
+    #[test]
+    fn test_no_hash_file_failure_names_the_real_file() {
+        // The no_hash branch compiles through from_path, so its failure
+        // diagnostic must keep naming the real file (dropping the no_hash
+        // guard would degrade it to the synthetic ./stdin name).
+        let dir = std::env::temp_dir().join(format!("tairitsu-scss-nh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("bad.scss");
+        std::fs::write(&bad, ".a { color: $nope; }").unwrap();
+        let tokens = expand_file_scss(bad.to_string_lossy().as_ref(), None, true).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("compile_error"), "got: {tokens}");
+        assert!(tokens.contains(&dir.to_string_lossy().as_ref()), "got: {tokens}");
+    }
+
+    #[test]
     fn test_inline_expansion_failure_is_a_compile_error() {
         // Pins the inline call site itself (expand_inline_scss), not just the
         // internals: reverting the call site to the old comment channel must
@@ -653,6 +686,12 @@ mod tests {
         let result = compile_scss_with_hashing(".button { color: $no_such_var; }", None, false);
         let err = result.expect_err("broken SCSS must fail compilation");
         assert!(err.contains("no_such_var"), "got: {err}");
+        // The diagnostic must quote the author's source, not the class-hashed
+        // rewrite (columns shift by the hash suffix otherwise).
+        assert!(
+            err.contains(".button { color: $no_such_var; }"),
+            "got: {err}"
+        );
 
         // The token-level failure path emits a real compile_error! naming the
         // origin, never a CSS comment.

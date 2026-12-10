@@ -92,6 +92,11 @@ pub fn rsx(input: TokenStream) -> TokenStream {
 /// // From file (relative to crate root)
 /// let (css, class_map) = scss! { file: "styles/main.scss" };
 ///
+/// // A bare string literal ending in ".scss" is also treated as a file
+/// // path (relative to the crate root); other bare literals are inline
+/// // SCSS content.
+/// let (css, class_map) = scss! { "styles/main.scss" };
+///
 /// // With scope for isolation
 /// let (css, class_map) = scss! {
 ///     .container {
