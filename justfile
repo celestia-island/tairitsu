@@ -263,6 +263,42 @@ fmt:
 wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
+# Build the MoonBit example component and compare it against the matrices
+# recorded from hikari's Rust counterpart.
+#
+# Local lane only: it needs the MoonBit toolchain, `wit-bindgen`, `wasm-tools`
+# and `jco`, none of which this repository pins. `ci` does not call it — run it
+# by hand after touching the pipeline or the example.
+moonbit-qr-example:
+    rm -rf target/moonbit-qr
+    {{python}} scripts/moonbit_component.py build \
+        --wit examples/moonbit-qr/wit/qr.wit --world qr \
+        --out target/moonbit-qr \
+        --impl examples/moonbit-qr/impl \
+        --dep allenli178/moon-qrcode@0.2.0 --clean
+    rm -rf target/moonbit-qr-js
+    jco transpile target/moonbit-qr/qr.component.wasm -o target/moonbit-qr-js
+    {{python}} examples/moonbit-qr/verify.py --js target/moonbit-qr-js/qr.component.js
+
+# Exercise the escape stage on identifiers the compiler actually refuses. The QR
+# example contains none of them, so without this the pipeline's headline
+# behaviour ("ask the compiler, rewrite what it refused") has no end-to-end run.
+# Both shapes are covered: interface members, and a world-level export, which is
+# the one the extractor missed entirely in the first version.
+moonbit-reserved-example:
+    rm -rf target/moonbit-reserved target/moonbit-reserved-world target/moonbit-reserved-record
+    {{python}} scripts/moonbit_component.py build \
+        --wit examples/moonbit-reserved/wit/probe.wit --world probe \
+        --out target/moonbit-reserved --clean
+    {{python}} scripts/moonbit_component.py build \
+        --wit examples/moonbit-reserved/wit/world-export.wit --world probe \
+        --out target/moonbit-reserved-world \
+        --impl examples/moonbit-reserved/impl --clean
+    {{python}} scripts/moonbit_component.py build \
+        --wit examples/moonbit-reserved/wit/record-field.wit --world probe \
+        --out target/moonbit-reserved-record \
+        --impl examples/moonbit-reserved/impl --clean
+
 # CI checks (format check + clippy + test)
 ci: wit-sync-check wit-surface-check wit-ops-check wit-generator-check wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
