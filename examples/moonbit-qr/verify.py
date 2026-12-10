@@ -39,6 +39,7 @@ WIT_COPY = HERE / "wit" / "qr.wit"
 #: The hikari contract this directory mirrors. `wit/qr.wit` is a copy, so it can
 #: drift; when a hikari checkout is reachable the copy is compared byte for byte.
 WIT_UPSTREAM = Path("packages") / "wasm" / "qr" / "wit" / "qr.wit"
+WIT_CHECK = "ran"
 HIKARI_ENV = "HIKARI_MANIFEST_DIR"
 
 # name -> (text, options). Must match the header recorded in the .txt files.
@@ -108,14 +109,17 @@ def check_wit_copy() -> bool:
     FAIL and `verify.py` exit 1; measured by doing exactly that and re-running.
     """
     hikari = find_hikari()
-    if hikari is None:
-        print(f"  skip wit copy: no hikari checkout "
+    if hikari is None or not (hikari / WIT_UPSTREAM).is_file():
+        why = ("no hikari checkout" if hikari is None
+               else f"{hikari / WIT_UPSTREAM} not found")
+        # Not a failure — a clean clone legitimately has no sibling checkout —
+        # but the run must not read as full coverage, so the summary says so.
+        global WIT_CHECK
+        WIT_CHECK = f"skipped ({why})"
+        print(f"  skip wit copy: {why} "
               f"(set {HIKARI_ENV} or place it beside this repo)")
         return True
     upstream = hikari / WIT_UPSTREAM
-    if not upstream.is_file():
-        print(f"  skip wit copy: {upstream} not found")
-        return True
     if upstream.read_bytes() == WIT_COPY.read_bytes():
         print("  ok   wit/qr.wit is byte-identical to hikari's contract")
         return True
@@ -172,7 +176,10 @@ def main() -> int:
             print(f"  {status} {name}: {actual['size']}x{actual['size']} v{actual['version']} "
                   f"{actual['ecc']} matches")
 
-    print(f"\nverify: {'ok' if failures == 0 else f'{failures} failure(s)'}")
+    # The verdict has to say what it did not check, or a clean clone reads as a
+    # full pass while the contract-drift check silently did nothing.
+    tail = "" if WIT_CHECK == "ran" else f"  (wit copy {WIT_CHECK})"
+    print(f"\nverify: {'ok' if failures == 0 else f'{failures} failure(s)'}{tail}")
     return 0 if failures == 0 else 1
 
 
