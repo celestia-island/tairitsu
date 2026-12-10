@@ -117,6 +117,9 @@ def stage_overlay(tree: Path, impl: Path | None) -> int:
 
     The impl directory mirrors the generated tree layout, e.g.
     `impl/gen/world/qr/encode.mbt` lands at `<tree>/gen/world/qr/encode.mbt`.
+
+    MUT:overlay-path — `selftest` asserts the mirrored path, so changing the
+    copy target makes "overlay copies mirrored path" fail.
     """
     if impl is None:
         return 0, set()
@@ -166,6 +169,9 @@ def ensure_package_imports(pkg_dirs: set[Path], deps: list[str]) -> int:
     says so is generated, so it is added here rather than hand-maintained. Only
     the *import* block is touched; `warnings = "-44"` and the link options the
     generator wrote stay exactly as generated.
+
+    MUT:deps-wiring — `selftest` asserts both halves: the import appears with an
+    alias, and the pre-existing `warnings = "-44"` line survives.
     """
     if not deps or not pkg_dirs:
         return 0

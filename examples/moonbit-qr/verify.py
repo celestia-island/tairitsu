@@ -94,7 +94,11 @@ def find_hikari() -> Path | None:
 
 
 def check_wit_copy() -> bool:
-    """`wit/qr.wit` must stay a copy of hikari's contract, not a fork."""
+    """`wit/qr.wit` must stay a copy of hikari's contract, not a fork.
+
+    MUT:wit-drift — appending a single byte to `wit/qr.wit` makes this report
+    FAIL and `verify.py` exit 1; measured by doing exactly that and re-running.
+    """
     hikari = find_hikari()
     if hikari is None:
         print(f"  skip wit copy: no hikari checkout "
