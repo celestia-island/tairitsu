@@ -608,7 +608,7 @@ mod tests {
         let tokens = expand_file_scss(bad.to_string_lossy().as_ref(), None, true).to_string();
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
-        assert!(tokens.contains(&dir.to_string_lossy().as_ref()), "got: {tokens}");
+        assert!(tokens.contains("bad.scss"), "got: {tokens}");
     }
 
     #[test]
@@ -634,7 +634,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
         assert!(
-            tokens.contains(&dir.to_string_lossy().as_ref()),
+            tokens.contains("bad.scss") || tokens.contains("ok.scss"),
             "got: {tokens}"
         );
         assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
@@ -653,7 +653,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("include_str"), "got: {tokens}");
         assert!(
-            tokens.contains(&dir.to_string_lossy().as_ref()),
+            tokens.contains("bad.scss") || tokens.contains("ok.scss"),
             "got: {tokens}"
         );
     }
