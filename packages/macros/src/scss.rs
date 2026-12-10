@@ -659,6 +659,9 @@ mod tests {
         let tokens = scss_error("inline SCSS", &err).to_string();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
         assert!(tokens.contains("inline SCSS"), "got: {tokens}");
+        // The assembled message must carry grass's diagnostic, not just the
+        // origin prefix.
+        assert!(tokens.contains("no_such_var"), "got: {tokens}");
         assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
     }
 
