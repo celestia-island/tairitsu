@@ -366,7 +366,11 @@ fn compile_scss_inner(
             // for a diagnostic against what the author actually wrote; if
             // that compiles, the rewriting itself broke the sheet. File
             // sources re-run through from_path so the diagnostic names the
-            // real file, not ./stdin.
+            // real file, not ./stdin. This hint branch is
+            // defensive: no reviewed natural input reproduces it at the time
+            // of writing, so its wording is pinned by
+            // test_rewrite_broke_message_points_at_no_hash instead of a
+            // reproduced failure.
             let original = match source_path {
                 Some(p) => grass::from_path(p, &options),
                 _ => grass::from_string(scss, &options),
@@ -429,6 +433,9 @@ fn process_class_names(scss: &str, hash: &str, class_map: &mut HashMap<String, S
     let mut in_line_comment = false;
     let mut in_block_comment = false;
     let mut interp_depth = 0usize;
+    let mut in_custom_value = false;
+    let mut value_parens = 0usize;
+    let mut prev_significant = ' ';
 
     let mut i = 0;
     while i < n {
@@ -488,6 +495,64 @@ fn process_class_names(scss: &str, hash: &str, class_map: &mut HashMap<String, S
             i += 1;
             continue;
         }
+        if in_custom_value {
+            // Custom property values are arbitrary token sequences: a .b
+            // inside --x: a.b; is data, not a class selector. Block comments
+            // and quoted literals inside the value are scanned inline below
+            // (their ; and } must not close the value); ; or } outside them
+            // closes it. Parens are tracked so url(data:...;...) survives.
+            // There is deliberately NO // arm: inside a custom property value
+            // // is raw data, not a comment (grass rejects it as one), and
+            // treating it as one would eat url(https://...) whole.
+            if ch == '(' {
+                value_parens += 1;
+            } else if ch == ')' && value_parens > 0 {
+                value_parens -= 1;
+            } else if ch == ';' || ch == '}' {
+                if value_parens == 0 {
+                    in_custom_value = false;
+                }
+            } else if ch == '/' && next == Some('*') {
+                // Block comment inside the value: verbatim until */.
+                result.push(ch);
+                result.push('*');
+                i += 2;
+                while i < n {
+                    let c2 = chars[i];
+                    result.push(c2);
+                    i += 1;
+                    if c2 == '*' && i < n && chars[i] == '/' {
+                        result.push('/');
+                        i += 1;
+                        break;
+                    }
+                }
+                continue;
+            } else if ch == '"' || ch == '\'' {
+                // A quoted literal inside the value is verbatim, including
+                // any ; or . inside it (the ; must not close the value).
+                let quote = ch;
+                result.push(ch);
+                i += 1;
+                while i < n {
+                    let c2 = chars[i];
+                    result.push(c2);
+                    i += 1;
+                    if c2 == '\\' && i < n {
+                        result.push(chars[i]);
+                        i += 1;
+                        continue;
+                    }
+                    if c2 == quote {
+                        break;
+                    }
+                }
+                continue;
+            }
+            result.push(ch);
+            i += 1;
+            continue;
+        }
 
         // ── inside a class candidate: accumulate ident chars, else flush ──
         if in_class {
@@ -533,6 +598,27 @@ fn process_class_names(scss: &str, hash: &str, class_map: &mut HashMap<String, S
         {
             in_url = true;
             result.push(ch);
+        } else if ch == '-' && next == Some('-') {
+            // `--ident :` opens a custom property declaration; its value is
+            // passed through verbatim (see in_custom_value above).
+            let mut j = i + 2;
+            while j < n && (chars[j].is_ascii_alphanumeric() || chars[j] == '-' || chars[j] == '_')
+            {
+                j += 1;
+            }
+            let mut k = j;
+            while k < n && (chars[k] == ' ' || chars[k] == '\t') {
+                k += 1;
+            }
+            let at_declaration_start =
+                prev_significant == '{' || prev_significant == ';' || prev_significant == '}';
+            if j > i + 2 && k < n && chars[k] == ':' && at_declaration_start {
+                in_custom_value = true;
+            }
+            result.push(ch);
+            i += 1;
+            // The generic advance below must not eat the second '-' as well.
+            continue;
         } else if ch == '.' {
             // A dot only opens a class candidate when the next char can start
             // a CSS ident; a digit means a decimal literal (`0.08`, `.5rem`).
@@ -546,6 +632,13 @@ fn process_class_names(scss: &str, hash: &str, class_map: &mut HashMap<String, S
             }
         } else {
             result.push(ch);
+        }
+        // Comment and string characters are insignificant for the --x
+        // declaration-start probe: a comment body would otherwise become the
+        // remembered "previous significant" character and hide the next
+        // --custom-property declaration.
+        if !ch.is_whitespace() && !in_line_comment && !in_block_comment && in_string.is_none() {
+            prev_significant = ch;
         }
         i += 1;
     }
@@ -569,6 +662,116 @@ mod tests {
         no_hash: bool,
     ) -> (String, HashMap<String, String>) {
         compile_scss_with_hashing(scss, scope, no_hash).expect("fixture SCSS must compile")
+    }
+
+    #[test]
+    fn test_custom_property_values_are_verbatim() {
+        // Regression: a .b inside a custom property VALUE used to be hashed
+        // as if it were a class selector, corrupting the emitted value (and,
+        // since scss! fails loudly, turning rewriter bugs into build
+        // breakers). Values after a --custom-property: declaration must be
+        // passed through untouched; both dashes of the name must survive;
+        // declarations, nested rules and at-rule preludes around it still
+        // behave normally. The golden string pins the exact output, so any
+        // of those regressions (swallowed dash, hashed value, lost
+        // declaration, unhashed neighbour) fails this one assertion.
+        let scss = ":root { --x: a.b; } .wrap { --y: c.d; color: var(--y); } .real { color: red; }";
+        let mut class_map = HashMap::new();
+        let hashed = process_class_names(scss, "hh", &mut class_map);
+        assert_eq!(
+            hashed,
+            ":root { --x: a.b; } .wrap_hh { --y: c.d; color: var(--y); } .real_hh { color: red; }"
+        );
+        let mut keys: Vec<_> = class_map.keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec!["real", "wrap"], "got map {class_map:?}");
+
+        // A comment before the declaration must not break the
+        // declaration-start probe (prev_significant skips comment bodies).
+        let commented = ".a { color: red; /* note */ --x: a.b; }";
+        let mut commented_map = HashMap::new();
+        let commented_out = process_class_names(commented, "hh", &mut commented_map);
+        assert!(
+            commented_out.contains("--x: a.b;"),
+            "comment-prefixed declaration corrupted, got: {commented_out}"
+        );
+        assert!(!commented_out.contains("a.b_hh"), "got: {commented_out}");
+        assert_eq!(commented_map.keys().len(), 1, "got {commented_map:?}");
+
+        // An at-rule prelude containing --ident: is a style query, not a
+        // declaration: the prelude survives verbatim and the block's classes
+        // still hash (the S1-2 regression shape).
+        let at_rule = "@supports (--css: variables) { .a { color: red } }";
+        let mut at_map = HashMap::new();
+        let at_out = process_class_names(at_rule, "hh", &mut at_map);
+        assert!(at_out.contains("(--css: variables)"), "got: {at_out}");
+        assert!(at_out.contains(".a_hh"), "got: {at_out}");
+        let mut at_keys: Vec<_> = at_map.keys().map(|k| k.as_str()).collect();
+        at_keys.sort_unstable();
+        assert_eq!(at_keys, vec!["a"], "got map {at_map:?}");
+
+        // Consecutive declarations in one block keep working (the
+        // declaration-start probe fires again after the first value).
+        let consecutive = ":root { --x: a.b; --y: c.d; }";
+        let mut con_map = HashMap::new();
+        let con_out = process_class_names(consecutive, "hh", &mut con_map);
+        assert!(con_out.contains("--x: a.b; --y: c.d;"), "got: {con_out}");
+        assert!(con_map.is_empty(), "got {con_map:?}");
+
+        // url(https://...) -- the // inside is DATA (grass rejects // as a
+        // comment in custom property values), so no line-comment arm may eat
+        // the rest of the line; the following rule must still hash.
+        let url_sheet = ".a { --img: url(https://cdn.example.com/x.png); } .b { color: red }";
+        let mut url_map = HashMap::new();
+        let url_out = process_class_names(url_sheet, "hh", &mut url_map);
+        assert!(
+            url_out.contains("url(https://cdn.example.com/x.png)"),
+            "got: {url_out}"
+        );
+        assert!(url_out.contains(".b_hh"), "got: {url_out}");
+        let mut url_keys: Vec<_> = url_map.keys().map(|k| k.as_str()).collect();
+        url_keys.sort_unstable();
+        assert_eq!(url_keys, vec!["a", "b"], "got {url_map:?}");
+
+        // data URIs carry ; inside parens: paren depth keeps the value alive
+        // and verbatim.
+        let data_sheet = ".g { --bg: url(data:image/png;base64,AA.BB); }";
+        let mut data_map = HashMap::new();
+        let data_out = process_class_names(data_sheet, "hh", &mut data_map);
+        assert!(
+            data_out.contains("url(data:image/png;base64,AA.BB)"),
+            "got: {data_out}"
+        );
+        let mut data_keys: Vec<_> = data_map.keys().map(|k| k.as_str()).collect();
+        data_keys.sort_unstable();
+        assert_eq!(data_keys, vec!["g"], "got {data_map:?}");
+
+        // The ; terminator: a class nested in the SAME block after a custom
+        // property must still hash (a terminator narrowed to } alone would
+        // leave it unhashed).
+        let nested = ".a { --x: 1px; .b { color: red } }";
+        let mut nested_map = HashMap::new();
+        let nested_out = process_class_names(nested, "hh", &mut nested_map);
+        assert!(nested_out.contains(".b_hh"), "got: {nested_out}");
+        assert_eq!(nested_map.keys().len(), 2, "got {nested_map:?}");
+
+        // A block comment inside the value is still a comment: its ; and }
+        // must not close the value (rv-tair-r1 delta finding).
+        let commented_value = ".d { --x: red /* a;b */ more.f; }";
+        let mut cv_map = HashMap::new();
+        let cv_out = process_class_names(commented_value, "hh", &mut cv_map);
+        assert!(cv_out.contains("more.f"), "got: {cv_out}");
+        assert!(!cv_out.contains("f_hh"), "got: {cv_out}");
+        assert_eq!(cv_map.keys().len(), 1, "got {cv_map:?}");
+
+        // A string inside a custom property value is verbatim, including any
+        // ; or . inside it.
+        let strung = ".a { --x: \"a;b.c\"; }";
+        let mut strung_map = HashMap::new();
+        let strung_out = process_class_names(strung, "hh", &mut strung_map);
+        assert!(strung_out.contains("\"a;b.c\""), "got: {strung_out}");
+        let strung_keys: Vec<_> = strung_map.keys().map(|k| k.as_str()).collect();
+        assert_eq!(strung_keys, vec!["a"], "got map {strung_map:?}");
     }
 
     #[test]
@@ -609,6 +812,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
         assert!(tokens.contains("bad.scss"), "got: {tokens}");
+        // The no_hash branch reports grass's own diagnostic for the real
+        // file -- pin its content, not just the compile_error marker.
+        assert!(tokens.contains("nope"), "got: {tokens}");
     }
 
     #[test]
@@ -633,10 +839,7 @@ mod tests {
         let tokens = expand_file_scss(bad.to_string_lossy().as_ref(), None, false).to_string();
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
-        assert!(
-            tokens.contains("bad.scss") || tokens.contains("ok.scss"),
-            "got: {tokens}"
-        );
+        assert!(tokens.contains("bad.scss"), "got: {tokens}");
         assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
     }
 
@@ -652,10 +855,7 @@ mod tests {
         let tokens = expand_file_scss(ok.to_string_lossy().as_ref(), None, true).to_string();
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("include_str"), "got: {tokens}");
-        assert!(
-            tokens.contains("bad.scss") || tokens.contains("ok.scss"),
-            "got: {tokens}"
-        );
+        assert!(tokens.contains("ok.scss"), "got: {tokens}");
     }
 
     #[test]
