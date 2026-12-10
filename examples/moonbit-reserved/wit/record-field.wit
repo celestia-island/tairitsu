@@ -1,0 +1,18 @@
+package celestia:moonbit-reserved-probe@0.3.0;
+
+// A record whose **fields** are reserved words, written inline. Two separate
+// gaps live here:
+//
+//  1. `wit-bindgen` emits the field twice — `struct Opts { extend: u32 }` and
+//     the access `(o).extend` — so renaming the declaration without the access
+//     leaves the two disagreeing and the package does not compile.
+//  2. The extractor used to require a line-leading `name: type`, which an
+//     inline record never has, so it reported `reserved 0` and did nothing.
+interface api {
+    record opts { extend: u32, nobreak: u32 }
+    sum: func(o: opts) -> u32;
+}
+
+world probe {
+    export api;
+}

@@ -286,13 +286,17 @@ moonbit-qr-example:
 # Both shapes are covered: interface members, and a world-level export, which is
 # the one the extractor missed entirely in the first version.
 moonbit-reserved-example:
-    rm -rf target/moonbit-reserved target/moonbit-reserved-world
+    rm -rf target/moonbit-reserved target/moonbit-reserved-world target/moonbit-reserved-record
     {{python}} scripts/moonbit_component.py build \
         --wit examples/moonbit-reserved/wit/probe.wit --world probe \
         --out target/moonbit-reserved --clean
     {{python}} scripts/moonbit_component.py build \
         --wit examples/moonbit-reserved/wit/world-export.wit --world probe \
         --out target/moonbit-reserved-world \
+        --impl examples/moonbit-reserved/impl --clean
+    {{python}} scripts/moonbit_component.py build \
+        --wit examples/moonbit-reserved/wit/record-field.wit --world probe \
+        --out target/moonbit-reserved-record \
         --impl examples/moonbit-reserved/impl --clean
 
 # CI checks (format check + clippy + test)

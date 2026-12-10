@@ -36,6 +36,7 @@ Both worlds are checked by `just moonbit-reserved-example`.
 |---|---|---|
 | `wit/probe.wit` | interface members named after the four gap words, two of them as **parameter** names | escaping that stops at function declarations — a `nobreak : UInt` parameter has to be renamed with its declaration or the package does not resolve |
 | `wit/world-export.wit` | a **world-level** export named `extend` | an extractor that only reads `interface` members, which is what the first version did |
+| `wit/record-field.wit` | an **inline** record whose fields are `extend`/`nobreak` | (a) renaming a field's declaration without its access — `wit-bindgen` writes both `extend : UInt` and `(o).extend`, and they have to move together; (b) an extractor that needs a line-leading `name: type`, which an inline record never has |
 
 The world-export one is the sharper of the two. Before the fix the extractor
 reported `reserved 0` for it, the escape stage rewrote nothing, and the build

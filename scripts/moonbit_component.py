@@ -132,6 +132,11 @@ def stage_escape(tree: Path, reserved: set[str]) -> int:
                 # fixture in examples/moonbit-reserved exists.
                 seg = re.sub(rf"(?<![\w.])({re.escape(w)})(\s*~?\s*:)", rf"{w}_\2", seg)
                 seg = re.sub(rf"\(({re.escape(w)})\)", f"({w}_)", seg)
+                # A record field named after a reserved word is emitted twice:
+                # `struct Opts { extend : UInt; }` and the access `(o).extend`.
+                # Renaming only the declaration leaves the two disagreeing, so
+                # the access moves with it.
+                seg = re.sub(rf"(?<![\w])\.{re.escape(w)}(?![\w])", f".{w}_", seg)
                 parts[i] = seg
             out = "".join(parts)
         if out != src:

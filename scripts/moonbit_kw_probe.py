@@ -284,6 +284,11 @@ def cached_probe(moonc: str, names: list[str], when: str, cache_path: Path,
 # --- WIT identifier extraction ---------------------------------------------
 def wit_identifiers(text: str) -> set[str]:
     """Identifiers a WIT file turns into MoonBit declarations."""
+    # Comments are prose, not names. Without this the `Default:` in
+    # `/// Error correction level. Default: "m".` yields `efault` — noise that
+    # costs a probe — and worse, a reserved word mentioned in prose would be
+    # sent to the rewrite, which then hunts for it in generated code.
+    text = re.sub(r"//[^\n]*", "", text)
     found: set[str] = set()
     found |= set(re.findall(r"^[ \t]+([a-z][a-z0-9-]*)[ \t]*:[ \t]*(?:async[ \t]+)?func\(", text, re.M))
     for m in re.finditer(r"func\(([^)]*)\)", text):
@@ -302,6 +307,14 @@ def wit_identifiers(text: str) -> set[str]:
         r"^[ \t]*(?:export|import)[ \t]+([a-z][a-z0-9-]*)[ \t]*:[ \t]*(?:async[ \t]+)?func\(",
         text, re.M))
     found |= set(re.findall(r"^[ \t]*type[ \t]+([a-z][a-z0-9-]*)[ \t]*=", text, re.M))
+    # Any `name :` is a name wit-bindgen may emit: a record field, a function
+    # parameter, a world item. Enumerating the shapes missed the ones that do
+    # not start a line — `record opts { extend: u32 }` written inline was
+    # invisible, and so was a field whose type is a named record rather than a
+    # builtin. Over-extracting is harmless: an escaped word is only rewritten
+    # where it is actually found in the generated tree, so a name that never
+    # appears costs one cached probe and nothing else.
+    found |= set(re.findall(r"(?<![a-z0-9-])([a-z][a-z0-9-]*)[ \t]*:", text))
     found |= set(re.findall(r"^[ \t]+([a-z][a-z0-9-]*)[ \t]*:[ \t]*(?:option|list|u8|u16|u32|u64|s8|s16|s32|s64|f32|f64|bool|string|char)", text, re.M))
     return found
 
@@ -463,6 +476,21 @@ world w { export i; }
     # WIT printed `LATENT ref` while `ref` was not among its six identifiers.
     check("soft set is scoped to the requested names",
           scope_soft({"ref", "static"}, ["text", "size"]) == set())
+    # MUT:comment-noise — comments are prose. `Default:` in a doc comment used
+    # to yield `efault`, and a reserved word mentioned in prose would have been
+    # hunted in generated code.
+    check("comments are not identifiers",
+          wit_identifiers("/// Default: \"m\".\nworld w { export f: func(); }\n")
+          == {"f"})
+    # MUT:inline-record — the extractor required a line-leading `name: type`,
+    # which an inline record never has (measured: `reserved 0` for a world whose
+    # record fields were `extend`/`nobreak`).
+    check("inline record fields are extracted",
+          {"extend", "nobreak"} <= wit_identifiers(
+              "interface i { record o { extend: u32, nobreak: u32 } }\n"))
+    # A name whose type is another named record, not a builtin.
+    check("fields typed as named records are extracted",
+          {"o"} <= wit_identifiers("interface i { f: func(o: opts) -> u32; }\n"))
     check("soft set keeps a word that was asked about",
           scope_soft({"ref", "static"}, ["text", "ref"]) == {"ref"})
     check("soft shape is NOT hard", HARD_RE.search(soft_line) is None)
