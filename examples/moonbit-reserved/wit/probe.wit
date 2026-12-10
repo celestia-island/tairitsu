@@ -1,19 +1,16 @@
 package celestia:moonbit-reserved-probe@0.1.0;
 
-// Deliberately spelled with identifiers the MoonBit compiler reserves, so the
-// pipeline's escape stage has something real to rewrite. Import-only: the
-// component has no exports, so no hand-written implementation is needed and the
-// whole thing stays a build-time check of the escape path.
+// The four identifiers this compiler refuses that `wit-bindgen moonbit` 0.64.0
+// does **not** escape itself. Everything else in MoonBit's reserved set is
+// either already escaped upstream or cannot be written as a WIT name at all —
+// see README.md for the measurement.
 //
-// The spellings are the ones measured to be refused by `moonc v1.0.0-rc2`:
-// `extend`, `continue`, `declare`, `nobreak`, `init`, `main`. Note `nobreak`
-// and `main` appear as *parameter* names, not function names — that position is
-// what caught the escape stage rewriting only `name(` and leaving the signature
-// untouched, which produced a package that did not resolve.
+// Two of these (`declare`, `nobreak`) appear as parameter names as well as
+// function names, which is the position that caught the escape stage rewriting
+// only `name(` and leaving the signature alone.
 interface reserved {
-    extend: func(continue: u32) -> u32;
     declare: func(nobreak: u32) -> u32;
-    init: func(main: u32) -> u32;
+    extend: func(lexmatch: u32) -> u32;
 }
 
 world probe {
