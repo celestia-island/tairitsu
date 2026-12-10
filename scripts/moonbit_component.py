@@ -96,7 +96,13 @@ def stage_escape(tree: Path, reserved: set[str]) -> int:
         for w in reserved:
             out = re.sub(rf"(\bpub\s+fn\s+){re.escape(w)}\(", rf"\1{w}_(", out)
             out = re.sub(rf"(\bdeclare\s+pub\s+fn\s+){re.escape(w)}\(", rf"\1{w}_(", out)
-            parts = re.split(r'("(?:[^"\\\\]|\\\\.)*")', out)
+            # Protect what must not be rewritten: double-quoted strings (they
+            # carry `#export_name` spellings) and comments (rewriting prose turns
+            # a correct comment into a lie — measured: `// coded as extend(x)`
+            # came back as `extend_(x)`). A `#|` WASM body is deliberately not
+            # protected: its tokens are `local.get` / `(local i32)`, which match
+            # none of the three patterns below.
+            parts = re.split(r'("(?:[^"\\]|\\.)*"|//[^\n]*)', out)
             for i in range(0, len(parts), 2):
                 seg = parts[i]
                 seg = re.sub(rf"(?<![\w.]){re.escape(w)}\(", f"{w}_(", seg)
@@ -142,6 +148,11 @@ def stage_overlay(tree: Path, impl: Path | None) -> int:
     for src in sorted(impl.rglob("*")):
         if not src.is_file():
             continue
+        if src.is_symlink():
+            # `copy2` would follow the link and copy its target, so an impl tree
+            # containing a symlink pulls content from outside the tree into a
+            # file the compiler then reads.
+            raise StageError("overlay", [], f"refusing symlink in --impl: {src}", 1)
         rel = src.relative_to(impl)
         dst = tree / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -164,7 +175,12 @@ def stage_deps(tree: Path, deps: list[str]) -> int:
     """
     if not deps:
         return 0
+    bad = [d for d in deps if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[^\s]+", d)]
+    if bad:
+        raise StageError("deps", [], f"--dep wants MODULE@VERSION, got {bad}", 1)
     manifest = tree / "moon.mod"
+    if not manifest.is_file():
+        raise StageError("deps", [], f"no moon.mod under {tree}", 1)
     text = manifest.read_text()
     if "import {" in text:
         raise StageError("deps", [], f"{manifest} already has an import block", 1)
@@ -227,8 +243,6 @@ def cmd_build(args) -> int:
     if args.moon_home:
         env["MOON_HOME"] = args.moon_home
         env["PATH"] = str(Path(args.moon_home) / "bin") + os.pathsep + env.get("PATH", "")
-    if args.node:
-        env["PATH"] = str(Path(args.node).parent) + os.pathsep + env.get("PATH", "")
 
     total = len(STAGES)
     print(f"[1/{total}] generate  ({wit.name} -> {tree})")
@@ -390,7 +404,6 @@ def main(argv: list[str]) -> int:
     b.add_argument("--moonc", default="")
     b.add_argument("--moon-home", default="")
     b.add_argument("--wasm-tools", default="")
-    b.add_argument("--node", default="")
     b.add_argument("--cache", default="")
     b.add_argument("--json", default="")
     b.set_defaults(func=cmd_build)

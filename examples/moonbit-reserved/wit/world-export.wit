@@ -1,0 +1,15 @@
+package celestia:moonbit-reserved-probe@0.2.0;
+
+// The shape the pipeline exists for: a **world-level** function export whose
+// name the compiler reserves. `wit-bindgen` emits it unchanged for `extend`
+// (it does escape `init`/`main`/`enumview` itself, but not this one), so
+// without the escape stage the generated `declare pub fn extend(` does not
+// parse.
+//
+// This file exists because the first version of the pipeline only extracted
+// identifiers from `interface` members: it reported `reserved 0` here and then
+// failed at `moon check` with a parse error that says nothing about reserved
+// words.
+world probe {
+    export extend: func(x: u32) -> u32;
+}

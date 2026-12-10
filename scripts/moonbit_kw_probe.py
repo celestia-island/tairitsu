@@ -32,13 +32,18 @@ candidate names. `syncheck` agrees with `moon check` on 16/16 probe words
 
 Two layers, because one is not enough
 --------------------------------------
-`syncheck` is a *parser*, so it misses identifiers that parse cleanly but are
-rejected later. Measured: `init` and `main` both parse fine and both are
-refused by `moon check` (`` `init` function must have no arguments and no
-return value ``; `` Unexpected main function in the non-main package ``) — a
-plugin world that wants an `init` entry point hits this immediately.
-`--layer parse|semantic|both` selects which answer is authoritative; `both`
-(default) is the only setting that is safe for code generation.
+Two layers exist because a parser can accept a name that the semantic pass then
+refuses. `--layer parse|semantic|both` selects which answer is authoritative;
+`both` (default) is the only setting that is safe for code generation.
+
+The second layer is not hypothetical, but the example that first motivated it no
+longer holds: `moonc syncheck` on `pub fn init(x : Int) -> Int` and on
+`pub fn main(x : Int) -> Int` now reports `E3003` itself, so those two are
+classified by the parser layer and never reach the semantic probe. What the
+semantic layer still buys is the general case — a name the parser cannot see a
+problem with but a later phase rejects — and that path is the one with the
+least test coverage; the self-tests exercise the two diagnostic shapes, not the
+layering itself.
 
 The three integration points
 ----------------------------
@@ -61,7 +66,10 @@ Usage:
   python3 scripts/moonbit_kw_probe.py verify --wit FILE.wit
   python3 scripts/moonbit_kw_probe.py selftest
 
-Exit codes: 0 = ran and every need confirms, 1 = a gap was found, 2 = could not run.
+Exit codes: 0 = ran and every need confirms, 1 = a gap was found, 2 = could not run,
+3 = `--when release` was asked for a name with no baked answer for this compiler
+version (see `release` below) — a caller that treats 3 as a crash is right to,
+because it did not get an answer.
 """
 from __future__ import annotations
 
@@ -259,9 +267,17 @@ def cached_probe(moonc: str, names: list[str], when: str, cache_path: Path,
         cache[key] = known
         cache.setdefault("_soft", {})[key] = sorted(soft_known)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cache_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cache, indent=1, sort_keys=True))
-        tmp.replace(cache_path)
+        # A fixed `.tmp` name is shared mutable state: two concurrent runs write
+        # the same path, and one rename can win over the other's content.
+        fd, tmp_name = tempfile.mkstemp(dir=str(cache_path.parent),
+                                        prefix=cache_path.name + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write(json.dumps(cache, indent=1, sort_keys=True))
+            os.replace(tmp_name, cache_path)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
     return {n: known.get(n, False) for n in names}, scope_soft(soft_known, names)
 
 
@@ -276,6 +292,15 @@ def wit_identifiers(text: str) -> set[str]:
                 name = part.split(":")[0].strip()
                 if re.fullmatch(r"[a-z][a-z0-9-]*", name):
                     found.add(name)
+    # A world item can declare a function directly, with no enclosing
+    # interface: `world w { export extend: func(x: u32); }`. Missing this was
+    # the whole hole — the pipeline exists for that shape, reported `reserved 0`
+    # and then failed to parse the generated `declare pub fn extend(`.
+    # `func(` is required so that `export name: interface { .. }` is not
+    # mistaken for a function.
+    found |= set(re.findall(
+        r"^[ \t]*(?:export|import)[ \t]+([a-z][a-z0-9-]*)[ \t]*:[ \t]*(?:async[ \t]+)?func\(",
+        text, re.M))
     found |= set(re.findall(r"^[ \t]*type[ \t]+([a-z][a-z0-9-]*)[ \t]*=", text, re.M))
     found |= set(re.findall(r"^[ \t]+([a-z][a-z0-9-]*)[ \t]*:[ \t]*(?:option|list|u8|u16|u32|u64|s8|s16|s32|s64|f32|f64|bool|string|char)", text, re.M))
     return found

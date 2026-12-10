@@ -3,7 +3,16 @@
 `wit/qr.wit` is a copy of `hikari/packages/wasm/qr/wit/qr.wit`. The Rust
 implementation lives in hikari and remains the production one; this port proves
 the same contract can be implemented in MoonBit and that the resulting component
-is interchangeable with it.
+agrees with it on the recorded cases.
+
+**It is not interchangeable for empty input.** `encode("")` returns a normal v1
+symbol from the Rust component and `Err("qr encode: input is empty")` from this
+one, because `allenli178/moon-qrcode` refuses an empty payload (`encode` and
+`encode_segments([])` both raise `EmptyInput`). The contract says nothing about
+emptiness, so a consumer that switches components observes a behaviour change on
+an input the contract permits. Nothing in `expected/` covers it, and no fix is
+offered here: the library cannot express it. Treat the two as equivalent for
+non-empty payloads only.
 
 ## What is checked
 

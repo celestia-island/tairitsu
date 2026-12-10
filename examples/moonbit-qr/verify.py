@@ -64,7 +64,7 @@ import(process.argv[2]).then(async (m) => {
 """
 
 
-def load_expected(name: str) -> tuple[str, list[bool]]:
+def load_expected(name: str) -> tuple[dict, list[bool]]:
     lines = (EXPECTED / f"{name}.txt").read_text().splitlines()
     # `;` not `#`: a `#` is a dark module, so it cannot also mark a comment.
     header = [ln for ln in lines if ln.startswith(";")]
@@ -75,6 +75,14 @@ def load_expected(name: str) -> tuple[str, list[bool]]:
             if f"{key}=" in ln:
                 meta[key] = ln.split(f"{key}=")[1].split()[0]
     flat = [ch == "#" for row in rows for ch in row]
+    # A truncated fixture would otherwise fail with a confusing "N modules
+    # differ" instead of saying the fixture is short: the shape is part of the
+    # reference, not just its contents.
+    want = int(meta.get("size", "0")) ** 2
+    if len(rows) != int(meta.get("size", "0")) or len(flat) != want:
+        raise SystemExit(
+            f"{name}.txt: expected {meta.get('size')} rows / {want} modules, "
+            f"found {len(rows)} rows / {len(flat)} modules")
     return meta, flat
 
 
