@@ -98,7 +98,18 @@ def stage_escape(tree: Path, reserved: set[str]) -> int:
             out = re.sub(rf"(\bdeclare\s+pub\s+fn\s+){re.escape(w)}\(", rf"\1{w}_(", out)
             parts = re.split(r'("(?:[^"\\\\]|\\\\.)*")', out)
             for i in range(0, len(parts), 2):
-                parts[i] = re.sub(rf"(?<![\w.]){re.escape(w)}\(", f"{w}_(", parts[i])
+                seg = parts[i]
+                seg = re.sub(rf"(?<![\w.]){re.escape(w)}\(", f"{w}_(", seg)
+                # A parameter has to move with its declaration or the package
+                # does not resolve: a WIT argument called `nobreak` is emitted
+                # as `(nobreak : UInt)` in the signature and `(nobreak)` at the
+                # call site. Rewriting only `name(` left the signature alone and
+                # the build failed at `moon check` with a type error that never
+                # mentions a reserved word — which is why the reserved-word
+                # fixture in examples/moonbit-reserved exists.
+                seg = re.sub(rf"(?<![\w.])({re.escape(w)})(\s*~?\s*:)", rf"{w}_\2", seg)
+                seg = re.sub(rf"\(({re.escape(w)})\)", f"({w}_)", seg)
+                parts[i] = seg
             out = "".join(parts)
         if out != src:
             f.write_text(out)
@@ -276,6 +287,10 @@ def cmd_build(args) -> int:
     run_stage("embed", [wasm_tools, "component", "embed", str(wit), "--world", args.world,
                         "--encoding", "utf16", str(core), "-o", str(emb)])
     run_stage("new", [wasm_tools, "component", "new", str(emb), "-o", str(comp)])
+    # `component new` can emit a component that does not validate — a bad string
+    # encoding or a stack-discipline error in inline wasm only surfaces here — so
+    # the artefact is checked rather than assumed good.
+    run_stage("validate", [wasm_tools, "validate", str(comp)])
     print(f"          {comp.name}: {comp.stat().st_size} B")
 
     print("\nOK")

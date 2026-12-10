@@ -279,6 +279,15 @@ moonbit-qr-example:
     jco transpile examples/moonbit-qr/qr.component.wasm -o target/moonbit-qr-js
     {{python}} examples/moonbit-qr/verify.py --js target/moonbit-qr-js/qr.component.js
 
+# Exercise the escape stage on identifiers the compiler actually refuses.
+# The QR example contains none of them, so without this the pipeline's headline
+# behaviour ("ask the compiler, rewrite what it refused") has no end-to-end run.
+moonbit-reserved-example:
+    rm -rf target/moonbit-reserved
+    {{python}} scripts/moonbit_component.py build \
+        --wit examples/moonbit-reserved/wit/probe.wit --world probe \
+        --out target/moonbit-reserved --clean
+
 # CI checks (format check + clippy + test)
 ci: wit-sync-check wit-surface-check wit-ops-check wit-generator-check wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"

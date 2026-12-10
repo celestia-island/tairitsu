@@ -25,12 +25,21 @@ All five match **module for module**.
 
 At `ecc = l` the two implementations pick different masks (this port picks the
 mask by ISO Annex J scoring; the Rust `qrcode` crate reaches a different
-minimum), so the matrices differ while both decode to the same payload — checked
-with `zxing-cpp`, which reads `HELLO WORLD` / level `L` out of both. That is a
-legal difference: the contract deliberately does not carry a mask field, so the
-modules are the entire public surface and either choice satisfies it. `L` is
-therefore not in `expected/`; adding it would encode a mask choice as if it were
-part of the contract.
+minimum), so the matrices differ while both decode to the same payload.
+
+**How that was checked, and what this repository does *not* reproduce.** It was
+done once by hand during development: encode `HELLO WORLD` at `ecc = l` with
+both components, then decode each matrix with `zxing-cpp`'s Python bindings
+(`zxingcpp.read_barcodes`), which returned `HELLO WORLD` / level `L` from both.
+There is no script, fixture or CI step for it — reproducing it needs a QR decoder
+this repository does not depend on, so the check is recorded here as a manual
+observation rather than asserted by `verify.py`. Treat it as unverified by the
+tree.
+
+That difference is legal either way: the contract deliberately carries no mask
+field, so the modules are the entire public surface and either choice satisfies
+it. `L` is therefore not in `expected/` — adding it would encode one
+implementation's mask choice as if it were part of the contract.
 
 ## Building
 

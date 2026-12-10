@@ -56,10 +56,10 @@ identical, so the flag matters for cost and for what can be trusted from cache:
             can silently rot against a newer compiler.
 
 Usage:
-  python3 _tools/moonbit_kw_probe.py probe  --names a,b,c [--when generate] [--json out]
-  python3 _tools/moonbit_kw_probe.py scan   --wit FILE.wit [--when generate] [--json out]
-  python3 _tools/moonbit_kw_probe.py verify --wit FILE.wit
-  python3 _tools/moonbit_kw_probe.py selftest
+  python3 scripts/moonbit_kw_probe.py probe  --names a,b,c [--when generate] [--json out]
+  python3 scripts/moonbit_kw_probe.py scan   --wit FILE.wit [--when generate] [--json out]
+  python3 scripts/moonbit_kw_probe.py verify --wit FILE.wit
+  python3 scripts/moonbit_kw_probe.py selftest
 
 Exit codes: 0 = ran and every need confirms, 1 = a gap was found, 2 = could not run.
 """
@@ -194,6 +194,17 @@ def probe_semantic(moonc: str, names: list[str], workdir: Path) -> dict[str, boo
     return verdict
 
 
+def scope_soft(soft: set[str], names: list[str]) -> set[str]:
+    """Keep only the reserved-for-future words this caller actually asked about.
+
+    The cache accumulates every identifier ever probed, so returning its soft
+    set whole makes `scan` report words that are not in the WIT at all: a scan
+    of the QR contract printed `LATENT ref` while its six identifiers are
+    ecc/modules/options/size/text/version.
+    """
+    return soft & set(names)
+
+
 def cached_probe(moonc: str, names: list[str], when: str, cache_path: Path,
                  layer: str = "both") -> tuple[dict[str, bool], set[str]]:
     """Probe with a version-keyed cache. `release` mode refuses to probe at all."""
@@ -222,7 +233,7 @@ def cached_probe(moonc: str, names: list[str], when: str, cache_path: Path,
                 file=sys.stderr,
             )
             raise SystemExit(3)
-        return {n: known.get(n, False) for n in names}, soft_known
+        return {n: known.get(n, False) for n in names}, scope_soft(soft_known, names)
 
     todo = [n for n in names if n not in known]
     if todo:
@@ -251,7 +262,7 @@ def cached_probe(moonc: str, names: list[str], when: str, cache_path: Path,
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(cache, indent=1, sort_keys=True))
         tmp.replace(cache_path)
-    return {n: known.get(n, False) for n in names}, soft_known
+    return {n: known.get(n, False) for n in names}, scope_soft(soft_known, names)
 
 
 # --- WIT identifier extraction ---------------------------------------------
@@ -420,6 +431,15 @@ world w { export i; }
     # the hard shape and semantic rejections block a build; E0035 warnings do not.
     soft_line = "f.mbt:4:8 [E0035] Warning (reserved_keyword): The word `ref` is reserved for possible future use."
     check("soft shape parses", SOFT_RE.search(soft_line).group(1) == "ref")
+
+    # MUT:soft-scoped — `cached_probe` must return only the names the caller
+    # asked about. Before the fix it returned the whole cached soft set, so a
+    # WIT containing none of those words still reported one: a scan of the QR
+    # WIT printed `LATENT ref` while `ref` was not among its six identifiers.
+    check("soft set is scoped to the requested names",
+          scope_soft({"ref", "static"}, ["text", "size"]) == set())
+    check("soft set keeps a word that was asked about",
+          scope_soft({"ref", "static"}, ["text", "ref"]) == {"ref"})
     check("soft shape is NOT hard", HARD_RE.search(soft_line) is None)
     check("hard shape is NOT soft",
           SOFT_RE.search("f.mbt:1:7 [E3002] Parse error, unexpected token `extend`") is None)
