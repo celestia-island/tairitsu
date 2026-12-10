@@ -66,6 +66,8 @@ pub fn rsx(input: TokenStream) -> TokenStream {
 /// - Scope-based isolation
 /// - Support for inline content or file paths
 /// - Returns (css, class_map) tuple
+/// - Compilation failure is a compile error at the macro call site (never a
+///   silent comment in the emitted CSS)
 ///
 /// # Example
 /// ```ignore
@@ -89,6 +91,11 @@ pub fn rsx(input: TokenStream) -> TokenStream {
 ///
 /// // From file (relative to crate root)
 /// let (css, class_map) = scss! { file: "styles/main.scss" };
+///
+/// // A bare string literal ending in ".scss" is also treated as a file
+/// // path (relative to the crate root); other bare literals are inline
+/// // SCSS content.
+/// let (css, class_map) = scss! { "styles/main.scss" };
 ///
 /// // With scope for isolation
 /// let (css, class_map) = scss! {
