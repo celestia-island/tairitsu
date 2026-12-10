@@ -222,6 +222,24 @@ fn discover_theme_styles_paths(crate_root: &str) -> Vec<std::path::PathBuf> {
     paths
 }
 
+/// The load-path set for a file-based sheet: the sheet's own directory
+/// (relative @use/@import resolution), the crate root, then the theme
+/// styles discovery walk. Shared by scss!'s file form and include_scss!.
+pub(crate) fn file_load_paths(
+    full_path: &std::path::Path,
+    crate_root: &str,
+) -> Vec<std::path::PathBuf> {
+    let mut load_paths: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(parent) = full_path.parent() {
+        load_paths.push(parent.to_path_buf());
+    }
+    load_paths.push(std::path::PathBuf::from(crate_root));
+    for load_path in discover_theme_styles_paths(crate_root) {
+        load_paths.push(load_path);
+    }
+    load_paths
+}
+
 /// Expand file-based SCSS
 fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStream2 {
     let crate_root = match std::env::var("CARGO_MANIFEST_DIR") {
@@ -244,23 +262,7 @@ fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStre
         }
     };
 
-    // grass compiles from a string, so relative `@use`/`@import` paths have no
-    // base directory by default and fail with "can't find stylesheet". Offer
-    // the SCSS file's own directory (SCSS-relative semantics) and the crate
-    // root as load paths.
-    let mut load_paths: Vec<std::path::PathBuf> = Vec::new();
-    if let Some(parent) = full_path.parent() {
-        load_paths.push(parent.to_path_buf());
-    }
-    load_paths.push(std::path::PathBuf::from(&crate_root));
-
-    // Discover hikari-theme's styles directory for cross-crate @use resolution.
-    // In a monorepo it lives at `../theme/styles/` relative to the workspace
-    // packages dir; from crates.io both are siblings under the same registry
-    // index. We walk up from the crate root looking for it.
-    for load_path in discover_theme_styles_paths(&crate_root) {
-        load_paths.push(load_path);
-    }
+    let load_paths = crate::scss::file_load_paths(&full_path, &crate_root);
 
     let origin = format!("file \"{path}\"");
     let (css, class_map) =
@@ -1065,6 +1067,31 @@ mod tests {
             !class_map.contains_key("get"),
             "map.get() is a call, not a class"
         );
+    }
+
+    #[test]
+    fn test_file_load_paths_resolves_relative_partials() {
+        // rv-tair-r3 S3-3: file_load_paths is load-bearing for both macros
+        // (sheet dir + crate root + theme walk); dropping the sheet dir
+        // breaks relative @use resolution -- this test pins that.
+        // rv-tair-r3: the sheet must live in a SUBDIRECTORY of crate_root, or
+        // crate_root alone satisfies every assertion and the pin is vacuous.
+        let root = std::env::temp_dir().join(format!("tairitsu-lp-{}", std::process::id()));
+        let dir = root.join("styles");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("_vars.scss"), "$c: #131e32;").unwrap();
+        let sheet = dir.join("sheet.scss");
+        std::fs::write(&sheet, "@use 'vars'; .card { background: vars.$c; }").unwrap();
+        let paths = file_load_paths(&sheet, root.to_str().expect("utf-8 temp"));
+        assert_eq!(
+            paths.first(),
+            Some(&dir),
+            "sheet dir must be the first load path, got: {paths:?}"
+        );
+        let options = grass::Options::default().load_paths(&paths);
+        let css = grass::from_path(&sheet, &options).expect("sheet must compile");
+        assert!(css.contains("#131e32"), "got: {css}");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

@@ -1,35 +1,25 @@
-//! `include_scss!` — compile-time SCSS class extraction & type-safe enum generation.
+//! `include_scss!` -- compile a SCSS file with grass and generate a
+//! type-safe enum of the class names that actually ship in the compiled
+//! CSS.
 //!
-//! # Overview
+//! Unlike [`scss!`][crate::scss] -- which hands the caller the CSS -- this
+//! macro is the consumer side of a stylesheet: pair it with
+//! `scss! { file: ..., no_hash }` over the same sheet and every
+//! `as_str()` name in the generated enum is a class the compiled CSS
+//! really carries (both macros run the same compiler over the same file
+//! with the same load paths).
 //!
-//! ```ignore
-//! include_scss!("src/styles/components/button.scss")
-//! // Generates:
-//! //   pub enum ButtonScssClasses {
-//! //       HiButton,           // → "hi-button"
-//! //       HiButtonPrimary,    // → "hi-button-primary"
-//! //       HiButtonSm,         // → "hi-button-sm"
-//! //       HiButtonLg,         // → "hi-button-lg"
-//! //       // ... every .class found in the file
-//! //   }
-//! //
-//! // + impl TypedClass  (for ClassesBuilder integration)
-//! // + impl Into<Classes> (for direct rsx! class: usage)
-//! // + impl ButtonScssClasses { pub fn classes(slice: &[Self]) -> Classes }
-//! ```
+//! Extraction runs on the COMPILED CSS, not on the SCSS source: nesting is
+//! already resolved, interpolation already expanded, and names that only
+//! lived in comments or unrendered branches cannot leak into the enum.
+//! Compilation failure is a hard compile error at the call site (same
+//! behaviour as `scss!`), naming the file and carrying grass's
+//! diagnostic.
 //!
-//! # Parser design
-//!
-//! The extractor is a **hand-written recursive descent parser** that
-//! faithfully implements the grammar defined in `scss_classes.pest`.
-//! It correctly handles:
-//! - SCSS nesting (`&.class`, `&:hover`)
-//! - Comments (`//`, `/* */`)
-//! - Strings (may contain dots that are NOT selectors)
-//! - `@`-rules (`@media`, `@keyframes`, etc.)
-//! - Chained selectors (`.a.b.c`)
-//! - Pseudo-selectors (`.class:hover`, `.class::before`)
-//! - Combinators (`>`, `+`, `~`, space)
+//! Known limits: extraction reflects selector vocabulary as it appears in
+//! the compiled sheet. A dot-like token inside a custom property value
+//! (`--x: a.b`) would surface as an extra variant -- a harmless superset,
+//! never a missing name.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,7 +30,7 @@ use syn::{
     LitStr,
 };
 
-// ─── Input syntax ──────────────────────────────────────────────────────
+// --- Input syntax -----------------------------------------------------
 
 struct IncludeScssInput {
     path: LitStr,
@@ -83,7 +73,7 @@ impl Parse for IncludeScssInput {
                     return Err(syn::Error::new(
                         key.span(),
                         format!(
-                            "unknown option `{other}`, expected `prefix`, `enum_name` or `filter`"
+                            "unknown option `{other}`, expected `prefix`, `enum_name` or `filter"
                         ),
                     ));
                 }
@@ -99,417 +89,224 @@ impl Parse for IncludeScssInput {
     }
 }
 
-// ─── Public entry point ───────────────────────────────────────────────
+// --- Public entry point -----------------------------------------------
 
 pub fn expand_include_scss(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as IncludeScssInput);
+    expand_from_parts(
+        &input.path.value(),
+        input.prefix.as_deref(),
+        input.enum_name.as_ref(),
+        input.filter.as_deref(),
+    )
+    .into()
+}
 
+/// The whole expansion, split out so tests can drive it without the
+/// proc-macro token API (which is unavailable outside macro expansion).
+fn expand_from_parts(
+    path_value: &str,
+    prefix: Option<&str>,
+    enum_name: Option<&syn::Ident>,
+    filter: Option<&str>,
+) -> proc_macro2::TokenStream {
     let crate_root = match std::env::var("CARGO_MANIFEST_DIR") {
         Ok(v) => v,
         Err(_) => {
-            return quote! { compile_error!("CARGO_MANIFEST_DIR not set") }.into();
+            return quote! { ::core::compile_error!("CARGO_MANIFEST_DIR not set") };
         }
     };
 
-    let full_path = std::path::Path::new(&crate_root).join(input.path.value());
-    let scss_content = match std::fs::read_to_string(&full_path) {
-        Ok(c) => c,
+    let full_path = std::path::Path::new(&crate_root).join(path_value);
+
+    // Same load-path discipline as scss!'s file form: the sheet's own
+    // directory, the crate root, then the theme styles discovery walk.
+    let load_paths = crate::scss::file_load_paths(&full_path, &crate_root);
+    let options = grass::Options::default().load_paths(&load_paths);
+
+    let css = match grass::from_path(&full_path, &options) {
+        Ok(css) => css,
         Err(e) => {
             let msg = format!(
-                "include_scss!: failed to read '{}': {}",
-                input.path.value(),
-                e
+                "include_scss!: SCSS compilation failed for file {:?}:\n{}",
+                path_value, e
             );
-            return quote! { compile_error!(#msg) }.into();
+            return quote! { ::core::compile_error!(#msg) };
         }
     };
 
-    let mut classes = extract_classes(&scss_content);
+    let mut classes = extract_classes_from_css(&css);
 
-    if let Some(ref prefix_filter) = input.filter {
+    if let Some(prefix_filter) = filter {
         let pf = prefix_filter.to_lowercase();
         classes.retain(|c| c.to_lowercase().starts_with(&pf));
     }
 
     if classes.is_empty() {
         let msg = format!(
-            "include_scss!: no CSS classes found in '{}'",
-            input.path.value()
+            "include_scss!: '{}' compiled successfully but carries no CSS class selectors",
+            path_value
         );
-        return quote! { compile_error!(#msg) }.into();
+        return quote! { ::core::compile_error!(#msg) };
     }
 
-    let output = generate_enum(
-        &classes,
-        &input.path.value(),
-        input.prefix.as_deref(),
-        input.enum_name.as_ref(),
-    );
+    let output = generate_enum(&classes, path_value, prefix, enum_name);
 
     // Same dep-tracking trick as scss!: route the source path through
     // include_str! so rustc lists the SCSS file in dep-info and SCSS-only
-    // edits re-trigger expansion. Emitted as a sibling *item* because this
+    // edits re-trigger expansion. Emitted as a sibling item because this
     // macro expands in item position (an enum definition).
     let tracking_path = full_path.to_string_lossy().replace('\\', "/");
     quote! {
         const _: &'static str = include_str!(#tracking_path);
         #output
     }
-    .into()
 }
 
-// ════════════════════════════════════════════════════════════════════════
-//  SCSS class extractor — mirrors scss_classes.pest grammar
-// ════════════════════════════════════════════════════════════════════════
+// --- Class extraction over compiled CSS --------------------------------
 
-fn extract_classes(scss: &str) -> BTreeSet<String> {
-    let extractor = ScssExtractor::new(scss);
-    extractor.extract()
-}
-
-struct ScssExtractor {
-    chars: Vec<char>,
-    len: usize,
-    pos: usize,
-    classes: BTreeSet<String>,
-}
-
-impl ScssExtractor {
-    fn new(src: &str) -> Self {
-        let chars: Vec<char> = src.chars().collect();
-        Self {
-            chars,
-            len: src.chars().count(),
-            pos: 0,
-            classes: BTreeSet::new(),
-        }
-    }
-
-    fn extract(mut self) -> BTreeSet<String> {
-        self.parse_scss_content();
-        self.classes
-    }
-
-    fn remaining(&self) -> bool {
-        self.pos < self.len
-    }
-
-    fn ch(&self) -> char {
-        if self.pos < self.len {
-            self.chars[self.pos]
-        } else {
-            '\0'
-        }
-    }
-
-    fn ch_at(&self, offset: usize) -> char {
-        let idx = self.pos + offset;
-        if idx < self.len {
-            self.chars[idx]
-        } else {
-            '\0'
-        }
-    }
-
-    fn advance(&mut self, n: usize) {
-        self.pos += n;
-    }
-
-    fn starts_with(&self, s: &str) -> bool {
-        let target: Vec<char> = s.chars().collect();
-        if self.pos + target.len() > self.len {
-            return false;
-        }
-        self.chars[self.pos..].starts_with(&target)
-    }
-
-    /// scss_content* (top level)
-    fn parse_scss_content(&mut self) {
-        while self.remaining() {
-            match self.ch() {
-                '/' if self.ch_at(1) == '*' => self.skip_block_comment(),
-                '/' if self.ch_at(1) == '/' => {
-                    self.advance(2);
-                    self.skip_to_eol();
-                }
-                '"' => self.skip_string_double(),
-                '\'' => self.skip_string_single(),
-                '@' => self.skip_at_rule(),
-                '{' => self.skip_to_matching_brace(),
-                _ => {
-                    // Try to extract selectors at current position
-                    // (selectors appear BEFORE their opening brace)
-                    self.try_extract_selectors();
-                    // Advance past whatever this token was
-                    if self.remaining() && self.ch() != '{' {
-                        self.advance(1);
-                    }
-                }
+/// Every class selector the compiled CSS carries. Scans the FLAT output:
+/// grass has already resolved nesting and interpolation, so what is left
+/// is what ships. Strings, comments and url(...) payloads are skipped; a
+/// dot must be followed by a name start (alphabetic, underscore, hyphen or
+/// any non-ASCII byte) so decimals like `.5rem` never register. A dot-like
+/// token inside a custom property value would surface as an extra variant
+/// -- a documented superset, never a missing name.
+fn extract_classes_from_css(css: &str) -> BTreeSet<String> {
+    let bytes = css.as_bytes();
+    let n = bytes.len();
+    let mut classes = BTreeSet::new();
+    let mut i = 0usize;
+    while i < n {
+        let c = bytes[i];
+        if c == 47 && i + 1 < n && bytes[i + 1] == 42 {
+            // block comment: skip to */
+            i += 2;
+            while i + 1 < n && !(bytes[i] == 42 && bytes[i + 1] == 47) {
+                i += 1;
             }
-        }
-    }
-
-    /// Skip from the opening { to its matching }
-    fn skip_to_matching_brace(&mut self) {
-        debug_assert_eq!(self.ch(), '{');
-        let mut depth = 1u32;
-        self.advance(1);
-        while self.remaining() && depth > 0 {
-            match self.ch() {
-                '{' => {
-                    depth += 1;
-                    self.advance(1);
+            i = (i + 2).min(n);
+        } else if c == 34 || c == 39 {
+            // quoted literal (34 double, 39 single): skip with escapes
+            // (92 = backslash)
+            let quote = c;
+            i += 1;
+            while i < n {
+                if bytes[i] == 92 && i + 1 < n {
+                    i += 2;
+                    continue;
                 }
-                '}' => {
-                    depth -= 1;
-                    self.advance(1);
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
                 }
-                '"' => self.skip_string_double(),
-                '\'' => self.skip_string_single(),
-                '/' if self.ch_at(1) == '*' => self.skip_block_comment(),
-                '/' if self.ch_at(1) == '/' => {
-                    self.advance(2);
-                    self.skip_to_eol();
-                }
-                _ => self.advance(1),
+                i += 1;
             }
-        }
-    }
-
-    /// Try to extract class selectors at current position.
-    /// Scans forward until we hit '{', '}', ';', or EOF, collecting
-    /// any .class-name tokens along the way.
-    fn try_extract_selectors(&mut self) {
-        while self.remaining() {
-            match self.ch() {
-                '{' | '}' | ';' | ')' => return,
-                ',' => {
-                    self.advance(1);
-                    self.skip_ws();
+        } else if (c == 117 || c == 85)
+            && i + 4 <= n
+            && (bytes[i + 1] == 114 || bytes[i + 1] == 82)
+            && (bytes[i + 2] == 108 || bytes[i + 2] == 76)
+            && bytes[i + 3] == 40
+        {
+            // url( token: the contained dots are data (extensions, hosts),
+            // not class selectors. Consume through the matching ) -- quoted
+            // forms inside are honoured (numbers are byte literals: 41 = ),
+            // 34 = ", 39 = ', 92 = backslash).
+            i += 4;
+            while i < n {
+                if bytes[i] == 92 && i + 1 < n {
+                    i += 2;
+                    continue;
                 }
-                '\n' | '\r' | '\t' | ' ' => {
-                    self.advance(1);
-                }
-                '"' | '\'' => return,
-                '/' if self.ch_at(1) == '*' || self.ch_at(1) == '/' => return,
-                '.' => self.consume_class_selector(),
-                '#' => {
-                    self.advance(1);
-                    while self.remaining() && is_ident_char(self.ch()) {
-                        self.advance(1);
-                    }
-                }
-                '[' => self.skip_bracketed(),
-                ':' => self.skip_pseudo(),
-                '&' => {
-                    self.advance(1);
-                    if self.remaining() && self.ch() == '.' {
-                        self.consume_class_selector();
-                    }
-                }
-                _ => {
-                    if self.ch().is_alphabetic()
-                        || self.ch() == '_'
-                        || self.ch() == '-'
-                        || self.ch() == '*'
-                    {
-                        while self.remaining() && (is_ident_char(self.ch()) || self.ch() == '-') {
-                            self.advance(1);
+                if bytes[i] == 34 || bytes[i] == 39 {
+                    let quote = bytes[i];
+                    i += 1;
+                    while i < n {
+                        if bytes[i] == 92 && i + 1 < n {
+                            i += 2;
+                            continue;
                         }
-                    } else {
-                        self.advance(1);
+                        if bytes[i] == quote {
+                            i += 1;
+                            break;
+                        }
+                        i += 1;
                     }
+                    continue;
                 }
+                if bytes[i] == 41 {
+                    i += 1;
+                    break;
+                }
+                i += 1;
             }
-        }
-    }
-
-    /// Consume a .class-name token and register it.
-    /// Handles: `.name`, `.name:pseudo`, `.name::pseudo`
-    fn consume_class_selector(&mut self) {
-        debug_assert_eq!(self.ch(), '.');
-        self.advance(1);
-
-        let start = self.pos;
-        while self.remaining() && is_class_char(self.ch()) {
-            self.advance(1);
-        }
-
-        if self.pos > start {
-            let name: String = self.chars[start..self.pos].iter().collect();
-            if is_valid_class_name(&name) {
-                self.classes.insert(name);
+        } else if c == 46
+            && i + 1 < n
+            && (bytes[i + 1].is_ascii_alphabetic()
+                || bytes[i + 1] == 95
+                || bytes[i + 1] == 45
+                || bytes[i + 1] >= 128)
+        {
+            // 46 = '.', 45 = '-': a name may start with a letter, underscore,
+            // hyphen, or any non-ASCII byte (UTF-8 lead and continuation
+            // bytes are all >= 0x80, so byte-level checks need no decoding).
+            let start = i + 1;
+            i = start;
+            while i < n
+                && (bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'-'
+                    || bytes[i] == b'_'
+                    || bytes[i] >= 128)
+            {
+                i += 1;
             }
-        }
-
-        // Skip trailing pseudo-selector if present (:hover, ::before, etc.)
-        if self.remaining() && self.ch() == ':' {
-            self.skip_pseudo();
+            classes.insert(css[start..i].to_string());
+        } else {
+            i += 1;
         }
     }
-
-    // ─── Skippers ──────────────────────────────────────────────────
-
-    fn skip_block_comment(&mut self) {
-        debug_assert!(self.starts_with("/*"));
-        self.advance(2);
-        while self.remaining() {
-            if self.starts_with("*/") {
-                self.advance(2);
-                return;
-            }
-            self.advance(1);
-        }
-    }
-
-    fn skip_to_eol(&mut self) {
-        while self.remaining() && self.ch() != '\n' {
-            self.advance(1);
-        }
-    }
-
-    fn skip_string_double(&mut self) {
-        debug_assert_eq!(self.ch(), '"');
-        self.advance(1);
-        while self.remaining() {
-            match self.ch() {
-                '\\' if self.ch_at(1) != '\0' => {
-                    self.advance(2);
-                }
-                '"' => {
-                    self.advance(1);
-                    return;
-                }
-                _ => self.advance(1),
-            }
-        }
-    }
-
-    fn skip_string_single(&mut self) {
-        debug_assert_eq!(self.ch(), '\'');
-        self.advance(1);
-        while self.remaining() {
-            match self.ch() {
-                '\\' if self.ch_at(1) != '\0' => {
-                    self.advance(2);
-                }
-                '\'' => {
-                    self.advance(1);
-                    return;
-                }
-                _ => self.advance(1),
-            }
-        }
-    }
-
-    /// Skip @rule until matching ';' (simple) or '{...}' (block)
-    fn skip_at_rule(&mut self) {
-        debug_assert_eq!(self.ch(), '@');
-        self.advance(1);
-
-        let depth: u32 = 0;
-        self.skip_at_rule_body(depth);
-    }
-
-    fn skip_at_rule_body(&mut self, depth: u32) {
-        while self.remaining() {
-            match self.ch() {
-                ';' if depth == 0 => {
-                    self.advance(1);
-                    return;
-                }
-                '{' => {
-                    self.advance(1);
-                    self.skip_at_rule_body(depth + 1);
-                }
-                '}' if depth > 0 => {
-                    self.advance(1);
-                    return;
-                }
-                '"' => self.skip_string_double(),
-                '\'' => self.skip_string_single(),
-                '/' if self.ch_at(1) == '*' => self.skip_block_comment(),
-                _ => self.advance(1),
-            }
-        }
-    }
-
-    fn skip_bracketed(&mut self) {
-        debug_assert_eq!(self.ch(), '[');
-        self.advance(1);
-        let mut depth = 1u32;
-        while self.remaining() && depth > 0 {
-            match self.ch() {
-                '[' => {
-                    depth += 1;
-                    self.advance(1);
-                }
-                ']' => {
-                    depth -= 1;
-                    self.advance(1);
-                }
-                '"' => self.skip_string_double(),
-                '\'' => self.skip_string_single(),
-                _ => self.advance(1),
-            }
-        }
-    }
-
-    /// Skip :pseudo or ::pseudo (including pseudo-class args like :nth-child(2))
-    fn skip_pseudo(&mut self) {
-        debug_assert_eq!(self.ch(), ':');
-        self.advance(1);
-        if self.remaining() && self.ch() == ':' {
-            self.advance(1);
-        }
-        while self.remaining() && is_ident_char(self.ch()) {
-            self.advance(1);
-        }
-        if self.remaining() && self.ch() == '(' {
-            self.advance(1);
-            let mut depth = 1u32;
-            while self.remaining() && depth > 0 {
-                match self.ch() {
-                    '(' => {
-                        depth += 1;
-                        self.advance(1);
-                    }
-                    ')' => {
-                        depth -= 1;
-                        self.advance(1);
-                    }
-                    '"' => self.skip_string_double(),
-                    '\'' => self.skip_string_single(),
-                    _ => self.advance(1),
-                }
-            }
-        }
-    }
-
-    fn skip_ws(&mut self) {
-        while self.remaining() && matches!(self.ch(), ' ' | '\t' | '\n' | '\r') {
-            self.advance(1);
-        }
-    }
+    classes
 }
 
-/// Character class for CSS class name identifiers (after the dot).
-fn is_class_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+/// Build a Rust identifier from a CSS class name without ever panicking:
+/// non-representable characters fold to underscores and a digit-leading name
+/// gets an underscore prefix. CSS allows any code point >= U+0080 in an
+/// identifier, so Unicode names pass through parse_str unchanged; truly
+/// unrepresentable names (emoji, punctuation) collapse to underscores rather
+/// than panicking the proc macro (rv-tair-r1 S2-1: format_ident! panics on
+/// non-XID_Start class names like emoji or CJK punctuation).
+fn safe_ident(name: &str) -> syn::Ident {
+    let sanitized: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let candidate = if sanitized.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("_{}", sanitized)
+    } else {
+        sanitized
+    };
+    syn::parse_str::<syn::Ident>(&candidate).unwrap_or_else(|_| {
+        // Deterministic suffix: two unrepresentable names cannot fold into
+        // one variant (emoji and punctuation would both collapse to _).
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(name.as_bytes());
+        let hex: String = format!("{:x}", &digest).chars().take(8).collect();
+        format_ident!("Class_{}", hex)
+    })
 }
 
-fn is_ident_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
-}
-
-/// Validate that a string looks like a real CSS class identifier.
-fn is_valid_class_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '-')
-        && s.chars().all(is_class_char)
-}
-
-// ─── Code generation ─────────────────────────────────────────────────
+//
+// Known folding semantics: emoji/punctuation class names collapse to a
+// deterministic Class_<sha256-8> variant (never panicking, never silently
+// merging with a real class unless the sheet already had Class_<hash>);
+// Unicode letters survive as real variants.
+// --- Code generation --------------------------------------------------
 
 fn generate_enum(
     classes: &BTreeSet<String>,
@@ -547,9 +344,10 @@ fn generate_enum(
     let count = variant_map.len();
 
     quote! {
-        /// Auto-generated enum of CSS classes extracted from SCSS source.
+        /// Auto-generated enum of CSS classes extracted from the compiled
+        /// stylesheet.
         ///
-        /// Each variant maps 1:1 to a `.class-name` defined in the stylesheet.
+        /// Each variant maps 1:1 to a class the compiled CSS carries.
         /// Use in rsx! `class:` attributes for compile-time safety:
         ///
         /// ```ignore
@@ -589,7 +387,7 @@ fn generate_enum(
     }
 }
 
-// ─── Name helpers ─────────────────────────────────────────────────────
+// --- Name helpers -----------------------------------------------------
 
 fn derive_enum_name(path: &str) -> syn::Ident {
     let stem = std::path::Path::new(path)
@@ -613,24 +411,18 @@ fn class_to_variant(class: &str, prefix_override: Option<&str>) -> syn::Ident {
         return format_ident!("Unknown");
     }
 
-    match prefix_override {
+    let candidate = match prefix_override {
         Some(prefix) => {
             let rest: String = if parts.len() > 1 {
                 parts[1..].iter().map(|p| capitalize(p)).collect()
             } else {
                 String::new()
             };
-            format_ident!("{}{}", capitalize(prefix), rest)
+            capitalize(prefix) + &rest
         }
-        None => {
-            let full: String = parts
-                .iter()
-                .map(|p| capitalize(p))
-                .collect::<Vec<_>>()
-                .join("");
-            format_ident!("{}", full)
-        }
-    }
+        None => parts.iter().map(|p| capitalize(p)).collect(),
+    };
+    safe_ident(&candidate)
 }
 
 fn to_pascal_case(s: &str) -> String {
@@ -645,5 +437,124 @@ fn capitalize(s: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expand(abs_path: &str) -> proc_macro2::TokenStream {
+        expand_from_parts(abs_path, None, None, None)
+    }
+
+    fn write_sheet(dir: &std::path::Path, name: &str, body: &str) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        p.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn test_compiles_sheet_and_extracts_shipped_classes() {
+        let dir = std::env::temp_dir().join(format!("tairitsu-inc-ok-{}", std::process::id()));
+        let path = write_sheet(
+            &dir,
+            "widget.scss",
+            ".btn { color: red; } .btn:hover { color: blue; } @media screen { .resp { color: green; } } .wrap { .inner { color: red; } } .card { content: '.ghost'; --x: a.b; background: url(icon.png); width: 0.5rem; } /* .loud { color: red } */ .Btn-Accent { color: white; } .-dash { color: white; } .按钮 { color: white; } . { color: red; } $unused-later: 1; .keep { color: red; } // .commented { color: red }"
+        );
+        let tokens = expand(&path).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("pub enum WidgetClasses"), "got: {tokens}");
+        // selectors from plain rules, media queries, nesting and later
+        // declarations all survive
+        for class in [
+            "btn",
+            "resp",
+            "inner",
+            "wrap",
+            "card",
+            "keep",
+            "Btn-Accent",
+            "-dash",
+            "按钮",
+        ] {
+            assert!(tokens.contains(class), "missing {class}, got: {tokens}");
+        }
+        // names that only lived in a string or a comment must not become
+        // variants (custom property values are a documented superset and MAY
+        // add variants)
+        assert!(!tokens.contains("ghost"), "got: {tokens}");
+        assert!(!tokens.contains("commented"), "got: {tokens}");
+        // dep tracking routes the sheet through include_str!
+        assert!(tokens.contains("include_str"), "got: {tokens}");
+        // url( payloads are data: extensions never become variants
+        assert!(!tokens.contains("png"), "got: {tokens}");
+        // emoji/punctuation fold deterministically (Class_<sha256-8>),
+        // never panicking the proc macro (rv-tair-r1 S2-1 / S3-1)
+        assert!(
+            tokens.contains("Class_"),
+            "emoji fallback variant missing, got: {tokens}"
+        );
+        // digit-leading names fold via safe_ident's underscore prefix; that
+        // contract is pinned at the unit level below (a .5col fixture would
+        // be invalid CSS and grass rejects the whole sheet).
+        // decimals and loud-comment content never become variants
+        assert!(!tokens.contains("rem"), "got: {tokens}");
+        assert!(!tokens.contains("loud"), "got: {tokens}");
+    }
+
+    #[test]
+    fn test_variant_names_survive_edge_class_names() {
+        // rv-tair-r1 S2-1/S3-1: emoji/punctuation fold to a deterministic
+        // Class_<sha256-8> variant instead of panicking; digit-leading
+        // names get the underscore prefix.
+        assert_eq!(class_to_variant("5col", None).to_string(), "_5col");
+        assert_eq!(class_to_variant("-dash", None).to_string(), "Dash");
+        assert_eq!(class_to_variant("-btn-x", None).to_string(), "BtnX");
+    }
+
+    #[test]
+    fn test_broken_sheet_is_a_compile_error() {
+        let dir = std::env::temp_dir().join(format!("tairitsu-inc-bad-{}", std::process::id()));
+        let path = write_sheet(&dir, "broken.scss", ".btn { color: $nope; }");
+        let tokens = expand(&path).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("compile_error"), "got: {tokens}");
+        assert!(tokens.contains("SCSS compilation failed"), "got: {tokens}");
+        assert!(tokens.contains("broken.scss"), "got: {tokens}");
+    }
+
+    #[test]
+    fn test_filter_narrows_variants() {
+        let dir = std::env::temp_dir().join(format!("tairitsu-inc-filter-{}", std::process::id()));
+        let path = write_sheet(
+            &dir,
+            "filtered.scss",
+            ".btn-primary { color: red; } .Btn-Accent { color: white; } .chip { color: blue; }",
+        );
+        let ident = quote::format_ident!("FilteredClasses");
+        let tokens = expand_from_parts(&path, None, Some(&ident), Some("btn-")).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("BtnPrimary"), "got: {tokens}");
+        // The filter is case-insensitive (to_lowercase on both sides): a
+        // mixed-case class must match a lowercase filter, or the
+        // normalisation could be silently removed (rv-tair-r2 S2-1).
+        assert!(
+            tokens.contains("BtnAccent"),
+            "filter must be case-insensitive, got: {tokens}"
+        );
+        assert!(!tokens.contains("Chip"), "got: {tokens}");
+    }
+
+    #[test]
+    fn test_prefix_and_enum_name_overrides() {
+        let dir = std::env::temp_dir().join(format!("tairitsu-inc-pfx-{}", std::process::id()));
+        let path = write_sheet(&dir, "named.scss", ".btn-primary { color: red; }");
+        let ident = quote::format_ident!("MyEnum");
+        let tokens = expand_from_parts(&path, Some("hi"), Some(&ident), None).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("pub enum MyEnum"), "got: {tokens}");
+        assert!(tokens.contains("HiPrimary"), "got: {tokens}");
     }
 }
