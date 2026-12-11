@@ -341,6 +341,12 @@ fn generate_enum(
         })
         .collect();
 
+    // Every variant in the generator's BTreeMap order (variant name). The
+    // class-name set is what consumers compare, so the order is a stable
+    // reproducibility detail rather than a semantic claim.
+    let all_variants: Vec<proc_macro2::TokenStream> =
+        variant_map.keys().map(|v| quote! { Self::#v }).collect();
+
     let count = variant_map.len();
 
     quote! {
@@ -383,6 +389,18 @@ fn generate_enum(
 
             /// Total number of known classes from this SCSS source.
             pub const COUNT: usize = #count;
+
+            /// Every variant, exactly once, in a DETERMINISTIC order —
+            /// currently sorted by variant name (the generator's BTreeMap).
+            /// The order is a reproducibility detail, not a semantic claim:
+            /// consumers compare the class SET (a correspondence guard
+            /// matching shipped classes against emitted ones). If the
+            /// generator's sort ever changes IN A WAY VISIBLE ON THIS
+            /// FIXTURE, the pinned order reds; an equivalent re-sort (e.g.
+            /// variant-name order vs class-name order, which this fixture
+            /// cannot tell apart) would stay green -- update this doc
+            /// manually alongside such a change.
+            pub const ALL: &'static [Self] = &[#(#all_variants),*];
         }
     }
 }
