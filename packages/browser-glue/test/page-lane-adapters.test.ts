@@ -26,7 +26,7 @@ register("./ts-resolve-hook.ts", import.meta.url);
 
 // Real handle tables + `__storeElement` / `__storeNode` / `__lookupElement` /
 // `__lookupNode` (the copy the generated glue modules call).
-await import("../src/runtime/helpers.ts");
+const { lookupElement: moduleLookupElement } = await import("../src/runtime/helpers.ts");
 
 const { INTERFACES } = await import("../src/runtime/registry.ts");
 const { node_exports } = await import("../src/runtime/node.ts");
@@ -106,6 +106,13 @@ test("MUT:d2-document-create-element-ns — createElementNs stores an element ha
       calls.push([namespace, qualifiedName]);
       return { nodeType: 1, namespaceURI: namespace, tagName: qualifiedName };
     },
+    // Present so a mutation that swaps the two ops dies on the namespace
+    // assertion below (the wrong method answers, the recorded namespace does not)
+    // instead of on a missing-function TypeError.
+    createElement(qualifiedName: string) {
+      calls.push(["<createElement>", qualifiedName]);
+      return { nodeType: 1, namespaceURI: "http://www.w3.org/1999/xhtml", tagName: qualifiedName };
+    },
   };
   try {
     const document_exports = exportsOf("document");
@@ -136,6 +143,111 @@ test("MUT:d2-document-create-element-ns — createElementNs stores an element ha
     if (saved === undefined) delete (globalThis as { document?: unknown }).document;
     else (globalThis as { document?: unknown }).document = saved;
   }
+});
+
+// ---------------------------------------------------------------------------
+// D8 / S1 — the remove half: WIT takes TWO parameters and must really detach
+// ---------------------------------------------------------------------------
+test("MUT:remove-event-listener-detaches — the WIT-arity call detaches the listener it names", () => {
+  // `_handwritten.wit`: `remove-event-listener: func(target: u64, listener-id: u64)`,
+  // and jco passes exactly those two. The implementation used to declare a third
+  // `eventType` parameter, so the id arrived as `undefined`, nothing matched, and
+  // every call answered **ok** while the DOM listener stayed attached.
+  const attached: Array<[string, unknown, unknown]> = [];
+  const detached: Array<[string, unknown, unknown]> = [];
+  const element = {
+    nodeType: 1,
+    addEventListener(type: string, handler: unknown, capture: unknown) {
+      attached.push([type, handler, capture]);
+    },
+    removeEventListener(type: string, handler: unknown, capture: unknown) {
+      detached.push([type, handler, capture]);
+    },
+  };
+  const handle = globalThis.__storeElement(element);
+
+  const listener = eventTarget_exports.addEventListener(handle, "click", true);
+  assert.equal(typeof listener, "bigint", "add-event-listener's ok value is a handle");
+  assert.equal(attached.length, 1);
+
+  eventTarget_exports.removeEventListener(handle, listener);
+
+  // MUT:remove-event-listener-detaches — the DOM detachment must use the SAME
+  // (type, handler, capture) triple the listener was added with: the type and the
+  // handler come from the host's own table, the capture flag was stored at add
+  // time because the WIT call does not carry it.
+  assert.deepEqual(
+    detached,
+    [attached[0]],
+    "MUT:remove-event-listener-detaches — remove must detach exactly the listener add attached",
+  );
+  assert.equal(
+    globalThis.__listenerHandles.has(listener),
+    false,
+    "MUT:remove-event-listener-detaches — the host's listener record must be dropped too",
+  );
+});
+
+test("MUT:remove-event-listener-err-not-ok — an unknown or foreign listener id is an err, not a silent ok", () => {
+  // jco reads an import's `result` from the return value (ok) and from what the
+  // function throws (`error.payload` = err). A removal that did not happen is a
+  // failure, and it must travel as the err arm.
+  const getErrorPayload = (error: unknown) =>
+    error && Object.prototype.hasOwnProperty.call(error, "payload")
+      ? (error as { payload: unknown }).payload
+      : error;
+
+  const element = { nodeType: 1, addEventListener() {}, removeEventListener() {} };
+  const other = { nodeType: 1, addEventListener() {}, removeEventListener() {} };
+  const handle = globalThis.__storeElement(element);
+  const otherHandle = globalThis.__storeElement(other);
+
+  // (a) an id this host never minted
+  let unknown: unknown;
+  try {
+    eventTarget_exports.removeEventListener(handle, 0xdead_beefn);
+  } catch (error) {
+    unknown = error;
+  }
+  assert.equal(
+    typeof getErrorPayload(unknown),
+    "string",
+    "MUT:remove-event-listener-err-not-ok — an untracked listener-id must be an err payload",
+  );
+
+  // (b) an id that exists, but was registered on ANOTHER element
+  const foreign = eventTarget_exports.addEventListener(otherHandle, "click", false);
+  let mismatch: unknown;
+  try {
+    eventTarget_exports.removeEventListener(handle, foreign);
+  } catch (error) {
+    mismatch = error;
+  }
+  assert.equal(
+    typeof getErrorPayload(mismatch),
+    "string",
+    "MUT:remove-event-listener-err-not-ok — a listener of another element must be an err payload",
+  );
+});
+
+test("MUT:wit-arity-matches-implementation — the implemented arity equals the WIT declaration", () => {
+  // jco calls an import with exactly the declared parameter list. `Function.length`
+  // is the same fact the op gate derives from source
+  // (`check_wit_ops.py`, including trailing optional parameters: an omitted
+  // TRAILING argument is legal, an EXTRA parameter is not).
+  assert.deepEqual(
+    [
+      ["event-target.add-event-listener", 3, eventTarget_exports.addEventListener.length],
+      ["event-target.remove-event-listener", 2, eventTarget_exports.removeEventListener.length],
+      ["document.create-element-ns", 3, exportsOf("document").createElementNs.length],
+    ],
+    [
+      ["event-target.add-event-listener", 3, 3],
+      ["event-target.remove-event-listener", 2, 2],
+      ["document.create-element-ns", 3, 3],
+    ],
+    "MUT:wit-arity-matches-implementation — a runtime adapter's parameter count must equal the WIT's",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -184,6 +296,50 @@ test("MUT:d3-element-lookup-falls-back-to-node-table — the patch path's node h
     /Element handle .* not found/,
     "MUT:d3-element-lookup-falls-back-to-node-table — only nodeType 1 may resolve as an element",
   );
+});
+
+test("MUT:element-lookup-copies-agree — the two lookupElement copies answer identically", () => {
+  // helpers.ts carries TWO implementations of the same contract: the
+  // globalThis.__lookupElement the generated glue modules call, and a module-level
+  // lookupElement export ("kept in step so the two can never disagree"). Nothing
+  // forced that: relaxing ONLY the module-level copy to accept a text node survived
+  // the whole suite, because nothing calls it. Both are driven here with the same
+  // handles, and the refusal has to be the same refusal.
+  const elementHandle = globalThis.__storeElement({ nodeType: 1, tagName: "DIV" });
+  const textHandle = globalThis.__storeNode({ nodeType: 3, data: "x" });
+  const missingHandle = 0xfeed_facen;
+
+  assert.equal(
+    moduleLookupElement(elementHandle),
+    globalThis.__lookupElement(elementHandle),
+    "MUT:element-lookup-copies-agree — both copies must resolve an element handle to the same object",
+  );
+
+  const cases: Array<[string, bigint]> = [
+    ["a text handle", textHandle],
+    ["an unknown handle", missingHandle],
+  ];
+  for (const [label, handle] of cases) {
+    const outcome = (lookup: (h: bigint) => unknown) => {
+      try {
+        return { resolved: lookup(handle) };
+      } catch (error) {
+        return { refused: String(error) };
+      }
+    };
+    const moduleSide = outcome(moduleLookupElement);
+    const globalSide = outcome(globalThis.__lookupElement);
+    assert.deepEqual(
+      moduleSide,
+      globalSide,
+      "MUT:element-lookup-copies-agree — " + label + " must be answered the same way by both copies",
+    );
+    assert.deepEqual(
+      moduleSide,
+      { refused: "Error: Element handle " + handle + " not found" },
+      "MUT:element-lookup-copies-agree — " + label + " is not an element and must stay a loud refusal",
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------

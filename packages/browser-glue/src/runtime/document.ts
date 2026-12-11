@@ -29,7 +29,15 @@ export const document_exports = {
    * `none`, and inventing a JSON envelope for it would be a format no producer
    * writes).
    */
-  createElementNs(namespace: string | undefined, qualifiedName: string) {
+  createElementNs(
+    namespace: string | undefined,
+    qualifiedName: string,
+    _options: string | undefined,
+  ) {
+    // `_options` is declared ONLY so the implementation's arity equals the WIT's
+    // (a mismatch is what silently broke `remove-event-listener`; the op gate now
+    // fails on it). It is deliberately unused: tairitsu-web passes `none` and
+    // there is no decoded format to forward.
     const el = document.createElementNS(namespace ?? null, qualifiedName);
     return globalThis.__storeElement(el);
   },

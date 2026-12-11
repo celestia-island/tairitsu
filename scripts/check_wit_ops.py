@@ -178,6 +178,12 @@ OP_ALLOW = GLUE_PKG / "wit-op-allow.tsv"
 # gap, a name gap between the runtime and the WIT. It gets its own inventory so
 # the two failure modes stay distinguishable in review.
 STRUCT_ALLOW = GLUE_PKG / "wit-interface-allow.tsv"
+# The third defect shape next to "not declared" and "not implemented": declared
+# and implemented, but with a different NUMBER of parameters than the guest calls
+# with. remove-event-listener was exactly that -- the guest passes two arguments,
+# the host read three, the third was always undefined, and every call answered ok
+# while nothing was detached.
+ARITY_ALLOW = GLUE_PKG / "wit-arity-allow.tsv"
 # Single source of truth for the composed world (`packages/web/wit/composed` is a
 # generated copy, gated byte-for-byte by `sync_wit.py --check`).
 WIT_COMPOSED = REPO_ROOT / "packages" / "browser-worlds" / "wit" / "composed"
@@ -190,6 +196,9 @@ MIN_DISPATCHED = 20
 # Direction 3 (guest exports) has its own floor: a scan that stops matching must
 # read as "the scan broke", exactly like the other two.
 MIN_CALLBACK_SITES = 10
+# The arity arm compares every implemented op, so a scan that stops reading
+# parameter lists must read as "broken", never as "all equal".
+MIN_ARITY_CHECKED = 50
 
 IMPORT_RE = re.compile(
     r"import\s*\{\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\}\s*from\s*\"\./([A-Za-z0-9_$]+)\""
@@ -200,6 +209,14 @@ REGISTRY_KEY_RE = re.compile(
 EMITTER_ENTRY_RE = re.compile(r'^\s*"?([a-z0-9-]+)"?\s*:\s*"([A-Za-z0-9_$]+)"', re.MULTILINE)
 WIT_INTERFACE_RE = re.compile(r"^interface\s+([a-z0-9-]+)\s*\{", re.MULTILINE)
 WIT_FUNC_RE = re.compile(r"^\s+([a-z0-9][a-z0-9-]*)\s*:\s*func\s*\(", re.MULTILINE)
+# The same declarations with their parameter list captured: the arity arm of the
+# gate. Reading it over the same bodies that world_declarations walks is
+# deliberate -- one parser for "which funcs exist", one for "how many
+# parameters", and the two key sets cannot disagree about the interface.
+WIT_FUNC_ARITY_RE = re.compile(
+    r"^\s+(?P<name>[a-z0-9][a-z0-9-]*)\s*:\s*func\s*\((?P<params>[^)]*)\)",
+    re.MULTILINE,
+)
 # `__wasmExports["tairitsu-browser:full/<iface>@0.2.0"]?.<prop>` — the guest
 # export the runtime calls. Deliberately anchored on `__wasmExports` (the
 # transpiled wrapper's namespace installed by `setWasmExports`) so a lookup of
@@ -479,6 +496,214 @@ def world_declarations() -> dict[str, list[str]]:
                 match.group(1), WIT_FUNC_RE.findall(body[: body.find("\n}")])
             )
     return declarations
+
+
+STRING_QUOTES = ('"', "'", chr(96))
+
+
+def count_params(text: str) -> int:
+    """Parameters in a parameter list body, ignoring nesting and literals.
+
+    Both sides of the comparison go through this one function -- the WIT
+    declaration and the TypeScript implementation -- so "2" means the same thing
+    twice. Parameters are the NON-EMPTY top-level comma-separated segments:
+    commas inside (), [], {} or <> are not separators (Record<string, x>,
+    Map<a, b>, list<u64>, (a: T, b: U) => void all stay one parameter), and a
+    trailing comma -- which the runtime's wrapped signatures carry -- is not a
+    parameter of its own. The '>' of an arrow '=>' is not a generic closer.
+    """
+    segments: list[list[str]] = [[]]
+    depth = 0
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char in STRING_QUOTES:
+            quote = char
+            segments[-1].append(char)
+            i += 1
+            while i < len(text):
+                segments[-1].append(text[i])
+                if text[i] == "\\":
+                    if i + 1 < len(text):
+                        segments[-1].append(text[i + 1])
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    break
+                i += 1
+            i += 1
+            continue
+        if char in "([{<":
+            depth += 1
+        elif char in ")]}>":
+            if char == ">" and i > 0 and text[i - 1] == "=":
+                pass  # the '>' of '=>' is not a closer
+            else:
+                depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            segments.append([])
+            i += 1
+            continue
+        segments[-1].append(char)
+        i += 1
+    return len([segment for segment in segments if "".join(segment).strip()])
+
+
+def skip_strings(text: str, start: int, opener: str) -> int:
+    """Index of the closer that matches an opener already consumed, or -1.
+
+    Quote-aware and comment-aware; used to lift one parameter list out of a
+    source file without importing the module (the gate stays dependency-free).
+    """
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    closer = pairs[opener]
+    depth = 1
+    i = start
+    while i < len(text):
+        char = text[i]
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if char == "/" and nxt == "/":
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            continue
+        if char in STRING_QUOTES:
+            quote = char
+            i += 1
+            while i < len(text):
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    break
+                i += 1
+            i += 1
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i if char == closer else -1
+        i += 1
+    return -1
+
+
+@lru_cache(maxsize=1)
+def world_arities() -> dict[str, dict[str, int]]:
+    """interface -> {func -> declared parameter count}, from the single source.
+
+    Same files, same interface bodies and same setdefault policy as
+    world_declarations; only the parameter list is extra.
+    """
+    arities: dict[str, dict[str, int]] = {}
+    for path in sorted(WIT_COMPOSED.glob("*.wit")):
+        wit_text = path.read_text(encoding="utf-8", errors="replace")
+        for match in WIT_INTERFACE_RE.finditer(wit_text):
+            body = wit_text[match.end():]
+            body = body[: body.find("\n}")]
+            arities.setdefault(
+                match.group(1),
+                {
+                    func.group("name"): count_params(func.group("params"))
+                    for func in WIT_FUNC_ARITY_RE.finditer(body)
+                },
+            )
+    return arities
+
+
+def declared_arity(iface: str, func: str) -> int | None:
+    """The parameter count an interface declares for a func (None: undeclared)."""
+    return world_arities().get(iface, {}).get(func)
+
+
+def module_param_texts(module: str) -> dict[str, str]:
+    """key -> that method's parameter-list source, for one runtime module.
+
+    Same scanner as module_exports (same depth/paren/comment/string rules, so the
+    key set cannot drift from what the emitter ships); an extra record is taken at
+    the '(' that follows a key, and the matching ')' is found with skip_strings. A
+    key whose value is not method shorthand has no recorded parameter list, and
+    the caller reports THAT instead of guessing a count.
+    """
+    path = RUNTIME_DIR / f"{module}.ts"
+    source = path.read_text(encoding="utf-8", errors="replace")
+    marker = f"export const {module}_exports = {{"
+    start = source.find(marker)
+    if start < 0:
+        raise SystemExit(f"error: {path.name} does not export {module}_exports")
+
+    texts: dict[str, str] = {}
+    depth = 0
+    parens = 0
+    pending = ""
+    expect_key = True
+    i = start + len(marker) - 1
+    while i < len(source):
+        char = source[i]
+        nxt = source[i + 1] if i + 1 < len(source) else ""
+        if char == "/" and nxt == "/":
+            while i < len(source) and source[i] != "\n":
+                i += 1
+            continue
+        if char == "/" and nxt == "*":
+            i += 2
+            while i < len(source) and not (source[i] == "*" and source[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        if char in STRING_QUOTES:
+            quote = char
+            i += 1
+            while i < len(source):
+                if source[i] == "\\":
+                    i += 2
+                    continue
+                if source[i] == quote:
+                    break
+                i += 1
+            i += 1
+            continue
+        if char == "(":
+            if depth == 1 and parens == 0 and expect_key:
+                name = pending.strip()
+                if name:
+                    close = skip_strings(source, i + 1, "(")
+                    if close > i:
+                        texts[name] = source[i + 1: close]
+            parens += 1
+            if depth == 1:
+                expect_key = False
+            i += 1
+            continue
+        if char == ")":
+            parens -= 1
+            i += 1
+            continue
+        if char == "{":
+            if depth == 0:
+                pending = ""
+                expect_key = True
+            depth += 1
+            i += 1
+            continue
+        if char == "}":
+            depth -= 1
+            if depth == 0:
+                break
+            i += 1
+            continue
+        if depth == 1:
+            if char in (",", "\n") and parens <= 0:
+                pending = ""
+                expect_key = True
+                i += 1
+                continue
+            if expect_key:
+                pending += char
+            if char == ":":
+                expect_key = False
+        i += 1
+    return texts
 
 
 def declared_funcs(iface: str) -> list[str]:
@@ -1749,6 +1974,32 @@ def op_allowances() -> dict[str, str]:
     return entries
 
 
+def arity_allowances() -> dict[str, str]:
+    """<iface>.<kebab-op> -> reason, from wit-arity-allow.tsv.
+
+    Its own file, next to the other three: "not declared", "not implemented",
+    "wrong parameter count" and "the bridge names an interface no world declares"
+    are four different defects with four different fixes. The rule is the same as
+    everywhere else -- an allowance must carry a reason and goes stale the moment
+    it is no longer needed.
+    """
+    entries: dict[str, str] = {}
+    if not ARITY_ALLOW.exists():
+        return entries
+    for raw in ARITY_ALLOW.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = raw.split("\t")
+        if len(parts) < 2 or not parts[1].strip():
+            raise SystemExit(f"error: arity allowance line lacks a reason: {raw!r}")
+        key = parts[0].strip()
+        if "." not in key:
+            raise SystemExit(f"error: arity allowance must be <iface>.<op>: {raw!r}")
+        entries[key] = parts[1].strip()
+    return entries
+
+
 CALLBACK_ALLOW = GLUE_PKG / "wit-callback-allow.tsv"
 
 
@@ -1825,6 +2076,22 @@ class Finding:
             # The detail is the whole sentence (it names the file:line and the
             # declared set), so it is returned as-is.
             return self.key
+        if self.kind == "arity-mismatch":
+            want, _, got = self.detail.partition(" vs ")
+            return (
+                f"{self.key}: the composed WIT declares {want} parameter(s) and the "
+                f"runtime implementation takes {got} -- jco calls an import with EXACTLY "
+                "the declared arity, so the guest's arguments do not all land where the "
+                "implementation reads them (an extra parameter stays undefined, and a host "
+                "failure can be reported as ok). Fix the signature, or add a reasoned line "
+                "to wit-arity-allow.tsv"
+            )
+        if self.kind == "arity-unparsed":
+            return (
+                f"{self.key}: the runtime's arity cannot be read from source (the export is "
+                "not method shorthand), so it cannot be compared with the WIT -- write it as "
+                "a method, or record the reason in wit-arity-allow.tsv"
+            )
         if self.kind == "no-declaration":
             return (
                 f"{self.key}: wired by the registry but the composed WIT declares no such "
@@ -1841,9 +2108,13 @@ def findings() -> tuple[list[Finding], int, int, int, int, int, int]:
     allow = op_allowances()
     struct_allow = structural_allowances()
 
+    arity_allow = arity_allowances()
+
     results: list[Finding] = []
     declared_total = 0
     dispatched_total = 0
+    arity_checked_total = 0
+    arity_allowed_total = 0
     covered: set[str] = set()
 
     for iface, module in sorted(interfaces.items()):
@@ -1891,6 +2162,34 @@ def findings() -> tuple[list[Finding], int, int, int, int, int, int]:
             if op in allow:
                 continue
             results.append(Finding("unimplemented", op, camel(name)))
+
+        # 3. arity: the guest calls with the WIT parameter list, so the
+        #    implementation has to take the same NUMBER of arguments. A mismatch
+        #    is invisible to everything above -- remove-event-listener was
+        #    declared, exported and answered ok while being unable to detach
+        #    anything, because its third parameter was always undefined.
+        try:
+            param_texts = module_param_texts(module)
+        except SystemExit as error:
+            results.append(Finding("declared-not-table", iface, str(error)))
+            param_texts = {}
+        for name in declared:
+            op = f"{iface}.{name}"
+            if op not in covered:
+                continue  # not implemented: the unimplemented arm owns it
+            key = camel(name)
+            if key not in param_texts:
+                results.append(Finding("arity-unparsed", op, key))
+                continue
+            arity_checked_total += 1
+            want = declared_arity(iface, name)
+            got = count_params(param_texts[key])
+            if want is None or want == got:
+                continue
+            if op in arity_allow:
+                arity_allowed_total += 1
+                continue
+            results.append(Finding("arity-mismatch", op, f"{want} vs {got}"))
 
     for name in sorted(callback_allowances()):
         # The line must still describe a real bridge AND a really undeclared
@@ -1994,6 +2293,8 @@ def findings() -> tuple[list[Finding], int, int, int, int, int, int]:
         callback_total,
         bound_total,
         unparseable_total,
+        arity_checked_total,
+        arity_allowed_total,
     )
 
 
@@ -2272,6 +2573,8 @@ def main() -> int:
         callback_total,
         bound_total,
         unparseable_total,
+        arity_checked_total,
+        arity_allowed_total,
     ) = findings()
     problems = [str(f) for f in mismatches]
     problems.extend(copy_problems())
@@ -2296,6 +2599,12 @@ def main() -> int:
         problems.append(
             f"callback scan found only {callback_total} guest-export lookups "
             f"(< {MIN_CALLBACK_SITES}); the scan stopped matching — check _CALLBACK_KEYED"
+        )
+    if arity_checked_total < MIN_ARITY_CHECKED:
+        problems.append(
+            f"arity scan compared only {arity_checked_total} implemented ops "
+            f"(< {MIN_ARITY_CHECKED}); the scan stopped matching -- check "
+            "module_param_texts / WIT_FUNC_ARITY_RE"
         )
     if bound_total < MIN_CALLBACK_SITES:
         problems.append(
@@ -2323,7 +2632,9 @@ def main() -> int:
         f"WIT host surface ops OK: {interface_count} wired interfaces, "
         f"{declared_total} declared ops "
         f"({declared_total - unimplemented} implemented, {unimplemented} allowed), "
-        f"{dispatched_total} dispatched, {invented} runtime-only exports listed, "
+        f"{dispatched_total} dispatched, "
+        f"{arity_checked_total} arity-checked ({arity_allowed_total} allowed), "
+        f"{invented} runtime-only exports listed, "
         f"{callback_total} guest-export lookups ({bound_total} bound) named correctly, "
         f"{unparseable_total} guest read{'' if unparseable_total == 1 else 's'} in a shape "
         "the scan cannot judge (destructuring / computed key / member cast), "

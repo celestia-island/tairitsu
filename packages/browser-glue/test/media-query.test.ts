@@ -564,6 +564,50 @@ test("check_wit_ops.py: green on the tree as it stands", () => {
   assert.match(out, /WIT host surface ops OK/);
 });
 
+test("check_wit_ops.py: a parameter-count mismatch turns the gate RED (arity negative control)", () => {
+  // The gate compared op NAMES only, so a wired op could take a different number
+  // of parameters than the WIT declares and still read green. remove-event-listener
+  // shipped in exactly that shape: WIT 2 parameters, implementation 3, the third
+  // always undefined, so every call answered ok and nothing was ever detached
+  // (MUT: ops-arity-mismatch). This is the control that proves the gate sees it.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "packages", "browser-glue", "src", "runtime", "eventTarget.ts");
+    const source = readFileSync(path, "utf8");
+    const needle = "removeEventListener(target: bigint, listenerId: bigint): void {";
+    assert.ok(source.includes(needle), "the fixture must find the two-parameter signature");
+    writeFileSync(
+      path,
+      source.replace(
+        needle,
+        "removeEventListener(target: bigint, listenerId: bigint, eventType: string): void {",
+      ),
+    );
+  });
+  assert.equal(rc, 1, "a parameter-count mismatch must fail the GATE, not only the suite");
+  assert.match(out, /event-target\.remove-event-listener/, `the finding must name the op; got: ${out}`);
+  assert.match(out, /declares 2 parameter/, `the finding must state the WIT arity; got: ${out}`);
+  assert.match(out, /takes 3/, `the finding must state the implementation arity; got: ${out}`);
+});
+
+test("check_wit_ops.py: an arity allowance is load-bearing, not decoration", () => {
+  // The lines in wit-arity-allow.tsv are the tree's honest debt. Dropping one must
+  // turn the gate RED on the op it names; otherwise the file would be a blanket
+  // that swallows every future mismatch of that shape.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "packages", "browser-glue", "wit-arity-allow.tsv");
+    const lines = readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => !line.startsWith("document.create-element	"));
+    writeFileSync(path, lines.join("\n"));
+  });
+  assert.equal(rc, 1, "removing an arity allowance must turn the gate red");
+  assert.match(
+    out,
+    /document\.create-element: the composed WIT declares 2 parameter/,
+    `got: ${out}`,
+  );
+});
+
 /** Run the gate against a throwaway copy with a source edit applied. */
 function runGateAgainst(mutate) {
   const root = mkdtempSync(join(tmpdir(), "tairitsu-ops-gate-"));
@@ -611,7 +655,12 @@ function runGateAgainst(mutate) {
     // fixture missing it turns the unmutated baseline RED (the recorded
     // `resize-callbacks` line would look undeclared), which is exactly the
     // vacuous-pass failure the first test below exists to catch.
-    for (const file of ["wit-op-allow.tsv", "wit-interface-allow.tsv", "wit-callback-allow.tsv"]) {
+    for (const file of [
+      "wit-op-allow.tsv",
+      "wit-interface-allow.tsv",
+      "wit-callback-allow.tsv",
+      "wit-arity-allow.tsv",
+    ]) {
       copy(join(PKG, file), join(root, "packages", "browser-glue", file));
     }
     mutate(root);

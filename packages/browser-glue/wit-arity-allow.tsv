@@ -1,0 +1,29 @@
+# Host ops whose implementation takes a different number of parameters than the
+# composed WIT declares.
+#
+# One entry per line: <kebab-interface>.<kebab-op><TAB><reason>
+#
+# `scripts/check_wit_ops.py --check` compares the parameter count the WIT declares
+# with the one the runtime implementation takes, and fails otherwise. jco calls an
+# import with EXACTLY the declared arity, so an implementation that declares an
+# EXTRA parameter leaves it `undefined` forever — and if that parameter is the one
+# the failure path reads, the host reports ok while doing nothing.
+# `remove-event-listener` shipped in exactly that shape (WIT 2, implementation 3):
+# every call answered ok and no listener was ever detached.
+#
+# The judgement this file encodes:
+#
+#   * A TRAILING WIT argument the implementation omits is legal and common. JS
+#     ignores the extra argument, no parameter shifts, and nothing is lost. That
+#     is the only shape allowed without a defect being tracked.
+#   * EVERYTHING ELSE is a defect. Two kinds are listed below as pre-existing debt
+#     with their reasons, not as precedent: the op is unreachable from the page
+#     lane today, and fixing it moves a handle this file does not own.
+#
+# A line goes stale — and the gate fails — the moment the counts agree, the op
+# stops being implemented, the WIT stops declaring it, or the interface is
+# unwired.
+
+document.create-element	legal trailing-omission: WIT is create-element(local-name: string, options: option<string>) -> u64 and the runtime omits the trailing options (1 parameter). No argument shifts and the option has no producer (tairitsu-web always passes none); the SAME judgement call is documented on createElementNs, which takes all three parameters
+platform-helpers.file-reader-sync-read-as-text	PRE-EXISTING, not this change: WIT is file-reader-sync-read-as-text(blob: u64, encoding: option<string>) -> result<string, string> (2) and the runtime takes 3 -- the extra callbackId is the async bridge's, an argument jco never passes and no guest call ever feeds. Tracked for the D-series cleanup, not repaired here because the op sits outside the page lane this change owns
+platform-helpers.file-reader-sync-read-as-array-buffer	PRE-EXISTING, not this change: WIT is file-reader-sync-read-as-array-buffer(blob: u64) -> result<list<u8>, string> (1) and the runtime takes 2 -- same extra callbackId, same reason, same follow-up

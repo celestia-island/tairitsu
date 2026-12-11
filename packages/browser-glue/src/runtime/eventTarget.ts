@@ -171,7 +171,15 @@ export const eventTarget_exports = {
 
       // Store the listener for later reference
       const handle = (globalThis as any).__nextListenerHandle++ as unknown as bigint; // ts-escape-ok: retires with L40
-      (globalThis as any).__listenerHandles.set(handle, { element, type: eventType, listener }); // ts-escape-ok: retires with L40
+      // The capture flag rides along: `remove-event-listener` is WIT-2-parameter
+      // and does not carry it, but the DOM matches listeners on (type, fn, capture),
+      // so a capture listener could never be detached without it.
+      (globalThis as any).__listenerHandles.set(handle, { // ts-escape-ok: retires with L40
+        element,
+        type: eventType,
+        listener,
+        capture: useCapture,
+      });
 
       // Maintain a reverse index for O(1) listener lookup by element+type
       if (!(globalThis as any).__listenerByElement) { // ts-escape-ok: retires with L40
@@ -194,26 +202,42 @@ export const eventTarget_exports = {
    * Remove an event listener from an element. `result<_, string>`: an ok value
    * is `undefined`, a failure throws (see `resultError`).
    *
-   * It used to log and return normally, which told the guest a detachment had
-   * happened that had not — the same lie as returning an error string, one
-   * direction quieter.
+   * `_handwritten.wit` declares TWO parameters —
+   * `remove-event-listener: func(target: u64, listener-id: u64)` — and jco calls
+   * it with exactly those two. This used to declare
+   * `(target, eventType, listenerHandle)`: `listenerHandle` was always
+   * `undefined`, the match below never found anything, and the call reported
+   * **ok** while nothing was detached — a silent no-op dressed as success. The
+   * event type and the handler are the host's own bookkeeping in
+   * `__listenerHandles`, so they are read back from the id, not passed.
+   *
+   * A missing / foreign listener id is an `err`, not an ok: the guest asked for
+   * a detachment that did not happen.
    * @param target Handle to the element
-   * @param eventType Event type
-   * @param listenerHandle Handle to the listener
+   * @param listenerId Handle to the listener, as returned by `addEventListener`
    */
-  removeEventListener(target: bigint, eventType: string, listenerHandle: bigint): void {
+  removeEventListener(target: bigint, listenerId: bigint): void {
     try {
       const element = globalThis.__lookupElement(target);
-      const listenerInfo = globalThis.__listenerHandles.get(listenerHandle);
-
-      if (listenerInfo && listenerInfo.element === element && listenerInfo.type === eventType) {
-        element.removeEventListener(eventType, listenerInfo.listener);
-        (globalThis as any).__listenerHandles.delete(listenerHandle); // ts-escape-ok: retires with L40
-        const byType = (globalThis as any).__listenerByElement?.get(element); // ts-escape-ok: retires with L40
-        if (byType && byType.get(eventType) === listenerHandle) {
-          byType.delete(eventType);
-          if (byType.size === 0) (globalThis as any).__listenerByElement.delete(element); // ts-escape-ok: retires with L40
-        }
+      const listenerInfo = globalThis.__listenerHandles.get(listenerId);
+      if (!listenerInfo) {
+        throw new Error("listener " + listenerId + " is not tracked by this host");
+      }
+      if (listenerInfo.element !== element) {
+        throw new Error(
+          "listener " + listenerId + " was not registered on this element",
+        );
+      }
+      element.removeEventListener(
+        listenerInfo.type,
+        listenerInfo.listener,
+        listenerInfo.capture,
+      );
+      globalThis.__listenerHandles.delete(listenerId);
+      const byType = (globalThis as any).__listenerByElement?.get(element); // ts-escape-ok: retires with L40
+      if (byType && byType.get(listenerInfo.type) === listenerId) {
+        byType.delete(listenerInfo.type);
+        if (byType.size === 0) (globalThis as any).__listenerByElement.delete(element); // ts-escape-ok: retires with L40
       }
     } catch (error) {
       throw resultError("Error removing event listener", error);
