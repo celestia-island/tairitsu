@@ -32,11 +32,11 @@ lives in three places:
   separate, build-side job — see "Not in this cut" below.)
 
 A component without a declaration gets the default set: every interface the glue
-registry provides (25 today) plus all six shim modules. The default is **emitted
+registry provides (27 today) plus all six shim modules. The default is **emitted
 from the registry** (`registryInterfaceNames()`), and the test in
 `packages/browser-glue/test/instance.test.ts` re-emits into a fresh directory
 and compares the emitted list with the registry's keys, the shim list with the
-six modules, and the count with 25 — so a hand edit of the emitter's map, a
+six modules, and the count with 27 — so a hand edit of the emitter's map, a
 dropped interface or a new one without a matching registry entry all fail. The
 data file itself is a build artifact; it is not shipped as a source of truth.
 

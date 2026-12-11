@@ -77,6 +77,7 @@ const EXPORT_SOURCES: Record<string, string> = {
   "mutation-observer": "mutationObserver",
   event: "event",
   "html-input-element": "htmlInputElement",
+  "html-option-element": "htmlOptionElement",
   "mouse-event": "mouseEvent",
   "pointer-event": "pointerEvent",
   "wheel-event": "wheelEvent",

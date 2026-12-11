@@ -23,8 +23,10 @@ import { event_exports } from "./event";
 // Interfaces a component built against `tairitsu-web` imports unconditionally but
 // that were never wired here — a page could not instantiate at all without them
 // (`html-input-element` is read by tairitsu-web itself; the three event types are
-// part of the vdom event bridge's import set).
+// part of the vdom event bridge's import set; `html-option-element` is the live
+// selectedness write `apply_live_write` reaches for an `<option>`).
 import { htmlInputElement_exports } from "./htmlInputElement";
+import { htmlOptionElement_exports } from "./htmlOptionElement";
 import { mouseEvent_exports } from "./mouseEvent";
 import { pointerEvent_exports } from "./pointerEvent";
 import { wheelEvent_exports } from "./wheelEvent";
@@ -53,6 +55,7 @@ export const INTERFACES = {
   "@tairitsu-glue/mutation-observer": mutationObserver_exports,
   "@tairitsu-glue/event": event_exports,
   "@tairitsu-glue/html-input-element": htmlInputElement_exports,
+  "@tairitsu-glue/html-option-element": htmlOptionElement_exports,
   "@tairitsu-glue/mouse-event": mouseEvent_exports,
   "@tairitsu-glue/pointer-event": pointerEvent_exports,
   "@tairitsu-glue/wheel-event": wheelEvent_exports,

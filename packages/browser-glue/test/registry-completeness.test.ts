@@ -18,9 +18,9 @@
  * `scripts/check_wit_surface.py`, which also carries the honest inventory of
  * interfaces that are still unwired):
  *
- *   1. every declared function of the four wired interfaces is either exported
- *      by the glue or listed in `KNOWN_UNWIRED` (adding one without wiring it,
- *      or removing a wired one, fails),
+ *   1. every declared function of the five load-bearing wired interfaces is
+ *      either exported by the glue or listed as a known-unwired gap (adding one
+ *      without wiring it, or removing a wired one, fails),
  *   2. the registry source registers each of them under the exact
  *      `@tairitsu-glue/<kebab-name>` key the page's `tairitsu-browser:full/<name>`
  *      mapping is derived from, and the imported symbol really exists,
@@ -55,8 +55,12 @@ const WIT_SYNC_DIR = join(REPO, "packages", "browser-worlds", "wit", "composed")
 const REGISTRY_SRC = readFileSync(join(PKG, "src", "runtime", "registry.ts"), "utf8");
 
 // ---------------------------------------------------------------------------
-// The four interfaces this module set wires, with the WIT file that declares
-// them (the composed world a component is actually built against).
+// The five load-bearing interfaces this module set wires, with the WIT file that
+// declares them (the composed world a component is actually built against).
+// `document` and the rest of the registry are pinned by
+// `scripts/check_wit_ops.py` instead; these five are the ones a component built
+// against `tairitsu-web` cannot instantiate without, so they get the stricter
+// per-function pin as well.
 // ---------------------------------------------------------------------------
 const WIRED = {
   "html-input-element": {
@@ -71,6 +75,15 @@ const WIRED = {
       "get-labels", // NodeList handle
       "get-list", // HTMLDataListElement handle
       "get-validity", // ValidityState handle
+    ],
+  },
+  "html-option-element": {
+    wit: "_domain-html.wit",
+    module: "htmlOptionElement",
+    // Same gap as html-input-element.get-form, and for the same reason: a form is
+    // a different element-handle type and this runtime has no table for it.
+    unwired: [
+      "get-form", // HTMLFormElement handle
     ],
   },
   "mouse-event": {
