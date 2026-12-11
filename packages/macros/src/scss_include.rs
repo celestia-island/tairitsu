@@ -152,13 +152,16 @@ fn expand_from_parts(
 
     let output = generate_enum(&classes, path_value, prefix, enum_name);
 
-    // Same dep-tracking trick as scss!: route the source path through
-    // include_str! so rustc lists the SCSS file in dep-info and SCSS-only
-    // edits re-trigger expansion. Emitted as a sibling item because this
-    // macro expands in item position (an enum definition).
-    let tracking_path = full_path.to_string_lossy().replace('\\', "/");
+    // Same dep-tracking discipline as scss!: the entry AND every sibling
+    // `.scss` partial go through include_str!, because tracking the entry
+    // alone let a partial-only edit keep stale classes (measured).
+    let tracked = crate::scss::tracked_sheet_files(&full_path);
+    let tracked_literals: Vec<proc_macro2::Literal> = tracked
+        .iter()
+        .map(|p| proc_macro2::Literal::string(p))
+        .collect();
     quote! {
-        const _: &'static str = include_str!(#tracking_path);
+        const _: &[&'static str] = &[#(include_str!(#tracked_literals)),*];
         #output
     }
 }
@@ -268,13 +271,24 @@ fn extract_classes_from_css(css: &str) -> BTreeSet<String> {
     classes
 }
 
+/// First 8 hex chars of the SHA-256 of `class` -- a short, deterministic
+/// discriminator for variant-id collisions.
+fn class_hash(class: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(class.as_bytes()))
+        .chars()
+        .take(8)
+        .collect()
+}
+
 /// Build a Rust identifier from a CSS class name without ever panicking:
 /// non-representable characters fold to underscores and a digit-leading name
 /// gets an underscore prefix. CSS allows any code point >= U+0080 in an
 /// identifier, so Unicode names pass through parse_str unchanged; truly
-/// unrepresentable names (emoji, punctuation) collapse to underscores rather
-/// than panicking the proc macro (rv-tair-r1 S2-1: format_ident! panics on
-/// non-XID_Start class names like emoji or CJK punctuation).
+/// unrepresentable names (emoji, punctuation) fall back to
+/// `Class_<sha256-8>` rather than panicking the proc macro (rv-tair-r1
+/// S2-1: format_ident! panics on non-XID_Start class names). The hash
+/// keeps two distinct unrepresentable names from folding into one variant.
 fn safe_ident(name: &str) -> syn::Ident {
     let sanitized: String = name
         .chars()
@@ -291,14 +305,8 @@ fn safe_ident(name: &str) -> syn::Ident {
     } else {
         sanitized
     };
-    syn::parse_str::<syn::Ident>(&candidate).unwrap_or_else(|_| {
-        // Deterministic suffix: two unrepresentable names cannot fold into
-        // one variant (emoji and punctuation would both collapse to _).
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(name.as_bytes());
-        let hex: String = format!("{:x}", &digest).chars().take(8).collect();
-        format_ident!("Class_{}", hex)
-    })
+    syn::parse_str::<syn::Ident>(&candidate)
+        .unwrap_or_else(|_| format_ident!("Class_{}", class_hash(name)))
 }
 
 //
@@ -322,9 +330,23 @@ fn generate_enum(
     let mut variant_map: BTreeMap<syn::Ident, (String, &str)> = BTreeMap::new();
 
     for class in classes.iter() {
-        let v = class_to_variant(class, prefix_override);
+        let mut v = class_to_variant(class, prefix_override);
         let doc = format!("CSS class `.{}`", class);
-        variant_map.entry(v).or_insert((doc, class.as_str()));
+        // Distinct class names can fold to one variant (`fab__item` and
+        // `fab--item` both capitalise to FabItem; rv-b3b measured the same
+        // on HkModal). Silently dropping the second hid a real class from
+        // COUNT/ALL, so a collision suffixes the ident with a deterministic
+        // hash of its own class name: every class keeps a variant,
+        // `as_str` stays exact, and the set stays complete.
+        if variant_map.contains_key(&v) {
+            v = format_ident!("{}{}", v, class_hash(class));
+            let mut n = 1;
+            while variant_map.contains_key(&v) {
+                v = format_ident!("{}{}{}", v, class_hash(class), n.to_string());
+                n += 1;
+            }
+        }
+        variant_map.insert(v, (doc, class.as_str()));
     }
 
     let variant_tokens: Vec<proc_macro2::TokenStream> = variant_map
@@ -506,6 +528,21 @@ mod tests {
         assert!(!tokens.contains("commented"), "got: {tokens}");
         // dep tracking routes the sheet through include_str!
         assert!(tokens.contains("include_str"), "got: {tokens}");
+        // Call-site coverage (rv205c S3-b): the ENUM side must track its
+        // siblings too -- reverting only this call site back to entry-only
+        // left the enum able to ship stale classes while every other test
+        // stayed green.
+        let dir2 = std::env::temp_dir().join(format!("tairitsu-inc-track-{}", std::process::id()));
+        std::fs::create_dir_all(&dir2).unwrap();
+        std::fs::write(dir2.join("_sibling.scss"), ".sib { color: red; }").unwrap();
+        let sheet2 = dir2.join("entry.scss");
+        std::fs::write(&sheet2, "@use 'sibling'; .own { color: blue; }").unwrap();
+        let tracked_tokens = expand(sheet2.to_str().expect("utf-8 temp")).to_string();
+        std::fs::remove_dir_all(&dir2).ok();
+        assert!(
+            tracked_tokens.contains("_sibling.scss"),
+            "the enum side must track sibling partials too, got: {tracked_tokens}"
+        );
         // url( payloads are data: extensions never become variants
         assert!(!tokens.contains("png"), "got: {tokens}");
         // emoji/punctuation fold deterministically (Class_<sha256-8>),
@@ -520,6 +557,121 @@ mod tests {
         // decimals and loud-comment content never become variants
         assert!(!tokens.contains("rem"), "got: {tokens}");
         assert!(!tokens.contains("loud"), "got: {tokens}");
+    }
+
+    // MUT: fold-collision-drop -- reverting the collision branch to entry().or_insert() reds this test (COUNT 2->1).
+    // Swapping which class owns the bare name reds the ownership assertion below.
+    #[test]
+    fn test_folding_collision_keeps_every_class() {
+        // rv-b3b / hikari HkModal: `fab__item` and `fab--item` capitalise
+        // to the same variant, and both are real classes -- the second
+        // must get a deterministic suffix, not vanish.
+        let dir = std::env::temp_dir().join(format!("tairitsu-fold-{}", std::process::id()));
+        let path = write_sheet(
+            &dir,
+            "fold.scss",
+            ".fab__item { color: red; } .fab--item { color: blue; }",
+        );
+        let tokens = expand(&path).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            tokens.contains("FabItem"),
+            "base variant must survive, got: {tokens}"
+        );
+        assert!(
+            tokens.contains("COUNT : usize = 2usize"),
+            "both classes must survive as variants (COUNT == 2), got: {tokens}"
+        );
+        // Ownership pin (rv205c S2-3): the bare `FabItem` variant must keep
+        // mapping to the class that owned it before the fix -- 0.6.4
+        // consumers read `FabItem.as_str()`, so handing the bare name to the
+        // other class would silently flip a published mapping. A BTreeSet
+        // visits `-` (0x2D) before `_` (0x5F), so `fab--item` owns the base.
+        assert!(
+            tokens.contains("Self :: FabItem => \"fab--item\""),
+            "bare variant must still map to fab--item, got: {tokens}"
+        );
+        assert!(
+            tokens.contains("\"fab__item\""),
+            "the collided class must stay reachable, got: {tokens}"
+        );
+        assert!(tokens.contains("\"fab__item\""), "got: {tokens}");
+        assert!(tokens.contains("\"fab--item\""), "got: {tokens}");
+    }
+
+    #[test]
+    fn test_collision_suffix_is_deterministic_and_unique() {
+        // rv205a/rv205c M2-M4: the suffix must be a function of the class
+        // NAME (so it survives unrelated sheet edits and is stable across
+        // builds), not a position counter or a constant.
+        assert_eq!(class_hash("fab__item"), class_hash("fab__item"));
+        assert_ne!(
+            class_hash("fab__item"),
+            class_hash("fab--item"),
+            "distinct classes need distinct discriminators"
+        );
+        // Shape: 8 lowercase hex chars.
+        let h = class_hash("fab__item");
+        assert_eq!(h.len(), 8, "got: {h}");
+        assert!(h
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn test_expansion_is_byte_identical_across_runs() {
+        // End-to-end determinism (rv205a M2b): a suffix built from a
+        // timestamp or a process id at the CALL SITE would pass a direct
+        // class_hash test but produce a different enum every build, which
+        // silently rewrites `as_str` mappings downstream. Expanding the
+        // same sheet twice must therefore yield byte-identical tokens.
+        let dir = std::env::temp_dir().join(format!("tairitsu-det-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sheet = dir.join("det.scss");
+        std::fs::write(
+            &sheet,
+            ".fab--item { color: red; } .fab__item { color: blue; }",
+        )
+        .unwrap();
+        let first = expand(sheet.to_str().expect("utf-8 temp")).to_string();
+        let second = expand(sheet.to_str().expect("utf-8 temp")).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(first, second, "two expansions of one sheet diverged");
+        assert!(
+            first.contains("FabItem87cbd8e0"),
+            "the collided class keeps its deterministic suffix, got: {first}"
+        );
+    }
+
+    #[test]
+    fn test_collision_chain_keeps_every_class() {
+        // rv205a probe: a class name that already looks like a suffixed
+        // variant collides with the generated suffix, so the `while` loop
+        // must add its own discriminator rather than overwrite.
+        let dir = std::env::temp_dir().join(format!("tairitsu-chain-{}", std::process::id()));
+        // The class that GETS the suffix is the one that arrives second:
+        // BTreeSet visits `-` (0x2D) before `_` (0x5F), so `fab--item`
+        // takes the bare name and `fab__item` is the collided one. Hashing
+        // the wrong class made the collider unique and the chain untested
+        // (rv205b: the `while` loop below was dead code with that fixture).
+        let suffix = class_hash("fab__item");
+        let collider = format!(".FabItem{}", suffix);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sheet = dir.join("chain.scss");
+        std::fs::write(
+            &sheet,
+            format!(
+                ".fab--item {{ color: red; }} .fab__item {{ color: blue; }} {} {{ color: green; }}",
+                collider
+            ),
+        )
+        .unwrap();
+        let tokens = expand(sheet.to_str().expect("utf-8 temp")).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            tokens.contains("COUNT : usize = 3usize"),
+            "all three classes must survive (the chain needs its own suffix), got: {tokens}"
+        );
     }
 
     #[test]

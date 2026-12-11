@@ -273,17 +273,46 @@ fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStre
     wrap_with_dep_tracking(&full_path, generate_output(css, class_map))
 }
 
-/// Re-emit the entry file through `include_str!` so rustc lists it in the
-/// crate's dep-info: editing the SCSS then re-triggers macro expansion.
+/// Re-emit the entry file -- and every `.scss` partial beside it -- through
+/// `include_str!` so rustc lists them in the crate's dep-info.
+///
 /// Without this, cargo's fingerprint sees no `.rs` change and silently
-/// reuses stale CSS from a previous compile. (Partials pulled in via
-/// `@use`/`@import` are still only re-read when the entry file changes.)
+/// reuses stale CSS from a previous compile. The ENTRY alone is not enough:
+/// measured on cargo/rustc 1.100 in an isolated crate, editing a partial
+/// that a `@use` pulled in did NOT re-trigger expansion and the stale CSS
+/// shipped (dep-info named only the entry). Every sibling `.scss` is
+/// therefore tracked too -- over-tracking only costs a recompile, while
+/// under-tracking ships stale styles. Tracked siblings are the sheet's own
+/// directory, matching `file_load_paths`' first load path.
+pub(crate) fn tracked_sheet_files(full_path: &std::path::Path) -> Vec<String> {
+    let mut tracked: Vec<String> = Vec::new();
+    let entry = full_path.to_string_lossy().replace('\\', "/");
+    tracked.push(entry.clone());
+    if let Some(dir) = full_path.parent() {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut siblings: Vec<String> = entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "scss"))
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .filter(|p| p != &entry)
+                .collect();
+            siblings.sort();
+            tracked.extend(siblings);
+        }
+    }
+    tracked
+}
+
 fn wrap_with_dep_tracking(full_path: &std::path::Path, output: TokenStream2) -> TokenStream2 {
-    // Forward slashes: valid on every platform, no backslash escaping.
-    let tracking_path = full_path.to_string_lossy().replace('\\', "/");
+    let tracked = tracked_sheet_files(full_path);
+    let tracked_literals: Vec<proc_macro2::Literal> = tracked
+        .iter()
+        .map(|p| proc_macro2::Literal::string(p))
+        .collect();
     quote! {
         {
-            const _: &'static str = include_str!(#tracking_path);
+            const _: &[&'static str] = &[#(include_str!(#tracked_literals)),*];
             #output
         }
     }
@@ -1092,6 +1121,53 @@ mod tests {
         let css = grass::from_path(&sheet, &options).expect("sheet must compile");
         assert!(css.contains("#131e32"), "got: {css}");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_dep_tracking_tracks_sibling_partials() {
+        // Measured defect (rv205a/rv205c, isolated crate): tracking only the
+        // entry let a partial-only edit keep stale CSS, because dep-info
+        // named just the entry. tracked_sheet_files must therefore cover the
+        // entry AND its sibling .scss partials (over-tracking costs one
+        // recompile; under-tracking ships stale styles).
+        let dir = std::env::temp_dir().join(format!("tairitsu-dep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sheet = dir.join("sheet.scss");
+        std::fs::write(&sheet, "@use 'vars'; .a { color: red; }").unwrap();
+        std::fs::write(dir.join("_vars.scss"), "$c: #131e32;").unwrap();
+        std::fs::write(dir.join("zzz.scss"), ".b { color: blue; }").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a sheet").unwrap();
+        let tracked = tracked_sheet_files(&sheet);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(
+            tracked.len(),
+            3,
+            "entry + two .scss siblings, got: {tracked:?}"
+        );
+        assert!(
+            tracked[0].ends_with("sheet.scss"),
+            "entry first, got: {tracked:?}"
+        );
+        assert!(
+            tracked.iter().any(|p| p.ends_with("_vars.scss")),
+            "the partial must be tracked or its edits ship stale CSS, got: {tracked:?}"
+        );
+        assert!(
+            tracked[1].ends_with("_vars.scss"),
+            "siblings are SORTED so token output is reproducible across filesystems, got: {tracked:?} (the fixture name zzz.scss is chosen so readdir order CONTRADICTS sorted order -- with an alphabetical pair this assertion is vacuous)"
+        );
+        assert!(
+            tracked[2].ends_with("zzz.scss"),
+            "sorted order, got: {tracked:?}"
+        );
+        assert!(
+            tracked.iter().any(|p| p.ends_with("zzz.scss")),
+            "sibling sheets are tracked too, got: {tracked:?}"
+        );
+        assert!(
+            !tracked.iter().any(|p| p.ends_with("notes.txt")),
+            "only .scss files are tracked, got: {tracked:?}"
+        );
     }
 
     #[test]
