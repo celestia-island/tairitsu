@@ -11,6 +11,16 @@ use tairitsu::include_scss;
 
 include_scss!("tests/fixtures/facade.scss");
 
+// The generation macro rides the same hand-written `pub use` list (rv210c
+// S2: without a usage here, deleting its re-export stayed green in-crate).
+// It also pins the facade VALUE: a consumer that only depends on `tairitsu`
+// reads the floor through this path, not through `tairitsu_macros` directly.
+//
+// MUT: facade-generation-removal -- deleting `dep_tracking_generation` from
+// the re-export list, or lowering the expanded literal below 2, reds here.
+const FACADE_GENERATION: u32 = tairitsu::dep_tracking_generation!();
+const _: () = assert!(FACADE_GENERATION >= 2);
+
 #[test]
 fn facade_enum_carries_the_sheet_classes() {
     assert_eq!(FacadeClasses::FacadeBtn.as_str(), "facade-btn");
