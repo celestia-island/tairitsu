@@ -118,21 +118,32 @@ pub fn scss(input: TokenStream) -> TokenStream {
 
 /// Compile-time SCSS class extraction & type-safe enum generation.
 ///
-/// Reads a SCSS file at compile time, extracts all `.class-name` selectors
-/// using a recursive descent parser that faithfully implements the grammar
-/// defined in `scss_classes.pest`, and generates a Rust enum with one variant
-/// per class. Each variant maps back to its original class string.
+/// Compiles the SCSS file with grass (the same compiler and load paths as
+/// `scss!`), then extracts every class selector the COMPILED output carries
+/// and generates a Rust enum with one variant per class — so a variant
+/// exists exactly when the class actually ships. Class names may contain
+/// any non-ASCII letter (byte-level UTF-8, no decoding); `url(...)`
+/// payloads are skipped so file extensions never become variants.
+///
+/// **Pairing contract**: the enum names classes as written in the sheet.
+/// Pair this macro with `scss! { file: ..., no_hash }` over the SAME file —
+/// a default `scss!` run hashes class names (`.btn` becomes
+/// `.btn_<hash>`), which the enum's literal names would then not match.
+/// Also available as `tairitsu::include_scss!` via the facade crate.
 ///
 /// # Features
-/// - **Grammar-faithful parsing**: Handles SCSS nesting (`&.class`), comments,
-///   strings, @-rules correctly — no false positives from property values.
-/// - **Type-safe classes**: Typos in class names are caught at compile time.
-/// - **Zero runtime cost**: All extraction happens at compile time; the
-///   generated enum is just `Copy` data with `const fn as_str()`.
+/// - **Compiled-truth extraction**: nesting, interpolation and media queries
+///   are already resolved by the compiler before extraction; names that only
+///   lived in comments or unrendered branches cannot leak in.
+/// - **Type-safe classes**: typos in class names are caught at compile time.
+/// - **Zero runtime cost**: the generated enum is just `Copy` data with
+///   `const fn as_str()`.
 /// - **BEM-aware naming**: `hi-button--primary` → `HiButtonPrimary`,
 ///   `menu__item--active` → `MenuItemActive`.
 /// - **Filter support**: Use `filter: "hi-"` to only include classes
 ///   starting with that prefix (useful for large SCSS files).
+/// - **Fail-loud compilation**: a broken sheet is a compile error at the
+///   call site, carrying grass's diagnostic.
 ///
 /// # Example
 /// ```ignore
