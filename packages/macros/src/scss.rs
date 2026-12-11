@@ -280,14 +280,50 @@ fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStre
 /// reuses stale CSS from a previous compile. The ENTRY alone is not enough:
 /// measured on cargo/rustc 1.100 in an isolated crate, editing a partial
 /// that a `@use` pulled in did NOT re-trigger expansion and the stale CSS
-/// shipped (dep-info named only the entry). Every sibling `.scss` is
-/// therefore tracked too -- over-tracking only costs a recompile, while
-/// under-tracking ships stale styles. Tracked siblings are the sheet's own
-/// directory, matching `file_load_paths`' first load path.
+/// shipped (dep-info named only the entry). Tracking only the entry's own
+/// DIRECTORY was the first fix and is also not enough: a `@use
+/// "../styles/polyfill"` resolves OUTSIDE that directory, and infra-b
+/// measured 71 of hikari's 183 sheets pulling a parent/child-directory
+/// partial -- editing those went stale while the bundle channel refreshed,
+/// so the two channels silently diverged.
+///
+/// The closure below follows every `@use`/`@forward`/`@import` URL from the
+/// entry, resolving relative to the importing file first and then to the
+/// same load paths grass uses, so what is tracked is exactly what grass
+/// reads. Sibling `.scss` files in the entry's directory are still tracked
+/// (a bare `@use "vars"` may name `_vars.scss` and the URL forms are
+/// many), but nothing beyond one directory is swept in blindly.
 pub(crate) fn tracked_sheet_files(full_path: &std::path::Path) -> Vec<String> {
+    let crate_root = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+    tracked_sheet_files_in(full_path, &crate_root)
+}
+
+/// The closure walk with an explicit crate root (tests pass one instead of
+/// touching the process-wide CARGO_MANIFEST_DIR, which cargo itself sets).
+fn tracked_sheet_files_in(full_path: &std::path::Path, crate_root: &str) -> Vec<String> {
     let mut tracked: Vec<String> = Vec::new();
-    let entry = full_path.to_string_lossy().replace('\\', "/");
-    tracked.push(entry.clone());
+    let mut seen: std::collections::BTreeSet<String> = Default::default();
+    let mut queue: Vec<std::path::PathBuf> = vec![full_path.to_path_buf()];
+    while let Some(file) = queue.pop() {
+        let key = std::fs::canonicalize(&file)
+            .map(|c| c.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| file.to_string_lossy().replace('\\', "/"));
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        tracked.push(key);
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for url in at_rule_urls(&source) {
+            if let Some(resolved) = resolve_sheet_url(&file, &url, crate_root) {
+                queue.push(resolved);
+            }
+        }
+    }
+    // Siblings of the entry: a bare `@use "vars"` resolves to
+    // `_vars.scss` in the same directory, and rather than reproduce every
+    // URL form grass accepts, every sibling is tracked too.
     if let Some(dir) = full_path.parent() {
         if let Ok(entries) = std::fs::read_dir(dir) {
             let mut siblings: Vec<String> = entries
@@ -295,15 +331,141 @@ pub(crate) fn tracked_sheet_files(full_path: &std::path::Path) -> Vec<String> {
                 .map(|e| e.path())
                 .filter(|p| p.extension().is_some_and(|ext| ext == "scss"))
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .filter(|p| p != &entry)
                 .collect();
             siblings.sort();
-            tracked.extend(siblings);
+            for sib in siblings {
+                if seen.insert(sib.clone()) {
+                    tracked.push(sib);
+                }
+            }
         }
     }
     tracked
 }
 
+/// Every URL named by `@use`, `@forward` or `@import` in `source`.
+fn at_rule_urls(source: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut rest = source;
+    while let Some(at) = rest.find('@') {
+        let after = &rest[at + 1..];
+        let name_len = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(after.len());
+        let name = &after[..name_len];
+        let body_start = at + 1 + name_len;
+        let semi = rest[body_start..].find(';').map(|i| body_start + i);
+        let brace = rest[body_start..].find('{').map(|i| body_start + i);
+        let end = match (semi, brace) {
+            (Some(s), Some(b)) => s.min(b),
+            (Some(s), None) => s,
+            (None, Some(b)) => b,
+            (None, None) => rest.len(),
+        };
+        if matches!(name, "use" | "forward" | "import") {
+            let body = &rest[body_start..end];
+            // Every quoted string in the body: a legacy `@import "a", "b";`
+            // names several sheets and grass reads all of them (rv209a S1:
+            // reading only the first left `_second.scss` stale).
+            let mut rest_body = body;
+            while let Some(q) = rest_body.find(['\"', '\'']) {
+                let quote = rest_body.as_bytes()[q] as char;
+                let Some(close) = rest_body[q + 1..].find(quote) else {
+                    break;
+                };
+                urls.push(rest_body[q + 1..q + 1 + close].to_string());
+                rest_body = &rest_body[q + 1 + close + 1..];
+            }
+        }
+        rest = &rest[end.max(body_start)..];
+        if rest.is_empty() {
+            break;
+        }
+    }
+    urls
+}
+
+/// Resolve a sheet URL the way grass does: relative to the importing file,
+/// then through the load paths; honouring the `_partial` and `.scss`
+/// conventions.
+fn resolve_sheet_url(
+    from: &std::path::Path,
+    url: &str,
+    crate_root: &str,
+) -> Option<std::path::PathBuf> {
+    if url.starts_with("scheme:") || url.contains("://") || url.starts_with("//") {
+        return None;
+    }
+    let base = from.parent().unwrap_or(std::path::Path::new("."));
+    // grass resolves `.sass` and `.css` partials as well as `.scss`, and
+    // honours absolute paths and the `~/pkg` webjockeys form; the tracker
+    // must probe every shape grass reads or the sheet goes stale (rv209a
+    // S2: a `_legacy.sass` or `sheet.css` partial was never tracked).
+    // grass's own probe order (try_path_with_extensions): `.import.<ext>`
+    // first, then the bare stem; within each, sass before scss before css.
+    // A different order names a file grass did not read when two shapes
+    // coexist (rv209c S2: `_e.scss` shadowed the `_e.sass` grass reads).
+    let exts = ["sass", "scss", "css"];
+    let candidates = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
+        let mut v = Vec::new();
+        let rel = std::path::Path::new(url);
+        let file_name = rel
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let mut probe = |p: std::path::PathBuf| {
+            if p.is_file() {
+                v.push(p);
+            }
+        };
+        // Phase 1: `<stem>.import.<ext>`, in grass's extension order.
+        for ext in exts {
+            probe(dir.join(format!("{url}.import.{ext}")));
+            probe(dir.join(format!("_{url}.import.{ext}")));
+        }
+        // Phase 2: bare stem / partial-prefixed / index, same extension order.
+        for ext in exts {
+            probe(dir.join(rel).with_extension(ext));
+            // The flat `_<stem>` probe is relative to `dir` ONLY when the
+            // url names no directory of its own: with `@use "pkg/thing"`
+            // grass looks for `<loadpath>/pkg/_thing.scss`, never
+            // `<importing dir>/_thing.scss`. Probing the latter short-
+            // circuited the load-path search and tracked a file grass never
+            // reads while the real one went stale (rv209b S1).
+            if !url.contains('/') {
+                probe(dir.join(format!("_{file_name}.{ext}")));
+            }
+            probe(dir.join(format!("{}.{}", url.trim_end_matches(".scss"), ext)));
+            probe(
+                dir.join(rel.with_file_name(format!("_{file_name}")))
+                    .with_extension(ext),
+            );
+            probe(dir.join(format!("{}/index.{ext}", url)));
+            probe(dir.join(format!("{}/_index.{ext}", url)));
+        }
+        probe(dir.join(rel));
+        v
+    };
+    // Absolute and `~/pkg/x` URLs resolve against the load paths (where a
+    // literal `~` directory or a pkg root may live), not against the
+    // importing file; a bare absolute path is probed as-is first.
+    if std::path::Path::new(url).is_absolute() {
+        let p = std::path::PathBuf::from(url);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(hit) = candidates(base).into_iter().next() {
+        return Some(hit);
+    }
+    for root in file_load_paths(from, crate_root) {
+        if let Some(hit) = candidates(&root).into_iter().next() {
+            return Some(hit);
+        }
+    }
+    None
+}
 fn wrap_with_dep_tracking(full_path: &std::path::Path, output: TokenStream2) -> TokenStream2 {
     let tracked = tracked_sheet_files(full_path);
     let tracked_literals: Vec<proc_macro2::Literal> = tracked
@@ -1170,6 +1332,236 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_dep_tracking_follows_at_use_closure_across_directories() {
+        // infra-b measured the gap this closes: 71 of hikari's 183 sheets
+        // `@use "../styles/polyfill"` or `"../tokens"` -- a parent- or
+        // child-directory partial. Editing those went stale (dep-info named
+        // only the entry's own directory) while the bundle channel refreshed,
+        // so the two CSS channels silently diverged.
+        let root = std::env::temp_dir().join(format!("tairitsu-closure-{}", std::process::id()));
+        let comps = root.join("vue-mirror/components");
+        let shared = root.join("vue-mirror/styles");
+        let parts = comps.join("parts");
+        std::fs::create_dir_all(&parts).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        let sheet = comps.join("HkWidget.scss");
+        std::fs::write(
+            &sheet,
+            "@use \"../styles/polyfill\"; @use \"parts/deep\"; .a { color: red; }",
+        )
+        .unwrap();
+        std::fs::write(shared.join("_polyfill.scss"), ".p { color: blue; }").unwrap();
+        std::fs::write(shared.join("_unrelated.scss"), ".u { color: green; }").unwrap();
+        std::fs::write(parts.join("_deep.scss"), ".d { color: black; }").unwrap();
+        let tracked = tracked_sheet_files(&sheet);
+        std::fs::remove_dir_all(&root).ok();
+        let names: Vec<String> = tracked
+            .iter()
+            .map(|p| {
+                std::path::Path::new(p)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        assert!(
+            names.contains(&"_polyfill.scss".to_string()),
+            "parent-dir partial must be tracked, got: {names:?}"
+        );
+        assert!(
+            names.contains(&"_deep.scss".to_string()),
+            "child-dir partial must be tracked, got: {names:?}"
+        );
+        assert!(
+            !names.contains(&"_unrelated.scss".to_string()),
+            "a sibling of the parent-dir partial that nothing @uses must NOT be swept in, got: {names:?}"
+        );
+    }
+
+    #[test]
+    fn test_at_rule_urls_reads_every_url_of_a_comma_import() {
+        // rv209a S1: a legacy `@import "a", "b";` names several sheets and
+        // grass reads all of them; reading only the first left the rest stale.
+        assert_eq!(
+            at_rule_urls("@import \"../vendor/first\", \"../vendor/second\";"),
+            vec!["../vendor/first", "../vendor/second"]
+        );
+    }
+
+    #[test]
+    fn test_resolve_sheet_url_probes_every_shape_grass_reads() {
+        // rv209a S2: grass resolves .sass/.css partials, absolute paths and
+        // the ~/pkg form -- each was stale under the .scss-only prober.
+        let root = std::env::temp_dir().join(format!("tairitsu-shape-{}", std::process::id()));
+        let vendor = root.join("vendor");
+        let pkg = root.join("~/legacy");
+        std::fs::create_dir_all(&vendor).unwrap();
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(vendor.join("_legacy.sass"), ".a\n  color: red\n").unwrap();
+        std::fs::write(vendor.join("sheet.css"), ".b { color: blue }").unwrap();
+        std::fs::write(pkg.join("_tilde.scss"), ".c { color: green }").unwrap();
+        let from = vendor.join("entry.scss");
+        std::fs::write(&from, "").unwrap();
+        let sass = resolve_sheet_url(&from, "legacy", root.to_str().unwrap());
+        let css = resolve_sheet_url(&from, "sheet.css", root.to_str().unwrap());
+        let abs_hit = resolve_sheet_url(
+            &from,
+            vendor.join("_legacy.sass").to_str().unwrap(),
+            root.to_str().unwrap(),
+        );
+        let tilde = resolve_sheet_url(&from, "~/legacy/tilde", root.to_str().unwrap());
+        let seen = format!("{sass:?} | {css:?} | {abs_hit:?} | {tilde:?}");
+        let sass_ok = sass.is_some_and(|p| p.ends_with("_legacy.sass"));
+        let css_ok = css.is_some_and(|p| p.ends_with("sheet.css"));
+        let abs_ok = abs_hit.is_some_and(|p| p.ends_with("_legacy.sass"));
+        let tilde_ok = tilde.is_some_and(|p| p.ends_with("_tilde.scss"));
+        std::fs::remove_dir_all(&root).ok();
+        assert!(sass_ok && css_ok && abs_ok && tilde_ok, "got: {seen}");
+    }
+
+    #[test]
+    fn test_closure_resolves_relative_to_the_importing_file_and_via_load_paths() {
+        // rv209a MUT2/MUT11 were alive: neither "relative to the importing
+        // file first" nor load-path-only resolution was pinned.
+        let root = std::env::temp_dir().join(format!("tairitsu-rel-{}", std::process::id()));
+        let a = root.join("sheets/a");
+        let b = root.join("sheets/b");
+        let shared = root.join("pkg/lib");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        // same-named partial in two sibling dirs: only importing-file-relative
+        // resolution can tell them apart
+        std::fs::write(a.join("_peer.scss"), ".from-a {}").unwrap();
+        std::fs::write(b.join("_peer.scss"), ".from-b {}").unwrap();
+        std::fs::write(shared.join("_shared.scss"), ".shared {}").unwrap();
+        let entry_a = a.join("EntryA.scss");
+        std::fs::write(&entry_a, "@use \"peer\"; @use \"pkg/lib/shared\";").unwrap();
+        // explicit crate root instead of the process-wide CARGO_MANIFEST_DIR
+        // (cargo sets it for the test run; mutating it here would poison
+        // every parallel test).
+        let tracked = tracked_sheet_files_in(&entry_a, root.to_str().unwrap());
+        std::fs::remove_dir_all(&root).ok();
+        assert!(
+            tracked.iter().any(|p| p.ends_with("a/_peer.scss")),
+            "must resolve `peer` relative to the IMPORTING file (a/), not the entry's siblings or cwd, got: {tracked:?}"
+        );
+        assert!(
+            !tracked.iter().any(|p| p.ends_with("b/_peer.scss")),
+            "the b/ partial is not reachable from a/ -- got: {tracked:?}"
+        );
+        assert!(
+            tracked.iter().any(|p| p.ends_with("_shared.scss")),
+            "a load-path-only URL (crate root + pkg/lib/shared) must resolve, got: {tracked:?}"
+        );
+    }
+    #[test]
+    fn test_closure_resolves_relative_to_the_importing_file_at_depth_two() {
+        // rv209a MUT11 stayed alive at depth 1 (the importing file IS the
+        // entry there, so entry-relative looks identical). At depth 2 the
+        // importing file b/_mid.scss sits in a DIFFERENT directory than the
+        // entry: `@use "peer"` inside it must resolve to b/_peer.scss --
+        // resolving against the entry would track a/_peer.scss instead and
+        // leave the real dependency stale.
+        let root = std::env::temp_dir().join(format!("tairitsu-depth2-{}", std::process::id()));
+        let a = root.join("a");
+        let b = root.join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("_peer.scss"), ".decoy {}").unwrap();
+        std::fs::write(b.join("_peer.scss"), ".real {}").unwrap();
+        std::fs::write(b.join("_mid.scss"), "@use \"peer\";").unwrap();
+        let entry = a.join("entry.scss");
+        std::fs::write(&entry, "@use \"../b/mid\";").unwrap();
+        let tracked = tracked_sheet_files_in(&entry, root.to_str().unwrap());
+        std::fs::remove_dir_all(&root).ok();
+        assert!(
+            tracked.iter().any(|p| p.ends_with("b/_peer.scss")),
+            "depth-2 `peer` must resolve relative to b/_mid.scss (the importing file), got: {tracked:?}"
+        );
+        // The a/ decoy IS swept in by the entry's sibling sweep (by design:
+        // bare `@use "peer"` has many URL forms). That is over-tracking,
+        // harmless; the assertion above is what kills MUT11.
+    }
+
+    #[test]
+    fn test_seen_set_dedupes_dotdot_and_plain_spellings() {
+        // rv209a: the `pkg/x` vs `pkg/x/index` fixture was vacuous (both
+        // spellings join to the same string before canonicalising). The
+        // discriminating shape is a partial that `@use`s itself through a
+        // `../` path -- without canonicalising the seen key the walk
+        // re-resolves the same file under ever-growing `../` spellings
+        // (measured 583 entries, longest 4093 chars, across hikari).
+        let root = std::env::temp_dir().join(format!("tairitsu-dedupe-{}", std::process::id()));
+        let d = root.join("d");
+        std::fs::create_dir_all(&d).unwrap();
+        // _nest.scss mentions itself the way _polyfill.scss does.
+        std::fs::write(d.join("_nest.scss"), "@use \"../d/nest\"; .n {}").unwrap();
+        let entry = root.join("entry.scss");
+        std::fs::write(&entry, "@use \"d/nest\";").unwrap();
+        let tracked = tracked_sheet_files_in(&entry, root.to_str().unwrap());
+        std::fs::remove_dir_all(&root).ok();
+        let nest_hits = tracked.iter().filter(|p| p.ends_with("_nest.scss")).count();
+        assert_eq!(
+            nest_hits, 1,
+            "the self-referencing partial must be tracked once, got: {tracked:?}"
+        );
+    }
+    #[test]
+    fn test_resolve_sheet_url_follows_grass_extension_precedence() {
+        // rv209c S2: grass probes `.import.<ext>` before the bare stem and
+        // `sass` before `scss`; a different order tracks a file grass never
+        // reads and leaves the real one stale.
+        let root = std::env::temp_dir().join(format!("tairitsu-prec-{}", std::process::id()));
+        let lib = root.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("_e.sass"), ".sass {}").unwrap();
+        std::fs::write(lib.join("_e.scss"), ".scss {}").unwrap();
+        std::fs::write(lib.join("f.import.scss"), ".import {}").unwrap();
+        std::fs::write(lib.join("_f.scss"), ".bare {}").unwrap();
+        let from = lib.join("entry.scss");
+        std::fs::write(&from, "").unwrap();
+        let e = resolve_sheet_url(&from, "e", root.to_str().unwrap());
+        let f = resolve_sheet_url(&from, "f", root.to_str().unwrap());
+        let seen = format!("{e:?} | {f:?}");
+        let e_ok = e.is_some_and(|p| p.ends_with("_e.sass"));
+        let f_ok = f.is_some_and(|p| p.ends_with("f.import.scss"));
+        std::fs::remove_dir_all(&root).ok();
+        assert!(
+            e_ok && f_ok,
+            "grass precedence: sass over scss, .import over bare -- got: {seen}"
+        );
+    }
+
+    #[test]
+    fn test_flat_partial_probe_does_not_shadow_a_dotted_url() {
+        // rv209b S1: `@use "pkg/thing"` with a `_thing.scss` sitting next
+        // to the importing file -- grass reads pkg/thing.scss via the
+        // crate-root load path; the flat probe used to pick the sibling
+        // `_thing.scss` instead and the real dependency went stale.
+        let root = std::env::temp_dir().join(format!("tairitsu-flat-{}", std::process::id()));
+        let sheets = root.join("sheets");
+        let pkg = root.join("pkg");
+        std::fs::create_dir_all(&sheets).unwrap();
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(sheets.join("_thing.scss"), ".decoy {}").unwrap();
+        std::fs::write(pkg.join("thing.scss"), ".real {}").unwrap();
+        let entry = sheets.join("Entry.scss");
+        std::fs::write(&entry, "@use \"pkg/thing\";").unwrap();
+        let tracked = tracked_sheet_files_in(&entry, root.to_str().unwrap());
+        std::fs::remove_dir_all(&root).ok();
+        assert!(
+            tracked.iter().any(|p| p.ends_with("pkg/thing.scss")),
+            "the load-path target must be tracked, got: {tracked:?}"
+        );
+    }
+    #[test]
+    fn test_at_rule_urls_reads_every_form() {
+        let src = "@use \"a\"; @forward 'b'; @import \"c\" screen; @use \"../d\" as *; @include ns.mixin;";
+        assert_eq!(at_rule_urls(src), vec!["a", "b", "c", "../d"]);
+    }
     #[test]
     fn test_use_resolves_against_load_paths() {
         let dir = std::env::temp_dir().join(format!("tairitsu-scss-test-{}", std::process::id()));

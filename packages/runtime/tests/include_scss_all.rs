@@ -27,8 +27,8 @@ fn all_lists_every_variant_and_count_agrees() {
     // A plain `const SHAPE: &'static [T] = T::ALL` still unsizes an inline
     // array, so the reference-of-reference form is the one that bites:
     // `&&[T]` cannot be built from `&[T; N]` by coercion.
-    const SHAPE: &'static [AllClasses] = AllClasses::ALL;
-    const SHAPE_REF: &&'static [AllClasses] = &AllClasses::ALL;
+    const SHAPE: &[AllClasses] = AllClasses::ALL;
+    const SHAPE_REF: &&[AllClasses] = &AllClasses::ALL;
     assert_eq!((*SHAPE_REF).len(), 3);
     fn takes_slice(s: &[AllClasses]) -> usize {
         s.len()
