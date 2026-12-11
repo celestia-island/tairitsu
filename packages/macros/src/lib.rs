@@ -13,6 +13,49 @@ use scss::expand_scss;
 use svg::expand_svg;
 use syn::{parse_macro_input, Data, DeriveInput};
 
+/// Expands to the SCSS dep-tracking generation this macros build ships, so
+/// a consumer can pin the floor it depends on as CODE instead of a comment.
+///
+/// - `1` (0.6.5): sibling partials are tracked.
+/// - `2` (0.6.6): the `@use`/`@forward`/`@import` CLOSURE is tracked across
+///   directories, with grass's own URL resolution (partial / `.sass` /
+///   `.css` / `.import.<ext>` / index forms, load paths, relative to the
+///   IMPORTING file).
+///
+/// Bump this together with the closure walk in `scss.rs` (`tracked_sheet_files`).
+/// The doctest below pins the value in this crate; a downstream crate pins its
+/// own floor the same way, e.g.
+/// `const _: () = assert!(tairitsu_macros::dep_tracking_generation!() >= 2);`
+/// -- an older build then fails to compile there even when the version spec
+/// still says `^0.6`.
+///
+/// # Example
+///
+/// ```
+/// const GENERATION: u32 = tairitsu_macros::dep_tracking_generation!();
+/// assert_eq!(GENERATION, 2);
+/// const _: () = assert!(GENERATION >= 2);
+/// ```
+///
+/// The macro takes no arguments; a non-empty one is a compile error.
+///
+/// ```compile_fail
+/// tairitsu_macros::dep_tracking_generation!(bogus);
+/// ```
+#[proc_macro]
+pub fn dep_tracking_generation(input: TokenStream) -> TokenStream {
+    // The macro takes no arguments; reject a misuse instead of ignoring it.
+    if !input.is_empty() {
+        return syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "dep_tracking_generation! takes no arguments",
+        )
+        .to_compile_error()
+        .into();
+    }
+    quote! { 2u32 }.into()
+}
+
 /// Component macro for automatic Props generation
 ///
 /// # Example
