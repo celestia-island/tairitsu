@@ -1,29 +1,31 @@
 # Host ops whose implementation takes a different number of parameters than the
 # composed WIT declares.
 #
-# One entry per line: <kebab-interface>.<kebab-op><TAB><reason>
+# One entry per line: <kebab-interface>.<kebab-op><TAB><relation><TAB><reason>
 #
-# `scripts/check_wit_ops.py --check` compares the parameter count the WIT declares
-# with the one the runtime implementation takes, and fails otherwise. jco calls an
-# import with EXACTLY the declared arity, so an implementation that declares an
-# EXTRA parameter leaves it `undefined` forever — and if that parameter is the one
-# the failure path reads, the host reports ok while doing nothing.
-# `remove-event-listener` shipped in exactly that shape (WIT 2, implementation 3):
-# every call answered ok and no listener was ever detached.
+# relation is one of:
 #
-# The judgement this file encodes:
+#   impl-lt-wit   the implementation omits a TRAILING WIT argument. Legal and
+#                 common: JS ignores the extra argument, no parameter shifts and
+#                 nothing is lost -- BUT only when the omitted parameter is a
+#                 trailing options/envelope slot with no producer. An omitted
+#                 USE-capture style argument is not harmless (see below), so this
+#                 relation is a judgement about the specific op, not a general
+#                 licence.
+#   impl-gt-wit   the implementation declares an EXTRA parameter. Always a
+#                 defect class: the guest's last argument stays undefined (or the
+#                 extra parameter reads something no one sends), and a failure
+#                 path that reads it reports ok. Listed here only for pre-existing
+#                 debt that this change does not own, never as precedent.
 #
-#   * A TRAILING WIT argument the implementation omits is legal and common. JS
-#     ignores the extra argument, no parameter shifts, and nothing is lost. That
-#     is the only shape allowed without a defect being tracked.
-#   * EVERYTHING ELSE is a defect. Two kinds are listed below as pre-existing debt
-#     with their reasons, not as precedent: the op is unreachable from the page
-#     lane today, and fixing it moves a handle this file does not own.
+# `scripts/check_wit_ops.py --check` fails on any mismatch NOT covered by a line
+# here whose relation matches the actual shape, and it fails on a line that has
+# become unnecessary: counts agree, the relation changed, the op is no longer
+# implemented, the WIT stops declaring it, or the interface is unwired. The file
+# therefore only shrinks.
 #
-# A line goes stale — and the gate fails — the moment the counts agree, the op
-# stops being implemented, the WIT stops declaring it, or the interface is
-# unwired.
+# The Rust side calls these with the WIT's arity, never the implementation's.
 
-document.create-element	legal trailing-omission: WIT is create-element(local-name: string, options: option<string>) -> u64 and the runtime omits the trailing options (1 parameter). No argument shifts and the option has no producer (tairitsu-web always passes none); the SAME judgement call is documented on createElementNs, which takes all three parameters
-platform-helpers.file-reader-sync-read-as-text	PRE-EXISTING, not this change: WIT is file-reader-sync-read-as-text(blob: u64, encoding: option<string>) -> result<string, string> (2) and the runtime takes 3 -- the extra callbackId is the async bridge's, an argument jco never passes and no guest call ever feeds. Tracked for the D-series cleanup, not repaired here because the op sits outside the page lane this change owns
-platform-helpers.file-reader-sync-read-as-array-buffer	PRE-EXISTING, not this change: WIT is file-reader-sync-read-as-array-buffer(blob: u64) -> result<list<u8>, string> (1) and the runtime takes 2 -- same extra callbackId, same reason, same follow-up
+document.create-element	impl-lt-wit	legal trailing omission: WIT is create-element(local-name: string, options: option<string>) -> u64 and the runtime omits the trailing options (1 parameter). No argument shifts and the option has no producer (tairitsu-web always passes none). The OPPOSITE shape is used one op over and is not the same judgement: createElementNs declares all three parameters even though its options is equally unused, precisely so nothing here has to excuse it
+platform-helpers.file-reader-sync-read-as-text	impl-gt-wit	PRE-EXISTING debt, not this change. WIT is file-reader-sync-read-as-text(blob: u64, encoding: option<string>) -> result<string, string>; the implementation takes a third callbackId the guest never sends and -- deeper -- its RETURN SHAPE is also wrong: it always returns undefined (which jco reads as ok) and delivers the result through the guest's onFileReaderLoad / onFileReaderError callbacks, so a synchronous result<string, string> cannot be honoured. A synchronous failure (an unknown blob handle) COULD be reported as err; the asynchronous FileReader failure cannot. Fixing it means reworking the delivery model, which is the next slice
+platform-helpers.file-reader-sync-read-as-array-buffer	impl-gt-wit	same pre-existing debt, same reasons as file-reader-sync-read-as-text: WIT declares (blob: u64) -> result<list<u8>, string>, the implementation adds callbackId and returns undefined

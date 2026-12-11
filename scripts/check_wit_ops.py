@@ -198,7 +198,11 @@ MIN_DISPATCHED = 20
 MIN_CALLBACK_SITES = 10
 # The arity arm compares every implemented op, so a scan that stops reading
 # parameter lists must read as "broken", never as "all equal".
-MIN_ARITY_CHECKED = 50
+# The arity arm's own pin: the exact number of implemented ops whose parameter
+# count it compares. A floor cannot hold this -- setting it to 10 while 309 ops
+# are compared stayed green in review -- so it is an equality, like
+# EXPECTED_BINDINGS_BY_FILE, and every change here has to be deliberate.
+EXPECTED_ARITY_CHECKED = 309
 
 IMPORT_RE = re.compile(
     r"import\s*\{\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\}\s*from\s*\"\./([A-Za-z0-9_$]+)\""
@@ -502,21 +506,41 @@ STRING_QUOTES = ('"', "'", chr(96))
 
 
 def count_params(text: str) -> int:
-    """Parameters in a parameter list body, ignoring nesting and literals.
+    """Parameters in a parameter list body, ignoring nesting, literals, comments.
 
     Both sides of the comparison go through this one function -- the WIT
     declaration and the TypeScript implementation -- so "2" means the same thing
     twice. Parameters are the NON-EMPTY top-level comma-separated segments:
-    commas inside (), [], {} or <> are not separators (Record<string, x>,
-    Map<a, b>, list<u64>, (a: T, b: U) => void all stay one parameter), and a
-    trailing comma -- which the runtime's wrapped signatures carry -- is not a
-    parameter of its own. The '>' of an arrow '=>' is not a generic closer.
+
+    * commas inside (), [], {} or <> are not separators (Record<string, x>,
+      Map<a, b>, list<u64>, (a: T, b: U) => void all stay one parameter);
+    * a trailing comma -- which the runtime's wrapped signatures carry -- is not
+      a parameter of its own;
+    * a comma inside a COMMENT is not a parameter either: 'pool, eventType
+      /* , swallowed */' is two, and it used to read as three, which made a
+      mismatched signature look correct;
+    * the '>' of an arrow '=>' is not a generic closer.
+
+    The value of this function is pinned by the counter oracle in selftest()
+    (and driven end to end by media-query.test.ts), because a systematic
+    off-by-one here would make every op mismatch -- or every mismatch match.
     """
     segments: list[list[str]] = [[]]
     depth = 0
     i = 0
     while i < len(text):
         char = text[i]
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if char == "/" and nxt == "/":
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            continue
+        if char == "/" and nxt == "*":
+            i += 2
+            while i + 1 < len(text) and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
         if char in STRING_QUOTES:
             quote = char
             segments[-1].append(char)
@@ -1974,16 +1998,29 @@ def op_allowances() -> dict[str, str]:
     return entries
 
 
-def arity_allowances() -> dict[str, str]:
-    """<iface>.<kebab-op> -> reason, from wit-arity-allow.tsv.
+def arity_allowances() -> dict[str, dict[str, str]]:
+    """<iface>.<kebab-op> -> {"relation", "reason"}, from wit-arity-allow.tsv.
 
     Its own file, next to the other three: "not declared", "not implemented",
     "wrong parameter count" and "the bridge names an interface no world declares"
-    are four different defects with four different fixes. The rule is the same as
-    everywhere else -- an allowance must carry a reason and goes stale the moment
-    it is no longer needed.
+    are four different defects with four different fixes.
+
+    The line carries the RELATION it excuses, because the two directions are not
+    the same defect:
+
+      impl-lt-wit  the implementation omits a TRAILING WIT argument. Legal: JS
+                   ignores the extra argument and nothing shifts.
+      impl-gt-wit  the implementation declares an EXTRA parameter. Never legal
+                   for a new line -- it leaves the guest's last argument in the
+                   wrong slot (or reads one that never arrives), and a host
+                   failure then travels as ok.
+
+    Matching on the op name alone let an impl-lt-wit line excuse an extra
+    parameter added later; the relation in the line closes that.
+
+    An allowance must carry a reason, same as everywhere else in this directory.
     """
-    entries: dict[str, str] = {}
+    entries: dict[str, dict[str, str]] = {}
     if not ARITY_ALLOW.exists():
         return entries
     for raw in ARITY_ALLOW.read_text(encoding="utf-8").splitlines():
@@ -1991,12 +2028,19 @@ def arity_allowances() -> dict[str, str]:
         if not line or line.startswith("#"):
             continue
         parts = raw.split("\t")
-        if len(parts) < 2 or not parts[1].strip():
-            raise SystemExit(f"error: arity allowance line lacks a reason: {raw!r}")
+        if len(parts) < 3 or not parts[1].strip() or not parts[2].strip():
+            raise SystemExit(
+                f"error: arity allowance needs <iface>.<op>, <relation> and a reason: {raw!r}"
+            )
         key = parts[0].strip()
         if "." not in key:
             raise SystemExit(f"error: arity allowance must be <iface>.<op>: {raw!r}")
-        entries[key] = parts[1].strip()
+        relation = parts[1].strip()
+        if relation not in ("impl-lt-wit", "impl-gt-wit"):
+            raise SystemExit(
+                f"error: arity allowance relation must be impl-lt-wit or impl-gt-wit: {raw!r}"
+            )
+        entries[key] = {"relation": relation, "reason": parts[2].strip()}
     return entries
 
 
@@ -2085,6 +2129,15 @@ class Finding:
                 "implementation reads them (an extra parameter stays undefined, and a host "
                 "failure can be reported as ok). Fix the signature, or add a reasoned line "
                 "to wit-arity-allow.tsv"
+            )
+        if self.kind == "arity-direction":
+            want, _, rest = self.detail.partition(" vs ")
+            got, _, relation = rest.partition(" vs ")
+            return (
+                f"{self.key}: the composed WIT declares {want} parameter(s) and the runtime "
+                f"implementation takes {got}, but the allowance on this op covers "
+                f"{relation} only -- a trailing omission is legal, an extra parameter is "
+                "not, and one line must not excuse both"
             )
         if self.kind == "arity-unparsed":
             return (
@@ -2186,10 +2239,68 @@ def findings() -> tuple[list[Finding], int, int, int, int, int, int]:
             got = count_params(param_texts[key])
             if want is None or want == got:
                 continue
-            if op in arity_allow:
+            relation = "impl-lt-wit" if got < want else "impl-gt-wit"
+            allowance = arity_allow.get(op)
+            if allowance is not None and allowance["relation"] == relation:
                 arity_allowed_total += 1
                 continue
+            if allowance is not None:
+                # The line exists but describes the OTHER direction: an allowance
+                # for a legal trailing omission must not also excuse an extra
+                # parameter, which shifts every argument after it.
+                results.append(
+                    Finding(
+                        "arity-direction",
+                        op,
+                        f"{want} vs {got} vs {allowance['relation']}",
+                    )
+                )
+                continue
             results.append(Finding("arity-mismatch", op, f"{want} vs {got}"))
+
+    # Arity allowances must still describe a real, still-mismatched implementation
+    # in the DIRECTION they name. Each of these four outcomes is a defect in the
+    # allow list itself: it is the arm that keeps the file shrinking.
+    for key in sorted(arity_allow):
+        iface, _, op = key.partition(".")
+        if iface not in interfaces:
+            results.append(
+                Finding(
+                    "stale-allowance",
+                    f"arity-allow:{key}",
+                    f"interface {iface!r} is not wired at all",
+                )
+            )
+            continue
+        if op not in declared_funcs(iface):
+            results.append(
+                Finding(
+                    "stale-allowance",
+                    f"arity-allow:{key}",
+                    "the composed WIT declares no such func",
+                )
+            )
+            continue
+        if key not in covered:
+            results.append(
+                Finding(
+                    "stale-allowance",
+                    f"arity-allow:{key}",
+                    "the op is not implemented, so there is no arity to compare",
+                )
+            )
+            continue
+        want = declared_arity(iface, op)
+        impl = module_param_texts(interfaces[iface]).get(camel(op))
+        got = count_params(impl) if impl is not None else None
+        if want is not None and want == got:
+            results.append(
+                Finding(
+                    "stale-allowance",
+                    f"arity-allow:{key}",
+                    "the counts agree now -- drop the line",
+                )
+            )
 
     for name in sorted(callback_allowances()):
         # The line must still describe a real bridge AND a really undeclared
@@ -2537,6 +2648,31 @@ def selftest() -> int:
         True,
     )
 
+    # The arity counter. Everything the arity arm concludes is a comparison of two
+    # count_params() results, so a systematic off-by-one here would make every op
+    # read as a mismatch -- or, worse, every mismatch read as a match (an
+    # off-by-one applied to both sides cancels out). These samples are the shapes
+    # the runtime and the WIT actually write; the numbers are the oracle.
+    expect("arity: no parameters", count_params(""), 0)
+    expect("arity: one plain parameter", count_params("self: bigint"), 1)
+    expect("arity: three comma-separated", count_params("target: bigint, eventType: string, useCapture: boolean"), 3)
+    expect("arity: a trailing comma is not a parameter", count_params("self: bigint, value: boolean,"), 2)
+    expect("arity: a generic's comma stays inside", count_params("a: Map<bigint, string>, b: string"), 2)
+    expect("arity: an arrow type's comma stays inside", count_params("cb: (a: number, b: number) => void"), 1)
+    expect(
+        "arity: a multi-line list counts the same",
+        count_params("\n    self: bigint,\n    value: boolean,\n  "),
+        2,
+    )
+    expect("arity: a record annotation stays one", count_params("opts: Record<string, number> | undefined"), 1)
+    expect("arity: a block comment's comma is not a parameter", count_params("pool, eventType /* , swallowed */"), 2)
+    expect(
+        "arity: a line comment comma is not a parameter",
+        count_params("a: number, // b: number\n c: string"),
+        2,
+    )
+    expect("arity: an object annotation stays one", count_params("opts: { a?: number, b?: string } | undefined"), 1)
+
     if failures:
         print(f"selftest FAILED ({len(failures)} of the captured shapes disagree):", file=sys.stderr)
         for failure in failures:
@@ -2600,11 +2736,12 @@ def main() -> int:
             f"callback scan found only {callback_total} guest-export lookups "
             f"(< {MIN_CALLBACK_SITES}); the scan stopped matching — check _CALLBACK_KEYED"
         )
-    if arity_checked_total < MIN_ARITY_CHECKED:
+    if arity_checked_total != EXPECTED_ARITY_CHECKED:
         problems.append(
-            f"arity scan compared only {arity_checked_total} implemented ops "
-            f"(< {MIN_ARITY_CHECKED}); the scan stopped matching -- check "
-            "module_param_texts / WIT_FUNC_ARITY_RE"
+            f"the arity arm compared {arity_checked_total} implemented ops, expected "
+            f"{EXPECTED_ARITY_CHECKED} -- a scan that stopped matching (check "
+            "module_param_texts / WIT_FUNC_ARITY_RE / count_params) or a genuinely new "
+            "op; update EXPECTED_ARITY_CHECKED with a reason"
         )
     if bound_total < MIN_CALLBACK_SITES:
         problems.append(

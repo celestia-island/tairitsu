@@ -564,7 +564,7 @@ test("check_wit_ops.py: green on the tree as it stands", () => {
   assert.match(out, /WIT host surface ops OK/);
 });
 
-test("check_wit_ops.py: a parameter-count mismatch turns the gate RED (arity negative control)", () => {
+test("MUT:ops-arity-mismatch — check_wit_ops.py: a parameter-count mismatch turns the gate RED", () => {
   // The gate compared op NAMES only, so a wired op could take a different number
   // of parameters than the WIT declares and still read green. remove-event-listener
   // shipped in exactly that shape: WIT 2 parameters, implementation 3, the third
@@ -589,7 +589,7 @@ test("check_wit_ops.py: a parameter-count mismatch turns the gate RED (arity neg
   assert.match(out, /takes 3/, `the finding must state the implementation arity; got: ${out}`);
 });
 
-test("check_wit_ops.py: an arity allowance is load-bearing, not decoration", () => {
+test("MUT:arity-allow-load-bearing — check_wit_ops.py: an arity allowance is load-bearing", () => {
   // The lines in wit-arity-allow.tsv are the tree's honest debt. Dropping one must
   // turn the gate RED on the op it names; otherwise the file would be a blanket
   // that swallows every future mismatch of that shape.
@@ -608,8 +608,99 @@ test("check_wit_ops.py: an arity allowance is load-bearing, not decoration", () 
   );
 });
 
+test("MUT:arity-stale-allowance — an arity allowance that is no longer needed turns the gate RED", () => {
+  // The file's whole point is that it shrinks: the four stale shapes (counts now
+  // agree / op no longer implemented / WIT no longer declares it / interface not
+  // wired) are findings, not silence. This is the "counts now agree" arm, driven
+  // on the one legal trailing omission the tree carries.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "packages", "browser-glue", "src", "runtime", "document.ts");
+    const source = readFileSync(path, "utf8");
+    const needle = "createElement(localName: string) {";
+    assert.ok(source.includes(needle), "the fixture must find the one-parameter createElement");
+    writeFileSync(path, source.replace(needle, "createElement(localName: string, options: string | undefined) {"));
+  });
+  assert.equal(rc, 1, "a stale arity allowance must fail the GATE");
+  assert.match(out, /stale allowance: arity-allow:document\.create-element is allowed but the counts agree now/, `got: ${out}`);
+});
+
+test("MUT:arity-direction — an omission allowance does not excuse an extra parameter", () => {
+  // The two directions are different defects: a trailing omission shifts nothing,
+  // an extra parameter leaves the guest's last argument in the wrong slot. A line
+  // written for the first must not cover the second.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "packages", "browser-glue", "src", "runtime", "document.ts");
+    const source = readFileSync(path, "utf8");
+    const needle = "createElement(localName: string) {";
+    assert.ok(source.includes(needle), "the fixture must find the one-parameter createElement");
+    writeFileSync(
+      path,
+      source.replace(needle, "createElement(localName: string, options: string | undefined, extra: string) {"),
+    );
+  });
+  assert.equal(rc, 1, "an extra parameter covered by an omission allowance must fail the GATE");
+  assert.match(out, /document\.create-element: the composed WIT declares 2 parameter/, `got: ${out}`);
+  assert.match(out, /the allowance on this op covers impl-lt-wit only/, `got: ${out}`);
+});
+
+test("MUT:arity-comment-comma — a comma inside a comment is not a parameter", () => {
+  // Counting raw text made "pool, eventType /* , swallowed */" look like three
+  // parameters, so a signature that silently dropped use-capture compared equal.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "packages", "browser-glue", "src", "runtime", "eventTarget.ts");
+    const source = readFileSync(path, "utf8");
+    const needle = "addEventListener(target: bigint, eventType: string, useCapture: boolean): bigint {";
+    assert.ok(source.includes(needle), "the fixture must find the three-parameter addEventListener");
+    writeFileSync(
+      path,
+      source.replace(
+        needle,
+        "addEventListener(target: bigint, eventType: string /* , swallowed */): bigint {",
+      ),
+    );
+  });
+  assert.equal(rc, 1, "a comment-only comma must not make a short signature compare equal");
+  assert.match(out, /event-target\.add-event-listener: the composed WIT declares 3 parameter/, `got: ${out}`);
+  assert.match(out, /the runtime implementation takes 2/, `got: ${out}`);
+});
+
+test("MUT:arity-counter-oracle — a systematic off-by-one in count_params fails the gate's selftest", () => {
+  // The arity arm's verdicts are comparisons of two count_params() results, so an
+  // off-by-one applied to both sides would read every mismatch as a match. The
+  // selftest's fixed samples are the oracle; this proves the gate actually fails
+  // when the counter drifts.
+  const green = runGateAgainst(() => {}, ["--selftest"]);
+  assert.equal(green.rc, 0, `the selftest must be green before the mutation; got: ${green.out}`);
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "scripts", "check_wit_ops.py");
+    const source = readFileSync(path, "utf8");
+    const needle = `    return len([segment for segment in segments if "".join(segment).strip()])`;
+    assert.ok(source.includes(needle), "the fixture must find count_params' return");
+    writeFileSync(
+      path,
+      source.replace(needle, `    return max(0, len([segment for segment in segments if "".join(segment).strip()]) - 1)`),
+    );
+  }, ["--selftest"]);
+  assert.equal(rc, 1, "a counter off-by-one must turn the SELFTEST red");
+  assert.match(out, /selftest FAILED/, `got: ${out}`);
+});
+
+test("MUT:arity-expected-count — the arity arm's own count is pinned exactly", () => {
+  // A floor could not hold this (10 passed while 309 ops were compared), so the
+  // count is an equality and drifting it is a red gate.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "scripts", "check_wit_ops.py");
+    const source = readFileSync(path, "utf8");
+    const needle = "EXPECTED_ARITY_CHECKED = 309";
+    assert.ok(source.includes(needle), "the fixture must find the pinned count");
+    writeFileSync(path, source.replace(needle, "EXPECTED_ARITY_CHECKED = 308"));
+  });
+  assert.equal(rc, 1, "a wrong pinned count must fail the GATE");
+  assert.match(out, /the arity arm compared 309 implemented ops, expected 308/, `got: ${out}`);
+});
+
 /** Run the gate against a throwaway copy with a source edit applied. */
-function runGateAgainst(mutate) {
+function runGateAgainst(mutate, args = ["--check"]) {
   const root = mkdtempSync(join(tmpdir(), "tairitsu-ops-gate-"));
   try {
     const copy = (from, to) => {
@@ -665,7 +756,7 @@ function runGateAgainst(mutate) {
     }
     mutate(root);
     try {
-      const out = execFileSync("python3", [join(root, "scripts", "check_wit_ops.py"), "--check"], {
+      const out = execFileSync("python3", [join(root, "scripts", "check_wit_ops.py"), ...args], {
         cwd: root,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
