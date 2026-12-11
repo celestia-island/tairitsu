@@ -203,6 +203,10 @@ MIN_CALLBACK_SITES = 10
 # are compared stayed green in review -- so it is an equality, like
 # EXPECTED_BINDINGS_BY_FILE, and every change here has to be deliberate.
 EXPECTED_ARITY_CHECKED = 309
+# How many ops are excused, pinned exactly. The file says an impl-gt-wit line is
+# never legal for new code; without this pin a fourth line would be accepted
+# silently and the summary would just read (4 allowed).
+EXPECTED_ARITY_ALLOWED = 3
 
 IMPORT_RE = re.compile(
     r"import\s*\{\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\}\s*from\s*\"\./([A-Za-z0-9_$]+)\""
@@ -218,7 +222,7 @@ WIT_FUNC_RE = re.compile(r"^\s+([a-z0-9][a-z0-9-]*)\s*:\s*func\s*\(", re.MULTILI
 # deliberate -- one parser for "which funcs exist", one for "how many
 # parameters", and the two key sets cannot disagree about the interface.
 WIT_FUNC_ARITY_RE = re.compile(
-    r"^\s+(?P<name>[a-z0-9][a-z0-9-]*)\s*:\s*func\s*\((?P<params>[^)]*)\)",
+    r"^\s+(?P<name>[a-z0-9][a-z0-9-]*)\s*:\s*func\s*\(",
     re.MULTILINE,
 )
 # `__wasmExports["tairitsu-browser:full/<iface>@0.2.0"]?.<prop>` — the guest
@@ -502,7 +506,73 @@ def world_declarations() -> dict[str, list[str]]:
     return declarations
 
 
-STRING_QUOTES = ('"', "'", chr(96))
+def skip_comment(text: str, i: int) -> int:
+    """Index just past a comment starting at text[i], or i when there is none.
+
+    ONE place for the comment rule, because three readers depend on it and each
+    one disagreed with the others while it carried its own copy: the parameter
+    counter, the balanced walker that lifts a parameter list out of the source,
+    and the WIT declaration reader. A comment is also exactly where a stray
+    character hides -- a ) inside /* ... */ used to close a parameter list early.
+    """
+    if text.startswith("//", i):
+        while i < len(text) and text[i] != "\n":
+            i += 1
+        return i
+    if text.startswith("/*", i):
+        end = text.find("*/", i + 2)
+        return len(text) if end < 0 else end + 2
+    return i
+
+
+def skip_literal(text: str, i: int) -> int:
+    """Index just past a quoted literal starting at text[i], or i when none.
+
+    Handles double quote, single quote and the template backtick, plus a
+    backslash escape. The string branch has its own negative control
+    (MUT:arity-string-literal): a deleted branch reads "a, b" as two parameters
+    and a comma inside a string as a separator.
+    """
+    if text[i] not in STRING_QUOTES:
+        return i
+    quote = text[i]
+    i += 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == quote:
+            return i + 1
+        i += 1
+    return len(text)
+
+
+def scan_balanced(text: str, start: int, opener: str) -> int:
+    """Index of the closer matching an ALREADY-CONSUMED opener, or -1.
+
+    Comment- and literal-aware, which is the whole point: a ) inside a
+    /* ... */ comment used to close a parameter list early, and the arity was
+    then counted from a truncated text -- the direction that reads a wrong
+    signature as correct.
+    """
+    closer = {"(": ")", "[": "]", "{": "}"}[opener]
+    depth = 1
+    i = start
+    while i < len(text):
+        if text.startswith("//", i) or text.startswith("/*", i):
+            i = skip_comment(text, i)
+            continue
+        if text[i] in STRING_QUOTES:
+            i = skip_literal(text, i)
+            continue
+        if text[i] == opener:
+            depth += 1
+        elif text[i] == closer:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
 
 
 def count_params(text: str) -> int:
@@ -516,46 +586,30 @@ def count_params(text: str) -> int:
       Map<a, b>, list<u64>, (a: T, b: U) => void all stay one parameter);
     * a trailing comma -- which the runtime's wrapped signatures carry -- is not
       a parameter of its own;
-    * a comma inside a COMMENT is not a parameter either: 'pool, eventType
-      /* , swallowed */' is two, and it used to read as three, which made a
-      mismatched signature look correct;
-    * the '>' of an arrow '=>' is not a generic closer.
+    * a comma inside a COMMENT is not a parameter ('pool, eventType
+      /* , swallowed */' is two, and it used to read as three), and a ) inside
+      one does not close anything;
+    * the '>' of an arrow '=>' is not a generic closer, and an unmatched ')' must
+      not push the depth negative and hide the commas that follow.
 
-    The value of this function is pinned by the counter oracle in selftest()
-    (and driven end to end by media-query.test.ts), because a systematic
-    off-by-one here would make every op mismatch -- or every mismatch match.
+    The value is pinned by the counter oracle (counter_oracle_problems), which
+    runs in BOTH --selftest and --check: a systematic off-by-one applied to both
+    sides would otherwise read every mismatch as a match.
     """
     segments: list[list[str]] = [[]]
     depth = 0
     i = 0
     while i < len(text):
         char = text[i]
-        nxt = text[i + 1] if i + 1 < len(text) else ""
-        if char == "/" and nxt == "/":
-            while i < len(text) and text[i] != "\n":
-                i += 1
-            continue
-        if char == "/" and nxt == "*":
-            i += 2
-            while i + 1 < len(text) and not (text[i] == "*" and text[i + 1] == "/"):
-                i += 1
-            i += 2
+        if text.startswith("//", i) or text.startswith("/*", i):
+            i = skip_comment(text, i)
             continue
         if char in STRING_QUOTES:
-            quote = char
-            segments[-1].append(char)
-            i += 1
-            while i < len(text):
-                segments[-1].append(text[i])
-                if text[i] == "\\":
-                    if i + 1 < len(text):
-                        segments[-1].append(text[i + 1])
-                    i += 2
-                    continue
-                if text[i] == quote:
-                    break
-                i += 1
-            i += 1
+            end = skip_literal(text, i)
+            segments[-1].append(text[i:end])
+            if depth == 0:
+                pass
+            i = end
             continue
         if char in "([{<":
             depth += 1
@@ -573,51 +627,14 @@ def count_params(text: str) -> int:
     return len([segment for segment in segments if "".join(segment).strip()])
 
 
-def skip_strings(text: str, start: int, opener: str) -> int:
-    """Index of the closer that matches an opener already consumed, or -1.
-
-    Quote-aware and comment-aware; used to lift one parameter list out of a
-    source file without importing the module (the gate stays dependency-free).
-    """
-    pairs = {"(": ")", "[": "]", "{": "}"}
-    closer = pairs[opener]
-    depth = 1
-    i = start
-    while i < len(text):
-        char = text[i]
-        nxt = text[i + 1] if i + 1 < len(text) else ""
-        if char == "/" and nxt == "/":
-            while i < len(text) and text[i] != "\n":
-                i += 1
-            continue
-        if char in STRING_QUOTES:
-            quote = char
-            i += 1
-            while i < len(text):
-                if text[i] == "\\":
-                    i += 2
-                    continue
-                if text[i] == quote:
-                    break
-                i += 1
-            i += 1
-            continue
-        if char in "([{":
-            depth += 1
-        elif char in ")]}":
-            depth -= 1
-            if depth == 0:
-                return i if char == closer else -1
-        i += 1
-    return -1
-
-
 @lru_cache(maxsize=1)
 def world_arities() -> dict[str, dict[str, int]]:
     """interface -> {func -> declared parameter count}, from the single source.
 
     Same files, same interface bodies and same setdefault policy as
-    world_declarations; only the parameter list is extra.
+    world_declarations. The parameter list is lifted with the SHARED balanced
+    scanner, not a regex: a ) inside a comment in the declaration used to end the
+    list early and count the declaration short.
     """
     arities: dict[str, dict[str, int]] = {}
     for path in sorted(WIT_COMPOSED.glob("*.wit")):
@@ -625,13 +642,17 @@ def world_arities() -> dict[str, dict[str, int]]:
         for match in WIT_INTERFACE_RE.finditer(wit_text):
             body = wit_text[match.end():]
             body = body[: body.find("\n}")]
-            arities.setdefault(
-                match.group(1),
-                {
-                    func.group("name"): count_params(func.group("params"))
-                    for func in WIT_FUNC_ARITY_RE.finditer(body)
-                },
-            )
+            params: dict[str, int] = {}
+            for head in WIT_FUNC_ARITY_RE.finditer(body):
+                open_at = body.find("(", head.start())
+                close = scan_balanced(body, open_at + 1, "(")
+                if close < 0:
+                    raise SystemExit(
+                        f"error: unterminated parameter list for {head.group('name')!r} "
+                        f"in {path.name}"
+                    )
+                params[head.group("name")] = count_params(body[open_at + 1: close])
+            arities.setdefault(match.group(1), params)
     return arities
 
 
@@ -640,14 +661,72 @@ def declared_arity(iface: str, func: str) -> int | None:
     return world_arities().get(iface, {}).get(func)
 
 
+# ---------------------------------------------------------------------------
+# The parameter counter's oracle
+# ---------------------------------------------------------------------------
+# Every input/output pair is a shape the runtime or the WIT actually writes, or a
+# documented trap. The list is the spec of count_params: a mechanism whose
+# removal no sample notices is a mechanism nobody is defending, so each entry is
+# chosen to fail when one branch of the counter goes away -- the => guard, the
+# } closure, the depth clamp, the comment skip, the string skip, the trailing
+# comma. Negative controls in test/media-query.test.ts delete those branches one
+# by one and require the gate to redden.
+ARITY_COUNTER_SAMPLES: list[tuple[str, str, int]] = [
+    ("no parameters", "", 0),
+    ("one plain parameter", "self: bigint", 1),
+    ("three comma-separated", "target: bigint, eventType: string, useCapture: boolean", 3),
+    ("a trailing comma is not a parameter", "self: bigint, value: boolean,", 2),
+    ("a generic's comma stays inside", "a: Map<bigint, string>, b: string", 2),
+    ("an arrow type's comma stays inside", "cb: (a: number, b: number) => void", 1),
+    ("a multi-line list counts the same", "\n    self: bigint,\n    value: boolean,\n  ", 2),
+    ("a record annotation stays one", "opts: Record<string, number> | undefined", 1),
+    ("an object annotation stays one", "opts: { a?: number, b?: string } | undefined", 1),
+    ("a block comment's comma is not a parameter", "pool, eventType /* , swallowed */", 2),
+    ("a line comment's comma is not a parameter", "a: number, // x, y\n b: string", 2),
+    ("a ) inside a block comment does not close the list", "a: bigint /* ) */, b: bigint", 2),
+    ("a ( inside a block comment does not open a group", "a: bigint /* ( */, b: bigint", 2),
+    ("an apostrophe inside a comment is not a string", "a: bigint /* don't */, b: bigint", 2),
+    ("parentheses inside a comment are not structure", "a: bigint /* 1) 2) */, b: bigint", 2),
+    ("a comma inside a string is not a separator", 'name: "a, b"', 1),
+    ("an escaped quote does not end the string", 'pattern: "a\\"b, c"', 1),
+    ("a template literal is one parameter", "tag: " + chr(96) + "x, y" + chr(96), 1),
+    (
+        "nested arrow types keep their commas inside",
+        "a: Map<(x: T) => void, (y: T) => void>, b: string",
+        2,
+    ),
+    ("an object type's closing brace does not swallow the comma", "opts: { a: number }, b: string", 2),
+    ("an unmatched closer must not hide the next comma", "a: string), b: string", 2),
+]
+
+
+def counter_oracle_problems() -> list[str]:
+    """Arity-counter oracle failures, empty when every sample counts correctly.
+
+    Called by BOTH lanes: --selftest (the lexical layer) and --check. That is not
+    redundancy: an off-by-one applied to the WIT side and the implementation side
+    alike cancels out, so the bare gate read rc=0 with a byte-identical summary
+    while every real mismatch had become a match.
+    """
+    problems: list[str] = []
+    for label, sample, want in ARITY_COUNTER_SAMPLES:
+        got = count_params(sample)
+        if got != want:
+            problems.append(
+                f"arity counter oracle: {label}: count_params({sample!r}) = {got}, expected {want}"
+            )
+    return problems
+
+
 def module_param_texts(module: str) -> dict[str, str]:
     """key -> that method's parameter-list source, for one runtime module.
 
     Same scanner as module_exports (same depth/paren/comment/string rules, so the
     key set cannot drift from what the emitter ships); an extra record is taken at
-    the '(' that follows a key, and the matching ')' is found with skip_strings. A
-    key whose value is not method shorthand has no recorded parameter list, and
-    the caller reports THAT instead of guessing a count.
+    the '(' that follows a key, and the matching ')' is found with the SHARED
+    balanced scanner -- comments included, so a ) inside /* ... */ cannot end the
+    list early. A key whose value is not method shorthand has no recorded
+    parameter list, and the caller reports THAT instead of guessing a count.
     """
     path = RUNTIME_DIR / f"{module}.ts"
     source = path.read_text(encoding="utf-8", errors="replace")
@@ -664,34 +743,17 @@ def module_param_texts(module: str) -> dict[str, str]:
     i = start + len(marker) - 1
     while i < len(source):
         char = source[i]
-        nxt = source[i + 1] if i + 1 < len(source) else ""
-        if char == "/" and nxt == "/":
-            while i < len(source) and source[i] != "\n":
-                i += 1
-            continue
-        if char == "/" and nxt == "*":
-            i += 2
-            while i < len(source) and not (source[i] == "*" and source[i + 1] == "/"):
-                i += 1
-            i += 2
+        if source.startswith("//", i) or source.startswith("/*", i):
+            i = skip_comment(source, i)
             continue
         if char in STRING_QUOTES:
-            quote = char
-            i += 1
-            while i < len(source):
-                if source[i] == "\\":
-                    i += 2
-                    continue
-                if source[i] == quote:
-                    break
-                i += 1
-            i += 1
+            i = skip_literal(source, i)
             continue
         if char == "(":
             if depth == 1 and parens == 0 and expect_key:
                 name = pending.strip()
                 if name:
-                    close = skip_strings(source, i + 1, "(")
+                    close = scan_balanced(source, i + 1, "(")
                     if close > i:
                         texts[name] = source[i + 1: close]
             parens += 1
@@ -2040,7 +2102,15 @@ def arity_allowances() -> dict[str, dict[str, str]]:
             raise SystemExit(
                 f"error: arity allowance relation must be impl-lt-wit or impl-gt-wit: {raw!r}"
             )
-        entries[key] = {"relation": relation, "reason": parts[2].strip()}
+        reason = parts[2].strip()
+        # A floor, not a quality bar: "x" is a placeholder, not a reason. The three
+        # files next to this one only require non-empty, which is exactly how a
+        # one-letter justification slips through review.
+        if len(reason) < 12:
+            raise SystemExit(
+                f"error: arity allowance reason is a placeholder, not a reason: {raw!r}"
+            )
+        entries[key] = {"relation": relation, "reason": reason}
     return entries
 
 
@@ -2648,30 +2718,8 @@ def selftest() -> int:
         True,
     )
 
-    # The arity counter. Everything the arity arm concludes is a comparison of two
-    # count_params() results, so a systematic off-by-one here would make every op
-    # read as a mismatch -- or, worse, every mismatch read as a match (an
-    # off-by-one applied to both sides cancels out). These samples are the shapes
-    # the runtime and the WIT actually write; the numbers are the oracle.
-    expect("arity: no parameters", count_params(""), 0)
-    expect("arity: one plain parameter", count_params("self: bigint"), 1)
-    expect("arity: three comma-separated", count_params("target: bigint, eventType: string, useCapture: boolean"), 3)
-    expect("arity: a trailing comma is not a parameter", count_params("self: bigint, value: boolean,"), 2)
-    expect("arity: a generic's comma stays inside", count_params("a: Map<bigint, string>, b: string"), 2)
-    expect("arity: an arrow type's comma stays inside", count_params("cb: (a: number, b: number) => void"), 1)
-    expect(
-        "arity: a multi-line list counts the same",
-        count_params("\n    self: bigint,\n    value: boolean,\n  "),
-        2,
-    )
-    expect("arity: a record annotation stays one", count_params("opts: Record<string, number> | undefined"), 1)
-    expect("arity: a block comment's comma is not a parameter", count_params("pool, eventType /* , swallowed */"), 2)
-    expect(
-        "arity: a line comment comma is not a parameter",
-        count_params("a: number, // b: number\n c: string"),
-        2,
-    )
-    expect("arity: an object annotation stays one", count_params("opts: { a?: number, b?: string } | undefined"), 1)
+    # The parameter counter: one oracle, shared with --check.
+    failures.extend(counter_oracle_problems())
 
     if failures:
         print(f"selftest FAILED ({len(failures)} of the captured shapes disagree):", file=sys.stderr)
@@ -2714,6 +2762,9 @@ def main() -> int:
     ) = findings()
     problems = [str(f) for f in mismatches]
     problems.extend(copy_problems())
+    # Self-check first: the arity arm is only as good as the counter behind it,
+    # and a drift that cancels on both sides leaves no trace in the summary.
+    problems.extend(counter_oracle_problems())
 
     # A gate that passes on an empty set passes when it is broken.
     if interface_count < MIN_INTERFACES:
@@ -2735,6 +2786,12 @@ def main() -> int:
         problems.append(
             f"callback scan found only {callback_total} guest-export lookups "
             f"(< {MIN_CALLBACK_SITES}); the scan stopped matching — check _CALLBACK_KEYED"
+        )
+    if arity_allowed_total != EXPECTED_ARITY_ALLOWED:
+        problems.append(
+            f"{arity_allowed_total} arity allowances are in force, expected "
+            f"{EXPECTED_ARITY_ALLOWED} -- every new exception is a decision; update "
+            "EXPECTED_ARITY_ALLOWED with a reason"
         )
     if arity_checked_total != EXPECTED_ARITY_CHECKED:
         problems.append(
@@ -2770,7 +2827,8 @@ def main() -> int:
         f"{declared_total} declared ops "
         f"({declared_total - unimplemented} implemented, {unimplemented} allowed), "
         f"{dispatched_total} dispatched, "
-        f"{arity_checked_total} arity-checked ({arity_allowed_total} allowed), "
+        f"{arity_checked_total} arity-checked ({arity_allowed_total}/"
+        f"{EXPECTED_ARITY_ALLOWED} allowed), "
         f"{invented} runtime-only exports listed, "
         f"{callback_total} guest-export lookups ({bound_total} bound) named correctly, "
         f"{unparseable_total} guest read{'' if unparseable_total == 1 else 's'} in a shape "

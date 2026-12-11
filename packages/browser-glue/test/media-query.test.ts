@@ -699,6 +699,165 @@ test("MUT:arity-expected-count — the arity arm's own count is pinned exactly",
   assert.match(out, /the arity arm compared 309 implemented ops, expected 308/, `got: ${out}`);
 });
 
+test("MUT:arity-comment-paren — a ) inside a block comment must not truncate the parameter list", () => {
+  // The arity arm reads one parameter list out of a source file and counts it.
+  // While the extractor handled only line comments, a ) inside /* ... */ closed
+  // the list early and the counter ran on a truncated text -- the direction that
+  // reads a wrong signature as correct. remove-event-listener really taking three
+  // parameters is precisely what this PR exists to prevent.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "packages", "browser-glue", "src", "runtime", "eventTarget.ts");
+    const source = readFileSync(path, "utf8");
+    const needle = "removeEventListener(target: bigint, listenerId: bigint): void {";
+    assert.ok(source.includes(needle), "the fixture must find the two-parameter signature");
+    writeFileSync(
+      path,
+      source.replace(needle, "removeEventListener(target: bigint, listenerId: bigint /* ) */, bogus: string): void {"),
+    );
+  });
+  assert.equal(rc, 1, "a ) in a comment must not hide an extra parameter");
+  assert.match(out, /event-target\.remove-event-listener: the composed WIT declares 2 parameter/, `got: ${out}`);
+  assert.match(out, /the runtime implementation takes 3/, `got: ${out}`);
+});
+
+test("MUT:arity-wit-comment — a ) inside a block comment must not truncate the WIT declaration", () => {
+  // Same trap on the declaration side: the regex used to read the list up to the
+  // first ), so a commented-out ) cut it short and the WIT arity read low.
+  const { rc, out } = runGateAgainst((root) => {
+    const decl = "    remove-event-listener: func(target: u64, listener-id: u64) -> result<_, string>;";
+    const mutated =
+      "    remove-event-listener: func(target: u64, listener-id: u64 /* ) */, use-capture: bool) -> result<_, string>;";
+    for (const dir of ["browser-worlds", "web"]) {
+      const path = join(root, "packages", dir, "wit", "composed", "_handwritten.wit");
+      const source = readFileSync(path, "utf8");
+      assert.ok(source.includes(decl), "the fixture must find the declaration");
+      writeFileSync(path, source.replace(decl, mutated));
+    }
+  });
+  assert.equal(rc, 1, "a ) in a comment must not shorten the declared arity");
+  assert.match(out, /event-target\.remove-event-listener: the composed WIT declares 3 parameter/, `got: ${out}`);
+});
+
+test("MUT:arity-stale-unimplemented — pulling an op while allowing it in the op list leaves a stale arity line", () => {
+  // The silent path: delete an implementation and add a wit-op-allow line in the
+  // same commit, and the arity allowance refers to nothing at all. That arm had
+  // no control, so it could be deleted whole with both lanes green.
+  const { rc, out } = runGateAgainst((root) => {
+    const docPath = join(root, "packages", "browser-glue", "src", "runtime", "document.ts");
+    const source = readFileSync(docPath, "utf8");
+    const needle = "  createElement(localName: string) {";
+    assert.ok(source.includes(needle), "the fixture must find createElement");
+    const start = source.indexOf(needle);
+    const end = source.indexOf("  },", start);
+    writeFileSync(docPath, source.slice(0, start) + source.slice(end + 5));
+    const allowPath = join(root, "packages", "browser-glue", "wit-op-allow.tsv");
+    writeFileSync(
+      allowPath,
+      readFileSync(allowPath, "utf8") +
+        "document.create-element\tremoved in this fixture on purpose, so the op allowance keeps the gate quiet\n",
+    );
+  });
+  assert.equal(rc, 1, "an arity allowance for an unimplemented op must be stale");
+  assert.match(
+    out,
+    /stale allowance: arity-allow:document\.create-element is allowed but the op is not implemented/,
+    `got: ${out}`,
+  );
+});
+
+test("MUT:arity-check-oracle — the counter oracle runs in the bare --check lane too", () => {
+  // A systematic off-by-one applied to both sides cancels out: every mismatch
+  // becomes a match and the summary is byte-identical. Pinning that only in
+  // --selftest leaves the lane CI actually runs defenceless.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "scripts", "check_wit_ops.py");
+    const source = readFileSync(path, "utf8");
+    const needle = `    return len([segment for segment in segments if "".join(segment).strip()])`;
+    assert.ok(source.includes(needle), "the fixture must find count_params' return");
+    writeFileSync(
+      path,
+      source.replace(needle, `    return max(0, len([segment for segment in segments if "".join(segment).strip()]) - 1)`),
+    );
+  });
+  assert.equal(rc, 1, "the bare --check lane must run the counter oracle");
+  assert.match(out, /arity counter oracle: .*count_params/, `got: ${out}`);
+});
+
+test("MUT:arity-string-literal — deleting the string branch is caught, not silently accepted", () => {
+  // A comma inside a string literal is not a separator. Without this branch
+  // 'name: "a, b"' reads as two parameters, i.e. a false mismatch that invites a
+  // hand-written impl-gt-wit exception.
+  const { rc, out } = runGateAgainst((root) => {
+    const path = join(root, "scripts", "check_wit_ops.py");
+    const source = readFileSync(path, "utf8");
+    // Two lines, because the same one-liner also appears in module_param_texts:
+    // this control must disable the counter's branch, not the extractor's.
+    const needle = "        if char in STRING_QUOTES:\n            end = skip_literal(text, i)";
+    assert.ok(source.includes(needle), "the fixture must find the counter's string branch");
+    writeFileSync(
+      path,
+      source.replace(needle, "        if False:\n            end = skip_literal(text, i)"),
+    );
+  });
+  assert.equal(rc, 1, "deleting the string branch must turn the gate red");
+  assert.match(out, /arity counter oracle: a comma inside a string is not a separator/, `got: ${out}`);
+});
+
+test("MUT:arity-counter-branches — the => guard, the } closure and the depth clamp each carry the oracle", () => {
+  // Three branches whose removal no other sample notices; each is exercised by
+  // exactly one oracle input, so each mutation must make the gate red.
+  const mutations = [
+    [
+      `if char == ">" and i > 0 and text[i - 1] == "=":`,
+      "if False:  # the => guard removed on purpose",
+      /nested arrow types keep their commas inside/,
+    ],
+    [
+      `elif char in ")]}>":`,
+      `elif char in ")]>":`,
+      /an object type's closing brace does not swallow the comma/,
+    ],
+    [
+      "                depth = max(0, depth - 1)",
+      "                depth -= 1",
+      /an unmatched closer must not hide the next comma/,
+    ],
+  ];
+  for (const [needle, replacement, expected] of mutations) {
+    const { rc, out } = runGateAgainst((root) => {
+      const path = join(root, "scripts", "check_wit_ops.py");
+      const source = readFileSync(path, "utf8");
+      assert.ok(source.includes(needle), "the fixture must find " + needle);
+      writeFileSync(path, source.replace(needle, replacement));
+    });
+    assert.equal(rc, 1, "removing a counter branch must turn the gate red: " + needle);
+    assert.match(out, expected, "expected the oracle to name the sample it broke; got: " + out);
+  }
+});
+
+test("MUT:arity-allowed-baseline — the number of exceptions is pinned, so a fourth line cannot slip in", () => {
+  // The allow file says impl-gt-wit is never legal for new code; without a pin a
+  // fourth line would be accepted and the summary would just read (4/4 allowed).
+  const { rc, out } = runGateAgainst((root) => {
+    // A fourth exception has to be a real one: give element.getTagName an extra
+    // parameter AND a line excusing it, which is exactly the shape the pin is
+    // there to refuse.
+    const elementPath = join(root, "packages", "browser-glue", "src", "runtime", "element.ts");
+    const source = readFileSync(elementPath, "utf8");
+    const needle = "getTagName(self: bigint) {";
+    assert.ok(source.includes(needle), "the fixture must find getTagName");
+    writeFileSync(elementPath, source.replace(needle, "getTagName(self: bigint, lang: string) {"));
+    const path = join(root, "packages", "browser-glue", "wit-arity-allow.tsv");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8") +
+        "element.get-tag-name\timpl-gt-wit\ta fourth exception added in this fixture on purpose\n",
+    );
+  });
+  assert.equal(rc, 1, "an unpinned extra allowance must fail the GATE");
+  assert.match(out, /4 arity allowances are in force, expected 3/, `got: ${out}`);
+});
+
 /** Run the gate against a throwaway copy with a source edit applied. */
 function runGateAgainst(mutate, args = ["--check"]) {
   const root = mkdtempSync(join(tmpdir(), "tairitsu-ops-gate-"));
