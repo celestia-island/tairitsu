@@ -38,61 +38,31 @@ import { fileURLToPath } from "node:url";
 
 
 // ---------------------------------------------------------------------------
-// Runtime instrumentation: what this file EXECUTED, written to a sidecar.
+// Runtime instrumentation: the sequence of assertions this file EXECUTED.
 // ---------------------------------------------------------------------------
 //
-// Wraps node:assert's functions to record each call's method and the control that made
-// it, and a process exit hook writes that tally to the file named by
-// TAIRITSU_ARITY_ASSERT_LOG. scripts/check_wit_arity_inventory.py reads the file and
-// holds the expected per-control sequences. The wrapper increments and calls through.
-let ASSERTIONS_EXECUTED = 0;
-// Per-control tally. `check` below is a thin wrapper around `test` that records the name
-// while the control body runs, so every assertion is attributed to the control that made
-// it. Without that a control can lose all of its assertions while another gains dummies
-// and the TOTAL would not move.
-const PER_CONTROL = new Map();
-// Calls whose FIRST argument is a boolean. Recorded and counted, NOT judged: a genuine
-// assertion on a boolean value and a literal `assert.ok(true)` are the same call at run
-// time, so the inventory cannot tell them apart - it pins the method SEQUENCE instead.
-const BOOLEAN_CALLS = [];
-let CURRENT_CONTROL = null;
+// Wraps node:assert's functions to append each call's method name to one flat list, and a
+// process exit hook writes that list to the file named by TAIRITSU_ARITY_ASSERT_LOG.
+// scripts/check_wit_arity_inventory.py reads it and holds the expected sequence PER CONTROL.
+//
+// The list carries NO control names and this file keeps NO "current control" state. That is
+// deliberate: attribution is owned by the driver, which runs ONE control per process
+// (`--test-name-pattern`) and takes the assertions that run after the module-scope prefix.
+// A control therefore cannot relabel another control's assertions, because there is no label
+// in this file to set.
+const ASSERTIONS_EXECUTED = [];
 for (const [name, value] of Object.entries(assert)) {
   if (typeof value !== "function") continue;
   assert[name] = (...args) => {
-    ASSERTIONS_EXECUTED += 1;
-    if (CURRENT_CONTROL !== null) {
-      const tally = PER_CONTROL.get(CURRENT_CONTROL) ?? [];
-      tally.push(name);
-      PER_CONTROL.set(CURRENT_CONTROL, tally);
-    }
-    if (typeof args[0] === "boolean") {
-      BOOLEAN_CALLS.push([CURRENT_CONTROL, name, args[0]]);
-    }
+    ASSERTIONS_EXECUTED.push(name);
     return value(...args);
   };
-}
-function check(name, body) {
-  return test(name, async () => {
-    CURRENT_CONTROL = name;
-    try {
-      return await body();
-    } finally {
-      CURRENT_CONTROL = null;
-    }
-  });
 }
 process.on("exit", () => {
   const target = process.env.TAIRITSU_ARITY_ASSERT_LOG;
   if (!target) return;
   try {
-    writeFileSync(
-      target,
-      JSON.stringify({
-        assertions: ASSERTIONS_EXECUTED,
-        perControl: Object.fromEntries(PER_CONTROL),
-        booleanCalls: BOOLEAN_CALLS,
-      }),
-    );
+    writeFileSync(target, JSON.stringify({ sequence: ASSERTIONS_EXECUTED }));
   } catch {
     // The sidecar is diagnostics: failing to write it must not turn a green run red. The
     // inventory script treats a MISSING sidecar as a failure of its own.
@@ -227,7 +197,7 @@ const gateFile = (root) => join(root, "scripts", "check_wit_arity.py");
 // The gate's own contract, on the tree as it stands.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: green on the tree as it stands, and it says what it compared", () => {
+test("check_wit_arity.py: green on the tree as it stands, and it says what it compared", () => {
   const { rc, out } = runPython([GATE, "--check"], { cwd: REPO });
   assert.equal(rc, 0, "the gate must be green on master; got: " + out);
   // The self-test runs at the START of --check: a counter that cannot tell 1 from 2 makes
@@ -240,7 +210,7 @@ check("check_wit_arity.py: green on the tree as it stands, and it says what it c
   );
 });
 
-check("check_wit_arity.py: the gate reuses the ops gate's registry reader (no second copy)", () => {
+test("check_wit_arity.py: the gate reuses the ops gate's registry reader (no second copy)", () => {
   // The wiring question ("which interfaces are wired, and to which module") has exactly one
   // answer in this tree. A copy here would drift, and the two gates would then disagree
   // about which ops exist while both reading green.
@@ -254,7 +224,7 @@ check("check_wit_arity.py: the gate reuses the ops gate's registry reader (no se
   );
 });
 
-check("check_wit_arity.py: the implementation side is measured, never read from source", () => {
+test("check_wit_arity.py: the implementation side is measured, never read from source", () => {
   // The whole point of this design: no TypeScript lexing. The gate must reach the runtime
   // through node and Function.length, and must not read a runtime module's text at all.
   // MUT: typescript-lexer-reintroduced
@@ -272,7 +242,7 @@ check("check_wit_arity.py: the implementation side is measured, never read from 
 // The baseline: a mutation test that starts from a red fixture proves nothing.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: the fixture is GREEN before any mutation (no vacuous pass)", () => {
+test("check_wit_arity.py: the fixture is GREEN before any mutation (no vacuous pass)", () => {
   // Every mutation test below asserts rc === 1. That assertion is worthless unless the
   // same fixture is rc === 0 with NO mutation applied — otherwise a missing file, a broken
   // introspection or a stale allowance makes the gate red for an unrelated reason and all
@@ -287,7 +257,7 @@ check("check_wit_arity.py: the fixture is GREEN before any mutation (no vacuous 
 // Implementation side: the count itself.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: a 3-ary removeEventListener turns the gate RED (the real incident)", () => {
+test("check_wit_arity.py: a 3-ary removeEventListener turns the gate RED (the real incident)", () => {
   // The negative control for this whole change: restore the exact defect #220 fixed and
   // require the gate to name it. If this passes, the gate is decoration.
   // MUT: remove-event-listener-3-ary
@@ -306,7 +276,7 @@ check("check_wit_arity.py: a 3-ary removeEventListener turns the gate RED (the r
   );
 });
 
-check("check_wit_arity.py: Function.length, not source text, decides (a default parameter)", () => {
+test("check_wit_arity.py: Function.length, not source text, decides (a default parameter)", () => {
   // The one place where Function.length and the source text differ, pinned so the choice
   // is visible: a defaulted parameter stops the count, which is the safe direction — a
   // parameter the guest never passes is never described as present.
@@ -328,7 +298,7 @@ check("check_wit_arity.py: Function.length, not source text, decides (a default 
   );
 });
 
-check("check_wit_arity.py: an interface dropped from the table is RED, not silently skipped", () => {
+test("check_wit_arity.py: an interface dropped from the table is RED, not silently skipped", () => {
   // The wiring and the introspection have to agree. Dropping a registration takes its ops
   // out of the comparison entirely — the exact shape that would let a scan shrink quietly.
   // MUT: table-entry-dropped
@@ -351,7 +321,7 @@ check("check_wit_arity.py: an interface dropped from the table is RED, not silen
 // Allowances: direction-aware, and stale rows are findings.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: deleting a load-bearing allowance turns the gate RED", () => {
+test("check_wit_arity.py: deleting a load-bearing allowance turns the gate RED", () => {
   // An allowance is a recorded measurement, not decoration. Remove the document row and the
   // mismatch it covers must be reported again.
   // MUT: allowance-deleted
@@ -371,7 +341,7 @@ check("check_wit_arity.py: deleting a load-bearing allowance turns the gate RED"
   assert.match(out, /3 arity allowances are on file, expected 3|2 arity allowances are on file/, "got: " + out);
 });
 
-check("check_wit_arity.py: an allowance pointing the WRONG WAY turns the gate RED", () => {
+test("check_wit_arity.py: an allowance pointing the WRONG WAY turns the gate RED", () => {
   // Direction is the whole point. "The implementation takes one more than the WIT declares"
   // is exactly the remove-event-listener shape, so a blanket "this op is allowed to differ"
   // would forgive the defect this gate exists for.
@@ -391,7 +361,7 @@ check("check_wit_arity.py: an allowance pointing the WRONG WAY turns the gate RE
   );
 });
 
-check("check_wit_arity.py: an allowance that has gone STALE turns the gate RED", () => {
+test("check_wit_arity.py: an allowance that has gone STALE turns the gate RED", () => {
   // Fixing the implementation must force the line out of the file; otherwise the list
   // accumulates rows nobody has re-read, which is how an allowance file becomes a lie.
   // MUT: allowance-stale-backfill
@@ -410,7 +380,7 @@ check("check_wit_arity.py: an allowance that has gone STALE turns the gate RED",
   );
 });
 
-check("check_wit_arity.py: an allowance for an unimplemented op turns the gate RED", () => {
+test("check_wit_arity.py: an allowance for an unimplemented op turns the gate RED", () => {
   // An allowance can only describe a measurement that exists. If the op stops being
   // exported, the row has nothing left to say and must not sit there looking authoritative.
   // MUT: allowance-stale-unimplemented
@@ -429,7 +399,7 @@ check("check_wit_arity.py: an allowance for an unimplemented op turns the gate R
   );
 });
 
-check("check_wit_arity.py: an allowance for a func the WIT no longer declares turns the gate RED", () => {
+test("check_wit_arity.py: an allowance for a func the WIT no longer declares turns the gate RED", () => {
   // MUT: allowance-stale-undeclared
   const { rc, out } = runGateAgainst((root) => {
     patch(
@@ -455,7 +425,7 @@ check("check_wit_arity.py: an allowance for a func the WIT no longer declares tu
 // The pins: a scan that stops matching has to be as loud as a defect.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: the compared-op count is an EQUALITY, not a floor", () => {
+test("check_wit_arity.py: the compared-op count is an EQUALITY, not a floor", () => {
   // A floor was the first version of this idea and it is the wrong shape: with a lower
   // bound, a scan that silently stopped matching would compare a handful of ops and still
   // read green. This proves the pin is an equality by moving it in the one direction a
@@ -476,7 +446,7 @@ check("check_wit_arity.py: the compared-op count is an EQUALITY, not a floor", (
   );
 });
 
-check("check_wit_arity.py: the allowance count is pinned too", () => {
+test("check_wit_arity.py: the allowance count is pinned too", () => {
   // The allowance list can only shrink; a growing list is how this gate rots. The pin makes
   // every added row a deliberate edit in review rather than a quiet append.
   // MUT: allowance-count-unpinned
@@ -495,7 +465,7 @@ check("check_wit_arity.py: the allowance count is pinned too", () => {
   );
 });
 
-check("check_wit_arity.py: an allowance reason is a record, not a placeholder", () => {
+test("check_wit_arity.py: an allowance reason is a record, not a placeholder", () => {
   // A one-character reason records that somebody knew something, not what they knew.
   // MUT: allowance-reason-placeholder
   const { rc, out } = runGateAgainst((root) => {
@@ -517,7 +487,7 @@ check("check_wit_arity.py: an allowance reason is a record, not a placeholder", 
 // The WIT side: the shapes the earlier attempt miscounted.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: a closing paren inside a block comment is not counted", () => {
+test("check_wit_arity.py: a closing paren inside a block comment is not counted", () => {
   // The shape that broke the TypeScript lexer in PR #206, moved to the side that IS parsed.
   // The gate must read this as the 2-parameter func it is.
   // MUT: wit-block-comment-paren
@@ -534,7 +504,7 @@ check("check_wit_arity.py: a closing paren inside a block comment is not counted
   assert.match(out, /WIT arity OK/, "the gate must still be green: " + out);
 });
 
-check("check_wit_arity.py: a comma inside a line comment is not a separator", () => {
+test("check_wit_arity.py: a comma inside a line comment is not a separator", () => {
   // The other half of the same family: a comment holding a comma once made a 2-parameter
   // func read as 3.
   // MUT: wit-line-comment-comma
@@ -549,7 +519,7 @@ check("check_wit_arity.py: a comma inside a line comment is not a separator", ()
   assert.match(out, /WIT arity OK/, "the gate must still be green: " + out);
 });
 
-check("check_wit_arity.py: a nested generic type is ONE parameter", () => {
+test("check_wit_arity.py: a nested generic type is ONE parameter", () => {
   // list<option<u64>> and friends: if the angle brackets are not balanced, the comma
   // inside a generic type reads as a parameter separator and every count grows.
   // MUT: wit-angle-brackets-unbalanced
@@ -568,7 +538,7 @@ check("check_wit_arity.py: a nested generic type is ONE parameter", () => {
 // The counter's own oracle.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: --selftest pins the counter, and --check runs it first", () => {
+test("check_wit_arity.py: --selftest pins the counter, and --check runs it first", () => {
   // A systematic off-by-one moves BOTH sides together and turns every mismatch into an
   // agreement. The self-test is what makes that impossible, so it must exist and pass.
   // (That --check RUNS it, and refuses to measure when it did not, is the next test.)
@@ -580,7 +550,7 @@ check("check_wit_arity.py: --selftest pins the counter, and --check runs it firs
   assert.match(out, /selftest ok: the WIT parameter counter still produces every captured verdict \(15 shapes, 4 body shapes, 5 refusals\)/);
 });
 
-check("check_wit_arity.py: a broken counter turns --check RED before it measures the tree", () => {
+test("check_wit_arity.py: a broken counter turns --check RED before it measures the tree", () => {
   // The counter is the only arithmetic here, so the negative control is to break it. A
   // systematic +1 on every count must be caught by the captured shapes, not absorbed.
   // MUT: counter-off-by-one
@@ -596,7 +566,7 @@ check("check_wit_arity.py: a broken counter turns --check RED before it measures
   assert.match(out, /the parameter counter no longer matches its shapes/, "got: " + out);
 });
 
-check("check_wit_arity.py: an unparseable parameter list fails CLOSED and names the func", () => {
+test("check_wit_arity.py: an unparseable parameter list fails CLOSED and names the func", () => {
   // Failure mode this pins: a shape the counter does not model must be a finding about the
   // function, never a silently-guessed count. The brace below is a shape the counter
   // refuses on purpose.
@@ -615,7 +585,7 @@ check("check_wit_arity.py: an unparseable parameter list fails CLOSED and names 
     "the finding must name the function it could not judge; got: " + out,
   );
 });
-check("check_wit_arity.py: a func-set disagreement with the ops gate is RED, not a silent shrink", () => {
+test("check_wit_arity.py: a func-set disagreement with the ops gate is RED, not a silent shrink", () => {
   // This gate counts parameters; it does not get to decide WHICH funcs exist. That answer
   // has one home (check_wit_ops.py), and if the two parsers disagree the arity comparison
   // would cover a different set than the op gate reports — the quiet shrink this whole
@@ -641,7 +611,7 @@ check("check_wit_arity.py: a func-set disagreement with the ops gate is RED, not
 // The parsers' fail-closed arms: shapes that used to read GREEN.
 // ---------------------------------------------------------------------------
 
-check("check_wit_arity.py: a DUPLICATE interface block is RED, never first-wins", () => {
+test("check_wit_arity.py: a DUPLICATE interface block is RED, never first-wins", () => {
   // The blind spot: both parsers kept the first block and silently dropped the second, so a
   // duplicate restating an op with a different arity agreed with itself everywhere and the
   // gate read green on a stale table. WIT forbids the duplicate; a duplicate has two
@@ -667,7 +637,7 @@ check("check_wit_arity.py: a DUPLICATE interface block is RED, never first-wins"
   );
 });
 
-check("check_wit_arity.py: an adapter exported under the KEBAB name is RED and NAMED", () => {
+test("check_wit_arity.py: an adapter exported under the KEBAB name is RED and NAMED", () => {
   // A legal ESM computed key is a name the camelCase lookup cannot reach. The op used to
   // drop out of the comparison with only the total register moving, and the pin's
   // documented escape hatch would then re-green the gate on an op it never compared.
@@ -688,7 +658,7 @@ check("check_wit_arity.py: an adapter exported under the KEBAB name is RED and N
   assert.match(out, /found only 'remove-event-listener'/, "got: " + out);
 });
 
-check("check_wit_arity.py: an allowance on a wired-but-undeclared interface is STALE", () => {
+test("check_wit_arity.py: an allowance on a wired-but-undeclared interface is STALE", () => {
   // This arm used to skip, so a row pointing at an interface the WIT does not declare could
   // sit there forever, never in force and never reported.
   // MUT: stale-allowance-wired-undeclared
@@ -707,7 +677,7 @@ check("check_wit_arity.py: an allowance on a wired-but-undeclared interface is S
   );
 });
 
-check("check_wit_arity.py: --check is RED when the self-test did not run", () => {
+test("check_wit_arity.py: --check is RED when the self-test did not run", () => {
   // The gate no longer trusts that it called selftest(): it requires the token a completed
   // run produces. Skipping or stubbing the call is red at the GATE, not only in the suite.
   // MUT: selftest-skipped
@@ -718,7 +688,7 @@ check("check_wit_arity.py: --check is RED when the self-test did not run", () =>
   assert.match(out, /the self-test did not run, so the parameter counter is unverified/, "got: " + out);
 });
 
-check("check_wit_arity.py: the gate READS no runtime source, measured not asserted", () => {
+test("check_wit_arity.py: the gate READS no runtime source, measured not asserted", () => {
   // The old guard grepped for an identifier that was not in the file, so it was vacuously
   // true and a planted reader still passed. This drives --audit, which records what the
   // process actually opened, and requires every source read to be the one declared wiring
@@ -739,7 +709,7 @@ check("check_wit_arity.py: the gate READS no runtime source, measured not assert
   assert.equal(sourceReads.length, 1, "exactly one source read is allowed; got: " + audit.out);
 });
 
-check("check_wit_arity.py: a PLANTED source read turns --check RED", () => {
+test("check_wit_arity.py: a PLANTED source read turns --check RED", () => {
   // The negative control the old grep could not pass: a real read, executed during the
   // measurement phase, must be a finding rather than invisible.
   // MUT: planted-source-read
@@ -758,7 +728,7 @@ check("check_wit_arity.py: a PLANTED source read turns --check RED", () => {
   );
 });
 
-check("check_wit_arity.py: --list-compared prints the pin's number, not every declared op", () => {
+test("check_wit_arity.py: --list-compared prints the pin's number, not every declared op", () => {
   // The how-to-update note pointed at --list, which prints the unimplemented ops too and
   // therefore yields 589, not the 309 the pin holds. Following the documented instruction
   // would have set the pin wrong on the first edit.
@@ -775,7 +745,7 @@ check("check_wit_arity.py: --list-compared prints the pin's number, not every de
   );
 });
 
-check("check_wit_arity.py: a column-0 brace comment keeps the func after it in the world", () => {
+test("check_wit_arity.py: a column-0 brace comment keeps the func after it in the world", () => {
   // The S2-1 shape end to end: a block comment at column 0 holding a closing brace, placed
   // before a func. Both parsers used to truncate at that brace and lose everything after it.
   // The declared count must grow, which is what proves the body reader kept going.
@@ -794,7 +764,7 @@ check("check_wit_arity.py: a column-0 brace comment keeps the func after it in t
   assert.match(out, /590 declared ops/, "the func after the comment must be counted; got: " + out);
 });
 
-check("check_wit_arity.py: disabling the comment stripper turns --check RED via its own shapes", () => {
+test("check_wit_arity.py: disabling the comment stripper turns --check RED via its own shapes", () => {
   // The stripper is load-bearing: with it removed, a column-0 block comment holding a closing
   // brace truncates an interface body and the func after it disappears. The self-test carries
   // two shapes for exactly that, so breaking the stripper must be caught by the GATE's own
@@ -821,7 +791,7 @@ check("check_wit_arity.py: disabling the comment stripper turns --check RED via 
   assert.match(out, /the parameter counter no longer matches its shapes/, "got: " + out);
 });
 
-check("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refusal is the pin", () => {
+test("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refusal is the pin", () => {
   // This PR changed check_wit_ops.py, so that FILE needs its own control. The arity test
   // above asserts the arity gate's message; this one drives the ops gate directly and then
   // reverts ONLY the duplicate check, to prove the assertion is pinned to that branch rather
@@ -888,7 +858,7 @@ check("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refus
   assert.doesNotMatch(reverted.out, /declared twice/, "got: " + reverted.out);
 });
 
-check("column-0 brace comment hiding an UNIMPLEMENTED op: ops gate RED and names it, arity count holds", () => {
+test("column-0 brace comment hiding an UNIMPLEMENTED op: ops gate RED and names it, arity count holds", () => {
   // The highest-value control in this file: the S2-1 shape end to end, on the two gates.
   //
   // Before the boundary fix, a block comment at column 0 holding a closing brace truncated an
@@ -927,7 +897,7 @@ check("column-0 brace comment hiding an UNIMPLEMENTED op: ops gate RED and names
   assert.match(arity.out, /281 not implemented/, "got: " + arity.out);
 });
 
-check("check_wit_arity.py: the audit phase is MEASURED from the call stack, not relabelable", () => {
+test("check_wit_arity.py: the audit phase is MEASURED from the call stack, not relabelable", () => {
   // The previous revision attributed a read to a phase by consulting a module global. That is
   // self-reported: setting the measurement point's phase to WIRING made every read during it
   // legitimate and nothing in the gate could tell the difference (measured: --check stayed
@@ -952,7 +922,7 @@ check("check_wit_arity.py: the audit phase is MEASURED from the call stack, not 
   assert.match(inert.out, /WIT arity OK/);
 });
 
-check("check_wit_arity.py: a read at the measurement point is attributed to MEASURE, not wiring", () => {
+test("check_wit_arity.py: a read at the measurement point is attributed to MEASURE, not wiring", () => {
   // The attack the guard has to stop: a real read at the measurement point. Even with a
   // relabel attempt beside it, the read is attributed to MEASURE because the wiring reader is
   // not on the call stack.
@@ -981,7 +951,7 @@ check("check_wit_arity.py: a read at the measurement point is attributed to MEAS
   );
 });
 
-check("check_wit_arity.py: no module-global phase exists for the audit to consult", () => {
+test("check_wit_arity.py: no module-global phase exists for the audit to consult", () => {
   // The structural half: the reason relabelling is inert is that there is no global. This
   // asserts the shape, so a future edit cannot quietly reintroduce one.
   // MUT: audit-phase-global-reintroduced
@@ -1016,7 +986,7 @@ check("check_wit_arity.py: no module-global phase exists for the audit to consul
   );
 });
 
-check("check_wit_arity.py: a SECOND read of the wiring table is caught (occurrences, not a set)", () => {
+test("check_wit_arity.py: a SECOND read of the wiring table is caught (occurrences, not a set)", () => {
   // The audit counted distinct (path, phase) pairs, so a second read of registry.ts in the
   // SAME wiring phase was invisible — the "exactly once" wording was a promise the code did
   // not keep. Reads are now appended per occurrence and the count is part of the claim.
@@ -1038,7 +1008,7 @@ check("check_wit_arity.py: a SECOND read of the wiring table is caught (occurren
   );
 });
 
-check("check_wit_arity.py: the audit records ONE entry per read (no hook double-counting)", () => {
+test("check_wit_arity.py: the audit records ONE entry per read (no hook double-counting)", () => {
   // The audit hooked builtins.open, io.open, Path.read_text and Path.read_bytes. Measured:
   // builtins.open IS io.open, and Path.read_text delegates to io.open — so every read was
   // recorded TWICE and the occurrence count doubled, which made "exactly once" unreadable.
@@ -1076,7 +1046,7 @@ check("check_wit_arity.py: the audit records ONE entry per read (no hook double-
 });
 
 
-check("check_wit_arity.py: TWO reads of the wiring table in the SAME phase are RED", () => {
+test("check_wit_arity.py: TWO reads of the wiring table in the SAME phase are RED", () => {
   // The mechanism the audit's "exactly once" claim rests on: READS keeps ONE ENTRY PER READ.
   // Deduplicating by (path, phase) — the semantics before R5 — hides a second read inside the
   // wiring phase. This is a GATE-LEVEL arm on purpose: it asserts the observable behaviour, so
