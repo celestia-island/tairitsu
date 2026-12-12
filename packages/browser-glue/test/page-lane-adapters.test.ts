@@ -108,7 +108,7 @@ test("MUT:d2-document-create-element-ns — createElementNs stores an element ha
     },
     // Present so a mutation that swaps the two ops dies on the namespace
     // assertion below (the wrong method answers, the recorded namespace does not)
-    // instead of on a missing-function TypeError.
+    // instead of on a missing-function TypeError. Anchor: MUT:d2-document-create-element-ns.
     createElement(qualifiedName: string) {
       calls.push(["<createElement>", qualifiedName]);
       return { nodeType: 1, namespaceURI: "http://www.w3.org/1999/xhtml", tagName: qualifiedName };
@@ -202,7 +202,7 @@ test("MUT:remove-event-listener-err-not-ok — an unknown or foreign listener id
   const handle = globalThis.__storeElement(element);
   const otherHandle = globalThis.__storeElement(other);
 
-  // (a) an id this host never minted
+  // (a) an id this host never minted. Anchor: MUT:remove-event-listener-err-not-ok.
   let unknown: unknown;
   try {
     eventTarget_exports.removeEventListener(handle, 0xdead_beefn);
@@ -232,9 +232,10 @@ test("MUT:remove-event-listener-err-not-ok — an unknown or foreign listener id
 
 test("MUT:wit-arity-matches-implementation — the implemented arity equals the WIT declaration", () => {
   // jco calls an import with exactly the declared parameter list. `Function.length`
-  // is the same fact the op gate derives from source
-  // (`check_wit_ops.py`, including trailing optional parameters: an omitted
-  // TRAILING argument is legal, an EXTRA parameter is not).
+  // is compared here against the WIT's declared parameter count, including
+  // trailing optional parameters: an omitted TRAILING argument is legal, an
+  // EXTRA parameter is not. This test is the only arity pin on this tree; the
+  // repository-wide gate does not count parameters.
   assert.deepEqual(
     [
       ["event-target.add-event-listener", 3, eventTarget_exports.addEventListener.length],
@@ -301,7 +302,8 @@ test("MUT:d3-element-lookup-falls-back-to-node-table — the patch path's node h
 test("MUT:element-lookup-copies-agree — the two lookupElement copies answer identically", () => {
   // helpers.ts carries TWO implementations of the same contract: the
   // globalThis.__lookupElement the generated glue modules call, and a module-level
-  // lookupElement export ("kept in step so the two can never disagree"). Nothing
+  // lookupElement export ("kept in step so the two can never disagree"); anchor
+  // MUT:element-lookup-copies-agree. Nothing
   // forced that: relaxing ONLY the module-level copy to accept a text node survived
   // the whole suite, because nothing calls it. Both are driven here with the same
   // handles, and the refusal has to be the same refusal.
@@ -383,7 +385,7 @@ test("MUT:d8-result-error-is-thrown-with-payload — a failed event-target impor
   );
   assert.match(payload as string, /Element handle .* not found/);
 
-  // The ok arm keeps its meaning: a handle, never a message.
+  // The ok arm keeps its meaning: a handle, never a message. Anchor: MUT:d8-result-error-is-thrown-with-payload.
   const element = { nodeType: 1, addEventListener() {} };
   const handle = globalThis.__storeElement(element);
   const listener = eventTarget_exports.addEventListener(handle, "click", false);
