@@ -445,6 +445,7 @@ wit-ops-check:
 # direction per line, in packages/browser-glue/wit-arity-allow.tsv.
 wit-arity-check:
     {{python}} scripts/check_wit_arity.py --check
+    {{python}} scripts/check_wit_arity_inventory.py --check
 
 # Step 1: Fetch W3C/WHATWG WebIDL spec files into target/tairitsu-wit/webidl-cache/
 wit-fetch-idl:
