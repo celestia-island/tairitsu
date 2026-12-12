@@ -45,9 +45,18 @@ WIT has no strings, no regex literals and no arrow types, so its lexing is three
 skip line comments, skip block comments, and balance. Interface bodies are found by
 balanced braces; each func head is balanced over parens and angle brackets, so
 'list<option<u64>>' and 'tuple<u64, string>' are one parameter each; a comma outside both
-(relative to the list being scanned) separates parameters. Anything this does not model — an
-unterminated comment, a brace inside a parameter list, an unmatched angle close, a missing
-closing paren — is a FINDING naming the function: fail closed, never guess a count.
+(relative to the list being scanned) separates parameters.
+
+WHAT ACTUALLY FAILS CLOSED, measured rather than assumed:
+  * a brace inside a parameter list, an unmatched angle close, and a parameter list that
+    never closes are each refused, named to the function, and pinned by a self-test shape;
+  * a `func` followed by neither `(` nor `;` is refused by name (the newline-between shape
+    used to be read as zero parameters - a fail-OPEN, now pinned by a shape and a refusal);
+  * an UNTERMINATED block comment is the one that does NOT reach this layer: the shared
+    strip_comments swallows the rest of the file, so a comment at the end of a file that
+    does not eat an interface's closing brace is simply gone (no finding), while one in the
+    middle leaves the interface unclosed and is reported by the `never closed` path. No
+    control pins the bare case; this paragraph is where that is stated instead.
 
 ALLOWANCES ARE DIRECTION-AWARE AND HAVE A STALE ARM
 ===================================================

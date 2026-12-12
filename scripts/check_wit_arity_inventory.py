@@ -37,8 +37,19 @@ WHAT THIS CANNOT SEE (stated, not papered over)
 ==============================================
   * the ARGUMENTS of an assertion. A control that still goes red for the wrong reason passes
     this arm. The argument-level pin is the control itself: it fails on its own verdict.
-  * controls with NO mutation (`None` in the manifest): they assert static properties and are
-    pinned only by passing. There are few, and they are listed rather than hidden.
+  * six controls apply a mutation but assert only that the unmutated tree STAYS GREEN. They
+    carry no red arm, so a gutted body is invisible to this pin - they are pinned only by
+    passing. They are marked `stay-green` in the manifest and counted in the summary rather
+    than hidden; adding a red arm would change what those controls mean and is out of scope.
+  * a control that contains its own `if (SUPPRESS_MUTATIONS) fail` - even one whose mutation
+    is harmless - satisfies both arms: this pin cannot distinguish a real observation from a
+    conditional the control writes for itself. What it does buy: removing a verdict WITHOUT
+    such a line is caught, and that line is visible in any diff. Any pin can be defeated by
+    code aimed at it; this one makes the aim explicit.
+  * a control that mutates OUTSIDE runGateAgainst: the suppression switch is applied in
+    withFixture, so such a control would apply its mutation in both rounds and the arm would
+    pass for the wrong reason. No current control with a mutation id does this (measured); if
+    one appears it must go through the shared helper.
   * a control that deliberately reds when the suppression switch is set: it passes both arms,
     because the switch is a value the control file reads. Such a line is an explicit,
     diff-visible statement rather than a silent hole - a control WITHOUT that line cannot be
@@ -63,6 +74,9 @@ TEST_FILE = "test/wit-arity.test.ts"
 NODE = os.environ.get("TAIRITSU_NODE", "node")
 NODE_TIMEOUT_SECONDS = 600
 SUPPRESS_ENV = "TAIRITSU_ARITY_SUPPRESS_MUTATIONS"
+#: Manifest value for a control that APPLIES a mutation but asserts only that the
+#: unmutated tree stays green. It has no red arm, so it is listed rather than faked.
+STAY_GREEN = "stay-green"
 
 #: One entry per control: (control name, the mutation id it pins, or None).
 #:
@@ -72,7 +86,7 @@ CONTROLS: tuple[tuple[str, str | None], ...] = (
     ("check_wit_arity.py: green on the tree as it stands, and it says what it compared", None),
     ("check_wit_arity.py: the gate reuses the ops gate's registry reader (no second copy)", None),
     ("check_wit_arity.py: the implementation side is measured, never read from source", None),
-    ("check_wit_arity.py: the fixture is GREEN before any mutation (no vacuous pass)", None),
+    ("check_wit_arity.py: the fixture is GREEN before any mutation (no vacuous pass)", "stay-green"),
     ("check_wit_arity.py: a 3-ary removeEventListener turns the gate RED (the real incident)", "remove-event-listener-3-ary"),
     ("check_wit_arity.py: Function.length, not source text, decides (a default parameter)", "default-parameter-counted-as-present"),
     ("check_wit_arity.py: an interface dropped from the table is RED, not silently skipped", "table-entry-dropped"),
@@ -84,9 +98,9 @@ CONTROLS: tuple[tuple[str, str | None], ...] = (
     ("check_wit_arity.py: the compared-op count is an EQUALITY, not a floor", "compared-count-is-a-floor"),
     ("check_wit_arity.py: the allowance count is pinned too", "allowance-count-unpinned"),
     ("check_wit_arity.py: an allowance reason is a record, not a placeholder", "allowance-reason-placeholder"),
-    ("check_wit_arity.py: a closing paren inside a block comment is not counted", None),
-    ("check_wit_arity.py: a comma inside a line comment is not a separator", None),
-    ("check_wit_arity.py: a nested generic type is ONE parameter", None),
+    ("check_wit_arity.py: a closing paren inside a block comment is not counted", "stay-green"),
+    ("check_wit_arity.py: a comma inside a line comment is not a separator", "stay-green"),
+    ("check_wit_arity.py: a nested generic type is ONE parameter", "stay-green"),
     ("check_wit_arity.py: --selftest pins the counter, and --check runs it first", None),
     ("check_wit_arity.py: a broken counter turns --check RED before it measures the tree", "counter-off-by-one"),
     ("check_wit_arity.py: an unparseable parameter list fails CLOSED and names the func", "wit-unparseable-guessed"),
@@ -100,9 +114,9 @@ CONTROLS: tuple[tuple[str, str | None], ...] = (
     ("check_wit_arity.py: --list-compared prints the pin's number, not every declared op", None),
     ("check_wit_arity.py: a column-0 brace comment keeps the func after it in the world", "column-0-brace-truncates-body"),
     ("check_wit_arity.py: disabling the comment stripper turns --check RED via its own shapes", "stripper-disabled"),
-    ("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refusal is the pin", None),
+    ("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refusal is the pin", "stay-green"),
     ("column-0 brace comment hiding an UNIMPLEMENTED op: ops gate RED and names it, arity count holds", "column-0-brace-hides-unimplemented-op"),
-    ("check_wit_arity.py: the audit phase is MEASURED from the call stack, not relabelable", None),
+    ("check_wit_arity.py: the audit phase is MEASURED from the call stack, not relabelable", "stay-green"),
     ("check_wit_arity.py: a read at the measurement point is attributed to MEASURE, not wiring", "audit-phase-relabel-plus-read"),
     ("check_wit_arity.py: no module-global phase exists for the audit to consult", None),
     ("check_wit_arity.py: a SECOND read of the wiring table is caught (occurrences, not a set)", "audit-same-phase-duplicate-read"),
@@ -176,8 +190,16 @@ def inventory_problems() -> tuple[list[str], str]:
         )
     # 2. Mutation observation: with the mutation suppressed, the control must go RED.
     observed = 0
+    stay_green = 0
     for name, mutation in CONTROLS:
         if mutation is None:
+            # Structural: asserts a static property, no mutation to observe.
+            continue
+        if mutation == STAY_GREEN:
+            # Applies a harmless mutation and asserts only that the unmutated tree stays
+            # green. No red arm, so a gutted body is invisible here; pinned only by
+            # passing. Counted and reported rather than hidden.
+            stay_green += 1
             continue
         observed += 1
         still_passed, went_red = run_once(re.escape(name), suppress=True)
@@ -196,7 +218,8 @@ def inventory_problems() -> tuple[list[str], str]:
         )
     summary = (
         f"{len(passed)} controls passed unmutated, {observed} went RED with their mutation"
-        f" suppressed, {len(manifest)} manifest rows"
+        f" suppressed, {stay_green} apply a mutation but assert stay-green (no red arm),"
+        f" {len(manifest)} manifest rows"
     )
     return problems, summary
 
