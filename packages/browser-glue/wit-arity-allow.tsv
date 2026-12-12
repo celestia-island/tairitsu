@@ -1,0 +1,38 @@
+# Adapters whose parameter count differs from the WIT they implement, on purpose.
+#
+# One entry per line: <kebab-interface>.<kebab-op><TAB>relation<TAB>reason
+#
+# relation is 'impl-lt-wit' (the adapter takes FEWER parameters than the WIT
+# declares) or 'impl-gt-wit' (it takes MORE). Direction is the point: jco passes
+# every declared argument positionally, so an adapter with more parameters than the
+# op declares can only leave the extra ones undefined — that is exactly the
+# `event-target.remove-event-listener` defect (declared 2, written 3, listener id
+# bound to `eventType`, third parameter undefined, call returned `ok`, nothing was
+# detached). A row records WHICH direction is intended, and the other direction on
+# the same op is still a finding.
+#
+# `scripts/check_wit_arity.py --check` fails when
+#   - a wired, implemented op's count differs and there is no row here;
+#   - a row's relation is the wrong way round for the counts as they stand;
+#   - a row's op now AGREES (the line has served its purpose and must shrink);
+#   - a row names an op the runtime no longer implements, an op the composed WIT no
+#     longer declares, or an interface the registry no longer wires.
+# A reason shorter than 20 characters is rejected: an allowance records what was
+# known, and a placeholder records only that somebody knew something.
+#
+# Why each of the three rows below is here rather than fixed (all three predate this
+# gate; the runtime side is deliberately out of scope for it):
+#
+# - document.create-element: the WIT declares `(local-name, options)` and the adapter
+#   takes `(localName)`. The trailing `options` is never read by any caller, so
+#   dropping it is legal for a host that ignores it — the guest cannot tell, because
+#   the omitted parameter is the LAST one.
+# - platform-helpers.file-reader-sync-read-as-text /
+#   file-reader-sync-read-as-array-buffer: these bridge an async FileReader through a
+#   synchronous result, so the adapter takes an extra `callback-id` the WIT does not
+#   declare. That extra parameter IS the shape this gate exists to catch, recorded
+#   rather than hidden: the ops are pre-existing and out of scope here, and the
+#   direction row says so instead of forgiving both directions at once.
+document.create-element	impl-lt-wit	the WIT's trailing `options` is never read; the adapter omits the last declared parameter, which the guest cannot observe
+platform-helpers.file-reader-sync-read-as-text	impl-gt-wit	the adapter takes an extra `callback-id` to bridge an async FileReader through a sync result; pre-existing, out of scope for this gate
+platform-helpers.file-reader-sync-read-as-array-buffer	impl-gt-wit	the adapter takes an extra `callback-id` to bridge an async FileReader through a sync result; pre-existing, out of scope for this gate
