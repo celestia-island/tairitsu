@@ -1021,10 +1021,13 @@ const MUT_IDS_IN_TREE = [
   "audit-phase-global-reintroduced",
   "audit-phase-relabel-plus-read",
   "audit-phase-relabelled",
+  "audit-reads-deduped-by-pair",
   "audit-same-phase-duplicate-read",
+  "audit-same-phase-duplicate-read-in-wiring",
   "column-0-brace-hides-unimplemented-op",
   "column-0-brace-truncates-body",
   "compared-count-is-a-floor",
+  "control-count-unpinned",
   "counter-off-by-one",
   "default-parameter-counted-as-present",
   "duplicate-interface-first-wins",
@@ -1044,6 +1047,7 @@ const MUT_IDS_IN_TREE = [
   "stripper-disabled",
   "table-entry-dropped",
   "typescript-lexer-reintroduced",
+  "vacuous-assertion",
   "wit-angle-brackets-unbalanced",
   "wit-block-comment-paren",
   "wit-line-comment-comma",
@@ -1083,5 +1087,130 @@ test("the MUT inventory is exact: one marker per id, and the pinned set matches"
     found.length,
     MUT_IDS_IN_TREE.length,
     "one marker per id: got " + found.length + " markers for " + MUT_IDS_IN_TREE.length + " ids",
+  );
+});
+
+test("check_wit_arity.py: TWO reads of the wiring table in the SAME phase are RED (occurrence counting)", () => {
+  // The mechanism the audit's "exactly once" claim rests on: READS keeps ONE ENTRY PER READ.
+  // Deduplicating by (path, phase) — the semantics before the previous round — hides a second
+  // read inside the wiring phase, and EVERY other control in this file still passes under it
+  // (measured: rc 0, "WIT arity OK"), because the duplicate read the other tests plant is in a
+  // DIFFERENT phase. So this control plants the duplicate where the phase is the same: a
+  // second read of the wiring table inside check_wit_ops.wired_interfaces().
+  // MUT: audit-same-phase-duplicate-read-in-wiring
+  const twiceInWiring = (root) => {
+    patch(
+      join(root, "scripts", "check_wit_ops.py"),
+      '    text = strip_comments(REGISTRY.read_text(encoding="utf-8", errors="replace"))',
+      "    _again = REGISTRY.read_text(encoding=\"utf-8\", errors=\"replace\")\n" +
+        '    text = strip_comments(REGISTRY.read_text(encoding="utf-8", errors="replace"))',
+    );
+  };
+  const { rc, out } = runGateAgainst(twiceInWiring);
+  assert.equal(rc, 1, "a second read in the SAME phase must fail the gate; got: " + out);
+  assert.match(
+    out,
+    /registry\.ts was read in phase 'wiring' \(occurrence 2\)/,
+    "the duplicate must be counted as an occurrence, not collapsed into one entry; got: " + out,
+  );
+  assert.match(out, /the wiring table may be read exactly once/, "got: " + out);
+  // Structural half: the counting must stay a per-ENTRY scan. A set(READS), a dict keyed by
+  // (path, phase), or a membership check before append re-introduces exactly the collapse
+  // this test exists for, and nothing else in the file would notice.
+  // MUT: audit-reads-deduped-by-pair
+  const gate = readFileSync(GATE, "utf8");
+  const counter = gate.slice(gate.indexOf("def source_reads"), gate.indexOf("def read_report"));
+  assert.match(
+    counter,
+    /for path, phase in READS:/,
+    "source_reads must ITERATE the list, one problem per entry; got: " + counter.slice(0, 400),
+  );
+  assert.doesNotMatch(
+    counter,
+    /set\(READS\)|dict\.fromkeys\(READS\)|\bnot in READS\b|\bin _seen\b|_seen\.add/,
+    "a de-duplicating read collapses a same-phase duplicate; the counter must see every entry",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// The meta-pin: the controls themselves are counted, so weakening one is red.
+// ---------------------------------------------------------------------------
+
+/**
+ * How many `test(` blocks and `assert.` calls this file must have.
+ *
+ * Nothing else in the tree reads this file (measured: grep for `wit-arity.test` under
+ * scripts/ and justfile is empty), so without this pin a control could be gutted — its
+ * load-bearing assertion replaced with `assert.ok(true)` — and the suite would still
+ * report every test passing. The counts are the cheap mechanical proxy: deleting a case
+ * or removing its assertions moves a number, and BOTH are recorded in the PR body.
+ *
+ * Update procedure: change a control, then bump these in the SAME commit, and say why in
+ * the PR body. A silent bump is exactly the rot this pin exists to make visible.
+ */
+const EXPECTED_TESTS_IN_FILE = 41;
+const EXPECTED_ASSERTIONS_IN_FILE = 124;
+
+test("the control inventory is pinned: test count and assertion count are both exact", () => {
+  // The mechanical meta-pin the review asked for. `assert.ok(true)` in a load-bearing spot,
+  // a deleted case, or an assertion quietly dropped all move a number here.
+  // MUT: control-count-unpinned
+  const source = readFileSync(join(HERE, "wit-arity.test.ts"), "utf8");
+  // Count at line starts so a mention inside a string or comment cannot inflate the pin.
+  const tests = [...source.matchAll(/^test\(/gm)].length;
+  const assertions = [...source.matchAll(/\bassert\./g)].length;
+  assert.equal(
+    tests,
+    EXPECTED_TESTS_IN_FILE,
+    "the number of controls moved. Add/remove one on purpose and bump the pin with a " +
+      "reason in the PR body; got " + tests,
+  );
+  assert.equal(
+    assertions,
+    EXPECTED_ASSERTIONS_IN_FILE,
+    "the number of assertions moved. A control whose assertion was removed is not a " +
+      "control any more; got " + assertions,
+  );
+  // Counting calls catches a DELETED assertion but not a GUTTED one: replacing a matcher
+  // with a constant keeps the call. Both weaknesses are scanned for, because the count
+  // alone would read green on a vacuous assertion.
+  //
+  // MUT: vacuous-assertion
+  //
+  // Only CODE lines are scanned: the token this looks for is spelled out in the prose
+  // above (and in this block), and a scanner that counted its own documentation would
+  // report the doc as a defect. The backslash is built at run time so the pattern
+  // declaration is not a match for its own source text either.
+  const codeLines = source
+    .split(String.fromCharCode(10))
+    .filter((line) => {
+      const trimmed = line.trimStart();
+      return !trimmed.startsWith("//") && !trimmed.startsWith("*") && !trimmed.startsWith("/*");
+    })
+    .join(String.fromCharCode(10));
+  const BS = String.fromCharCode(92);
+  const vacuousPattern = new RegExp(
+    "assert" + BS + "." + "(?:ok|equal|deepEqual|match|doesNotMatch)" + BS + "(" +
+      BS + "s*(?:true|false)" + BS + "b",
+    "g",
+  );
+  const vacuous = [...codeLines.matchAll(vacuousPattern)];
+  assert.deepEqual(
+    vacuous.map((match) => match[0]),
+    [],
+    "an assertion with a literal boolean cannot fail and pins nothing; got: " +
+      vacuous.map((match) => match[0]).join(", "),
+  );
+  // And every control must still assert SOMETHING: a case that lost all its assertions
+  // reads as passing while pinning nothing.
+  const bodies = source.split(/^test\(/m).slice(1);
+  const empty = bodies
+    .map((body, index) => ({ body, index }))
+    .filter(({ body }) => !/\bassert\./.test(body));
+  assert.deepEqual(
+    empty.map(({ index }) => index),
+    [],
+    "every control must contain at least one assertion; body indices with none: " +
+      empty.map(({ index }) => index).join(", "),
   );
 });
