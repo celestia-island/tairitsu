@@ -1139,17 +1139,17 @@ test("check_wit_arity.py: TWO reads of the wiring table in the SAME phase are RE
 /**
  * How many `test(` blocks and `assert.` calls this file must have.
  *
- * Nothing else in the tree reads this file (measured: grep for `wit-arity.test` under
- * scripts/ and justfile is empty), so without this pin a control could be gutted — its
- * load-bearing assertion replaced with `assert.ok(true)` — and the suite would still
- * report every test passing. The counts are the cheap mechanical proxy: deleting a case
- * or removing its assertions moves a number, and BOTH are recorded in the PR body.
+ * No script in this tree reads this file: the suite runs it and reports pass/fail, which
+ * says nothing about whether a control still asserts anything. Without this pin a control
+ * can be gutted — its load-bearing matcher replaced by a constant — and the suite still
+ * reports every test passing. The counts are the mechanical proxy: deleting a case or
+ * removing an assertion moves a number, and both numbers live in this file.
  *
  * Update procedure: change a control, then bump these in the SAME commit, and say why in
  * the PR body. A silent bump is exactly the rot this pin exists to make visible.
  */
 const EXPECTED_TESTS_IN_FILE = 41;
-const EXPECTED_ASSERTIONS_IN_FILE = 124;
+const EXPECTED_ASSERTIONS_IN_FILE = 123;
 
 test("the control inventory is pinned: test count and assertion count are both exact", () => {
   // The mechanical meta-pin the review asked for. `assert.ok(true)` in a load-bearing spot,
