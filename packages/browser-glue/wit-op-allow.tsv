@@ -17,106 +17,105 @@
 # The interface-level inventory next to it (wit-surface-allow.tsv) says which
 # interfaces are absent altogether; this file says which declared ops of an
 # interface that IS wired have no implementation.
-document.adopt-node	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.capture-events	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.caret-position-from-point	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.clear	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.close	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-attribute	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-attribute-ns	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-cdata-section	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-comment	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-document-fragment	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-element-ns	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-event	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-node-iterator	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-processing-instruction	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-range	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.create-tree-walker	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.element-from-point	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.elements-from-point	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.exec-command	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.exit-fullscreen	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-alink-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-all	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-anchors	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-applets	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-bg-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-character-set	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-charset	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-compat-mode	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-content-type	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-cookie	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-current-script	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-default-view	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-design-mode	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-dir	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-doctype	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-document-element	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-document-uri	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-domain	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-elements-by-class-name	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-elements-by-name	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-elements-by-tag-name	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-elements-by-tag-name-ns	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-embeds	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-fg-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-forms	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-fullscreen	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-fullscreen-enabled	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-head	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-hidden	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-images	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-implementation	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-input-encoding	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-last-modified	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-link-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-links	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-location	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-onfullscreenchange	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-onfullscreenerror	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-onreadystatechange	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-onvisibilitychange	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-plugins	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-ready-state	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-referrer	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-root-element	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-scripts	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-scrolling-element	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-selection	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-title	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-url	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-visibility-state	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.get-vlink-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.has-focus	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.import-node	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.object	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.open	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.parse-html	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.parse-html-unsafe	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.query-command-enabled	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.query-command-indeterm	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.query-command-state	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.query-command-supported	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.query-command-value	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.release-events	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-alink-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-bg-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-body	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-cookie	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-design-mode	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-dir	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-domain	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-fg-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-link-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-onfullscreenchange	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-onfullscreenerror	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-onreadystatechange	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-onvisibilitychange	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-title	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.set-vlink-color	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.write	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
-document.writeln	the runtime `document` object implements the vdom path only (createElement / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.adopt-node	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.capture-events	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.caret-position-from-point	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.clear	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.close	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-attribute	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-attribute-ns	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-cdata-section	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-comment	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-document-fragment	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-event	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-node-iterator	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-processing-instruction	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-range	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.create-tree-walker	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.element-from-point	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.elements-from-point	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.exec-command	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.exit-fullscreen	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-alink-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-all	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-anchors	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-applets	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-bg-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-character-set	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-charset	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-compat-mode	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-content-type	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-cookie	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-current-script	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-default-view	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-design-mode	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-dir	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-doctype	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-document-element	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-document-uri	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-domain	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-elements-by-class-name	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-elements-by-name	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-elements-by-tag-name	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-elements-by-tag-name-ns	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-embeds	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-fg-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-forms	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-fullscreen	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-fullscreen-enabled	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-head	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-hidden	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-images	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-implementation	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-input-encoding	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-last-modified	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-link-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-links	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-location	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-onfullscreenchange	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-onfullscreenerror	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-onreadystatechange	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-onvisibilitychange	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-plugins	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-ready-state	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-referrer	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-root-element	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-scripts	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-scrolling-element	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-selection	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-title	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-url	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-visibility-state	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.get-vlink-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.has-focus	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.import-node	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.object	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.open	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.parse-html	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.parse-html-unsafe	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.query-command-enabled	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.query-command-indeterm	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.query-command-state	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.query-command-supported	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.query-command-value	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.release-events	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-alink-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-bg-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-body	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-cookie	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-design-mode	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-dir	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-domain	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-fg-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-link-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-onfullscreenchange	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-onfullscreenerror	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-onreadystatechange	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-onvisibilitychange	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-title	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.set-vlink-color	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.write	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
+document.writeln	the runtime `document` object implements the vdom path only (createElement / createElementNs / createTextNode / getBody); the rest of the Document surface has no host implementation
 dom-token-list.get-length	the runtime drives classList through element get/setAttribute ops instead of a separate token-list handle
 dom-token-list.get-value	the runtime drives classList through element get/setAttribute ops instead of a separate token-list handle
 dom-token-list.item	the runtime drives classList through element get/setAttribute ops instead of a separate token-list handle
@@ -199,6 +198,7 @@ html-input-element.get-labels	the input surface is a deliberate subset; these op
 html-input-element.get-list	the input surface is a deliberate subset; these ops need host objects the runtime has no table for (FileList: get-files/set-files, HTMLFormElement: get-form, ValidityState: get-validity, NodeList: get-labels, HTMLDataListElement: get-list)
 html-input-element.get-validity	the input surface is a deliberate subset; these ops need host objects the runtime has no table for (FileList: get-files/set-files, HTMLFormElement: get-form, ValidityState: get-validity, NodeList: get-labels, HTMLDataListElement: get-list)
 html-input-element.set-files	the input surface is a deliberate subset; these ops need host objects the runtime has no table for (FileList: get-files/set-files, HTMLFormElement: get-form, ValidityState: get-validity, NodeList: get-labels, HTMLDataListElement: get-list)
+html-option-element.get-form	the option surface is a deliberate subset; get-form needs an HTMLFormElement handle table this runtime does not have — the same gap html-input-element.get-form is pinned on
 mouse-event.init-mouse-event	the runtime forwards the coordinate / modifier fields the vdom bridge reads; the rest of MouseEvent is not wired
 mutation-observer.take-records	the runtime drives mutation observation through platformHelpers (createMutationObserver / observeMutations), not through the WIT ops
 node.clone-node	the runtime `node` object implements the vdom tree operations; the remaining DOM Node surface (namespaces, node comparison, iterators) is not wired

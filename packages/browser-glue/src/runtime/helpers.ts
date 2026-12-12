@@ -29,8 +29,23 @@ globalThis.__storeText = function (text: Text | null) {
 
 globalThis.__lookupElement = function (handle: bigint) {
   const el = globalThis.__elementHandles.get(handle);
-  if (!el) throw new Error("Element handle " + handle + " not found");
-  return el;
+  if (el) return el;
+  // Symmetric fallback, the mirror of `__lookupNode`'s below: a handle names a
+  // host object, and which table minted it is an implementation detail of the
+  // op that produced it. `node-list.item` and `node.get-first-child` mint NODE
+  // handles for whatever node they return, an element included, and
+  // `tairitsu-web`'s patch path re-resolves elements exactly that way
+  // (`getChildNodes` -> `item` -> `element.setAttribute`). Accepting only the
+  // element table meant every re-render died here with "Element handle N not
+  // found" — and, since that error reached an import typed `result<u64, string>`
+  // as a return value, it surfaced as "Cannot convert Error adding event
+  // listener: … to a BigInt".
+  //
+  // Only nodeType 1 qualifies: an ELEMENT handle must never resolve to a text
+  // node or a document, and a wrong table entry must stay a loud "not found".
+  const node = globalThis.__nodeHandles.get(handle) || globalThis.__textHandles.get(handle);
+  if (node && node.nodeType === 1) return node;
+  throw new Error("Element handle " + handle + " not found");
 };
 
 globalThis.__lookupNode = function (handle: bigint) {
@@ -66,9 +81,13 @@ export function storeText(text: Text | null) {
 }
 
 export function lookupElement(handle: bigint) {
+  // Same contract as `globalThis.__lookupElement` above (that one is the copy the
+  // generated glue modules see); kept in step so the two can never disagree.
   const el = globalThis.__elementHandles.get(handle);
-  if (!el) throw new Error("Element handle " + handle + " not found");
-  return el;
+  if (el) return el;
+  const node = globalThis.__nodeHandles.get(handle) || globalThis.__textHandles.get(handle);
+  if (node && node.nodeType === 1) return node;
+  throw new Error("Element handle " + handle + " not found");
 }
 
 export function lookupNode(handle: bigint) {

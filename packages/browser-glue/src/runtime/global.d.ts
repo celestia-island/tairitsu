@@ -56,6 +56,12 @@ declare global {
       element: Element;
       type: string;
       listener: (event: Event) => void;
+      /**
+       * The capture flag the listener was registered with. `removeEventListener`
+       * matches on it, so a capture listener cannot be detached without it — and
+       * WIT `remove-event-listener` does not pass the flag, so the host keeps it.
+       */
+      capture: boolean;
     }
   >;
   var __eventHandles: Map<bigint, Event>;
