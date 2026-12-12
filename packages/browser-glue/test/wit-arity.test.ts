@@ -1075,4 +1075,13 @@ test("the MUT inventory is exact: one marker per id, and the pinned set matches"
     "the markers in this file and the pinned inventory must be the same set. An id " +
       "only in the PR table cannot be replayed; an id only here means the table is short",
   );
+  // Exact one-to-one: same ids AND the same size. The set comparison above would pass with
+  // 40 entries and one duplicated id, so the count is asserted separately. The table in the
+  // PR body is written from this file, and the reviewer's reconciliation is `comm -3`
+  // between this list and the table's id column.
+  assert.equal(
+    found.length,
+    MUT_IDS_IN_TREE.length,
+    "one marker per id: got " + found.length + " markers for " + MUT_IDS_IN_TREE.length + " ids",
+  );
 });
