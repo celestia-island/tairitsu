@@ -105,7 +105,13 @@ pub fn rsx(input: TokenStream) -> TokenStream {
 ///
 /// # Features
 /// - Full SCSS syntax support via grass compiler
-/// - Automatic class name hashing (CSS Modules style)
+/// - Automatic class name hashing (CSS Modules style). Every `.class`
+///   selector is rewritten to `.class_<hash>` -- EXCEPT a module/member
+///   path after an at-rule keyword: `@include mi.item;`, `@use 'x' as mi;`
+///   keep their names (hashing those made grass fail with `Undefined mixin`).
+///   An at-rule's OTHER arguments are still selectors and are still hashed
+///   (`@extend .hk-a;`, `@supports selector(:has(.hk-a))`), so they follow
+///   the rules they reference.
 /// - Scope-based isolation
 /// - Support for inline content or file paths
 /// - Returns (css, class_map) tuple

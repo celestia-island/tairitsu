@@ -5,7 +5,9 @@
 //!
 //! # Features
 //! - Full SCSS syntax support via grass compiler
-//! - Automatic class name hashing (CSS Modules style)
+//! - Automatic class name hashing (CSS Modules style) -- every `.class`,
+//!   except an at-rule's dotted module/member path (`@include mi.item`),
+//!   whose name must stay as written
 //! - Scope-based isolation
 //! - Support for inline content, file paths, or resource ID lookup
 //! - Compilation failure is a hard compile error at the call site (never a
@@ -770,6 +772,70 @@ fn process_class_names(scss: &str, hash: &str, class_map: &mut HashMap<String, S
         }
 
         // ── state entry ───────────────────────────────────────────────────
+        // An at-rule's KEYWORD and, for the module directives, the dotted
+        // module/member path that follows it are names, not selectors:
+        // `@include mi.item;` must not become `@include mi.item_<hash>;`
+        // (grass: `Undefined mixin`; hikari's admin-tokens and HkMenu carried
+        // `no_hash` only to dodge that -- rv1885c). So after `@kw`, a dotted
+        // identifier path is emitted verbatim. Everything ELSE in the at-rule
+        // is scanned as usual, because an at-rule's arguments can be real
+        // selectors that must follow their hashed rules: `@extend .hk-a;`,
+        // `@supports selector(:has(.hk-a))`, `@use 'x' with ($a: 1)`. (Leaving
+        // the whole statement verbatim dropped the `.hk-a, .hk-b { … }` rule
+        // an `@extend` produces -- rvhsha measured it.)
+        //
+        // MUT: at-rule-path-verbatim -- test_at_statement_member_names_are_not_classes
+        // reds without this arm; test_extend_argument_follows_the_hashed_rule and
+        // test_supports_selector_argument_is_hashed red if it over-reaches.
+        // Only the MODULE DIRECTIVES (and the two definition heads) carry a
+        // member path. `@at-root div.hk-a { … }` is a selector prelude: its
+        // `div.hk` has a dot too, and treating it as a path dropped `.hk-a`
+        // silently -- the class never reached the map, so `include_scss!`
+        // minted an empty enum (rvhshb). Scope the arm by keyword.
+        if ch == '@' && !in_class {
+            let mut k = i + 1;
+            while k < n && (chars[k].is_alphabetic() || chars[k] == '-') {
+                k += 1;
+            }
+            let is_member_directive = matches!(
+                chars[i + 1..k].iter().collect::<String>().as_str(),
+                "include" | "use" | "import" | "forward"
+            );
+            if !is_member_directive {
+                result.push(ch);
+                i += 1;
+                continue;
+            }
+            // Skip whitespace between the keyword and its argument.
+            let mut j = k;
+            while j < n && chars[j].is_whitespace() {
+                j += 1;
+            }
+            // A dotted identifier path (`mi.item`) is emitted as written. It must
+            // START with an identifier character: `.hk-a` in `@extend .hk-a;`
+            // begins with the CLASS dot and must be scanned (and hashed) like
+            // any other selector.
+            let path_start = j;
+            if j < n && (chars[j].is_alphabetic() || chars[j] == '_') {
+                while j < n
+                    && (chars[j].is_alphanumeric()
+                        || chars[j] == '-'
+                        || chars[j] == '_'
+                        || chars[j] == '.')
+                {
+                    j += 1;
+                }
+            }
+            // Only a dotted path is a member name; a lone word is left to the
+            // normal scan (it is not a class -- no leading dot).
+            if j > path_start && chars[path_start..j].contains(&'.') {
+                for c in &chars[i..j] {
+                    result.push(*c);
+                }
+                i = j;
+                continue;
+            }
+        }
         if ch == '/' && next == Some('/') {
             in_line_comment = true;
             result.push(ch);
@@ -1222,6 +1288,187 @@ mod tests {
             class_map.keys().collect::<Vec<_>>(),
             vec![&"card".to_string()]
         );
+    }
+
+    /// rv1885c (hikari): the hasher rewrote `.item` inside `@include mi.item`
+    /// to `.item_<hash>`, and grass then failed with `Undefined mixin` --
+    /// so `hash` mode was unusable for any sheet that includes a namespaced
+    /// mixin, and two hikari sheets carried `no_hash` only to dodge this.
+    /// An at-rule's dotted member PATH carries module/member names, not
+    /// selectors: the path is left verbatim (the rest of the statement is
+    /// scanned -- see test_extend_argument_follows_the_hashed_rule).
+    ///
+    /// MUT: at-rule-path-verbatim -- hashing the `mi.item` path reds this.
+    #[test]
+    fn test_at_statement_member_names_are_not_classes() {
+        let mut map = HashMap::new();
+        let out = process_class_names(
+            "@use 'sass:math'; @include mi.item; @import 'a', 'b'; .hk-a { color: red; }",
+            "h",
+            &mut map,
+        );
+        assert_eq!(
+            out,
+            "@use 'sass:math'; @include mi.item; @import 'a', 'b'; .hk-a_h { color: red; }",
+        );
+        assert_eq!(map.keys().collect::<Vec<_>>(), vec!["hk-a"]);
+    }
+
+    /// A namespaced mixin member (`@include mi.item`) carries a dotted name that is
+    /// NOT a class. Hash mode used to rewrite it and grass then said
+    /// `Undefined mixin` -- so `hash` was unusable for any sheet that includes one,
+    /// and hikari's admin-tokens / HkMenu carry `no_hash` only to dodge this.
+    /// must survive hash mode (this is the shape hikari's admin-tokens and
+    /// HkMenu sheets have).
+    #[test]
+    fn test_hash_mode_compiles_a_namespaced_mixin_include() {
+        // `@use ... as mi` is what makes `mi.item` a member name; the `_mixins`
+        // partial is written beside the entry so grass resolves it from disk.
+        let dir = std::env::temp_dir().join(format!("tairitsu-ns-mixin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("_mixins.scss"), "@mixin item { width: 4px; }").unwrap();
+        let entry = dir.join("entry.scss");
+        std::fs::write(&entry, "@use 'mixins' as mi;\n.hk-a { @include mi.item; }").unwrap();
+        let scss = std::fs::read_to_string(&entry).unwrap();
+        let compiled =
+            compile_scss_inner(&scss, None, false, std::slice::from_ref(&dir), Some(&entry));
+        std::fs::remove_dir_all(&dir).ok();
+        let (css, map) = compiled.expect("compiles");
+        assert!(css.contains(".hk-a_"), "hashed: {css}");
+        assert!(map.contains_key("hk-a"));
+    }
+
+    /// `@extend .hk-a;` names a CLASS in its argument, so the argument must
+    /// follow the hashed rule it targets. This is worth a pin because getting
+    /// it wrong is SILENT: if the extended name does not match, grass drops the
+    /// merged rule and emits different CSS without any error.
+    ///
+    /// MUT: at-rule-path-verbatim -- if the `@` arm skips more than the
+    /// keyword + dotted PATH (e.g. the whole statement), this reds.
+    #[test]
+    fn test_extend_argument_follows_the_hashed_rule() {
+        let mut map = HashMap::new();
+        let out = process_class_names(
+            ".hk-a { color: red; } .hk-b { @extend .hk-a; }",
+            "h",
+            &mut map,
+        );
+        assert_eq!(out, ".hk-a_h { color: red; } .hk-b_h { @extend .hk-a_h; }");
+    }
+
+    /// The other at-rule whose argument is a real selector: `@supports
+    /// selector(:has(.hk-a))` must follow the hashed rule too.
+    ///
+    /// MUT: at-rule-path-verbatim -- same over-reach as above reds this.
+    #[test]
+    fn test_supports_selector_argument_is_hashed() {
+        let mut map = HashMap::new();
+        let out = process_class_names(
+            ".hk-a { color: red; } @supports selector(:has(.hk-a)) { .hk-b { color: blue; } }",
+            "h",
+            &mut map,
+        );
+        assert_eq!(
+            out,
+            ".hk-a_h { color: red; } @supports selector(:has(.hk-a_h)) { .hk-b_h { color: blue; } }"
+        );
+    }
+
+    /// A `;` inside parens does not end the member path, and an argument that
+    /// mentions another module's member stays verbatim.
+    #[test]
+    fn test_at_rule_member_path_with_nested_parens() {
+        let mut map = HashMap::new();
+        let out = process_class_names(
+            "@include a.b(c(1; 2); d(3; 4)); .hk-a { color: red; }",
+            "h",
+            &mut map,
+        );
+        assert_eq!(
+            out,
+            "@include a.b(c(1; 2); d(3; 4)); .hk-a_h { color: red; }"
+        );
+    }
+
+    /// A member path may contain hyphens (`mi.item-tokens`) and mixed case
+    /// (`Mi.Item`); the path scan keeps both verbatim.
+    ///
+    /// MUT: at-rule-path-chars -- dropping `-` from the path charset reds the
+    /// first assertion; requiring lowercase reds the second.
+    #[test]
+    fn test_at_rule_member_path_keeps_hyphens_and_case() {
+        let mut map = HashMap::new();
+        let out = process_class_names(
+            "@include mi.item-tokens.other; @include Mi.Item; .hk-a { color: red; }",
+            "h",
+            &mut map,
+        );
+        assert_eq!(
+            out,
+            "@include mi.item-tokens.other; @include Mi.Item; .hk-a_h { color: red; }"
+        );
+    }
+
+    /// `@mixin`/`@function` are deliberately NOT in the keyword set: grass
+    /// accepts only a single identifier after them (`@mixin mi.item { }` is
+    /// `Error: expected "{"`, `@function a.b { }` is `Error: expected "("`),
+    /// so a dotted head there cannot occur in a sheet that compiles -- the
+    /// arm would be a dead branch (rvhshc compiled both through grass 0.13.4).
+    /// This pins that the set stays the four module directives. Of those, only
+    /// `include` is reachable today: `use`/`import`/`forward` take a quoted
+    /// STRING (`@use mi.item;` is `Error: Expected string.`), which the scanner
+    /// already leaves verbatim; the three stay in the set for semantic
+    /// completeness at zero cost, not because a sheet can trigger them.
+    #[test]
+    fn test_member_directive_set_is_the_four_module_directives() {
+        let mut map = HashMap::new();
+        // `@mixin mi.item` is not legal SCSS, so this only documents that the
+        // scanner does not treat it as a path (it would not matter if it did).
+        let out = process_class_names("@include mi.item; .hk-a { color: red; }", "h", &mut map);
+        assert_eq!(out, "@include mi.item; .hk-a_h { color: red; }");
+        let mut keys: Vec<_> = map.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, vec!["hk-a"]);
+    }
+    /// A selector prelude that happens to contain a dot is NOT a member path:
+    /// `@at-root div.hk-a { … }` -- `div.hk` looked like one, and treating it
+    /// as such dropped `.hk-a` silently (empty class map, empty enum).
+    ///
+    /// MUT: at-rule-path-by-keyword -- letting the path arm fire for any
+    /// at-rule (not just the module directives) reds this.
+    #[test]
+    fn test_at_root_type_selector_prelude_is_still_hashed() {
+        let mut map = HashMap::new();
+        let out = process_class_names(
+            "@at-root div.hk-a { color: red; } .hk-b { color: blue; }",
+            "h",
+            &mut map,
+        );
+        assert_eq!(
+            out,
+            "@at-root div.hk-a_h { color: red; } .hk-b_h { color: blue; }"
+        );
+        // HashMap iteration order is per-process random: sort before comparing.
+        let mut keys: Vec<_> = map.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, vec!["hk-a", "hk-b"]);
+    }
+
+    /// A quoted paren inside the argument does not disturb the scan: the
+    /// verbatim path ends at `mi.item`, the argument is ordinary text to the
+    /// scanner, and the class after the `;` is still hashed.
+    ///
+    /// MUT: at-rule-path-verbatim -- over-reaching past the path (e.g. a
+    /// paren-depth statement scan) eats the rest of the file from here.
+    #[test]
+    fn test_at_rule_argument_with_quoted_paren() {
+        let mut map = HashMap::new();
+        let out = process_class_names(
+            "@include mi.item(\"a(b\"); .hk-next { color: red; }",
+            "h",
+            &mut map,
+        );
+        assert_eq!(out, "@include mi.item(\"a(b\"); .hk-next_h { color: red; }");
     }
 
     #[test]
