@@ -69,6 +69,11 @@ WHAT THIS GATE DOES NOT DO
 * It does not scan the second, published implementation under
   packages/npm/celestia-tairitsu-web-glue/ (tracked in #219). That is a known uncovered
   surface, stated in the PR body rather than assumed away.
+* The read audit hooks io.open / builtins.open, which is where Path.read_text and
+  Path.read_bytes land. A read through os.open + os.read would not be recorded, so "this
+  gate reads no runtime source" is a claim about the open/read_text path that a
+  parameter-list reader would use, not an unconditional claim about every syscall. No
+  code here uses os.open, and --audit prints this boundary on every run.
 
 Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
@@ -1183,13 +1188,24 @@ def audit() -> int:
         return 1
     for path, phase in sorted(READS):
         print(f"{os.path.relpath(path, REPO_ROOT)}\t{phase}")
+    # to STDOUT: this command prints an inventory, so its output has to stand alone.
+    print(
+        "boundary: the audit hooks io.open/builtins.open (the primitives Path.read_text and "
+        "Path.read_bytes both use). A read through os.open + os.read would NOT be recorded; "
+        "no code here does that, and the threat this guards against (reading a module's "
+        "parameter list as text) goes through open/read_text."
+    )
     read = source_reads()
     if read:
         print("source-read: this gate read source files it must not read:", file=sys.stderr)
         for problem in read:
             print(f"  - {problem}", file=sys.stderr)
         return 1
-    print(f"reads {len(READS)} files; the only source read is the wiring table", file=sys.stderr)
+    distinct = len({path for path, _phase in READS})
+    print(
+        f"reads {len(READS)} ({distinct} distinct files); the only source read is the wiring "
+        "table, and it is read once"
+    )
     return 0
 
 

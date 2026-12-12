@@ -23,7 +23,7 @@
  * broken pin), and a WIT-side control that puts a closing paren inside a block comment and
  * requires the count to stay correct — the shape that made the earlier attempt miscount.
  *
- * MUT: ids name the mutation each test pins; they match the table in the PR body.
+ * Every MUT id names the mutation its test pins, and the ids match the table in the PR body.
  *
  * Run with: npm run test
  */
@@ -508,9 +508,9 @@ test("check_wit_arity.py: a nested generic type is ONE parameter", () => {
 
 test("check_wit_arity.py: --selftest pins the counter, and --check runs it first", () => {
   // A systematic off-by-one moves BOTH sides together and turns every mismatch into an
-  // agreement. The self-test is what makes that impossible, so it must exist, pass, and be
-  // part of --check rather than a lane somebody remembers to run.
-  // MUT: selftest-skipped
+  // agreement. The self-test is what makes that impossible, so it must exist and pass.
+  // (That --check RUNS it, and refuses to measure when it did not, is the next test.)
+  // MUT: selftest-exists-and-passes
   const source = readFileSync(GATE, "utf8");
   assert.match(source, /def check\(\)[\s\S]*?if selftest\(\) != 0:/, "the gate must self-test before it measures");
   const { rc, out } = runPython([GATE, "--selftest"], { cwd: REPO });
@@ -763,15 +763,21 @@ test("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refusa
   // This PR changed check_wit_ops.py, so that FILE needs its own control. The arity test
   // above asserts the arity gate's message; this one drives the ops gate directly and then
   // reverts ONLY the duplicate check, to prove the assertion is pinned to that branch rather
-  // than to any nearby refusal.
+  // than to any nearby refusal. The second arm restores first-wins and requires rc 0: the
+  // same duplicate reads GREEN once the refusal is gone, which is what pins the branch.
   // MUT: ops-gate-duplicate-first-wins
   const duplicate = (root) => {
-    const path = witFile(root, "_handwritten.wit");
-    const source = readFileSync(path, "utf8");
-    const start = source.indexOf("interface event-target {");
-    assert.notEqual(start, -1, "the fixture must find the event-target block");
-    const end = source.indexOf("\n}", start) + 2;
-    writeFileSync(path, source + "\n" + source.slice(start, end) + "\n");
+    // BOTH composed copies: the ops gate cross-checks the mirror byte-for-byte, so a
+    // single-source edit would make it red for DRIFT — a different finding from the one
+    // this test is about, and one that would mask the behaviour under test.
+    for (const dir of ["browser-worlds", "web"]) {
+      const path = join(root, "packages", dir, "wit", "composed", "_handwritten.wit");
+      const source = readFileSync(path, "utf8");
+      const start = source.indexOf("interface event-target {");
+      assert.notEqual(start, -1, "the fixture must find the event-target block");
+      const end = source.indexOf("\n}", start) + 2;
+      writeFileSync(path, source + "\n" + source.slice(start, end) + "\n");
+    }
   };
   const baseline = runOpsGateAgainst(() => {});
   assert.equal(baseline.rc, 0, "the unmutated fixture must pass the ops gate; got: " + baseline.out);
@@ -785,33 +791,39 @@ test("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refusa
     "the OPS gate's own message (file:line) must be the one that fires; got: " + out,
   );
 
-  // The discriminating half: restore first-wins (setdefault) and the same duplicate must
-  // read GREEN. Measured rc=0 with `declared twice` absent — that is what proves the test
-  // pins THIS branch instead of any refusal that happens to be nearby.
-  const firstWins = (root) => {
+  // The discriminating half is below.
+  const withoutDuplicateRefusal = (root) => {
     duplicate(root);
-    patch(
-      join(root, "scripts", "check_wit_ops.py"),
-      "            if name in declarations:",
-      "            if False:",
-    );
-    patch(
-      join(root, "scripts", "check_wit_ops.py"),
-      [
-        "                    f\"error: {path.name}:{line}: interface {name!r} is declared twice; a \"",
-        "                    \"duplicate declaration has two readings and no way to pick one\"",
-        "                )",
-        "            declarations[name] = WIT_FUNC_RE.findall(body)",
-      ].join(String.fromCharCode(10)),
-      "                pass",
+    const path = join(root, "scripts", "check_wit_ops.py");
+    const source = readFileSync(path, "utf8");
+    const guard = "            if name in declarations:";
+    const after = "            declarations[name] = WIT_FUNC_RE.findall(body)";
+    const guardAt = source.indexOf(guard);
+    const assignAt = source.indexOf(after, guardAt);
+    assert.notEqual(guardAt, -1, "the fixture must find the duplicate guard");
+    assert.ok(assignAt > guardAt, "the fixture must find the line after the guard");
+    // Replace the WHOLE branch (guard + raise) and leave the assignment below it. Two
+    // reasons this is done by index instead of by matching the message text: the f-string
+    // contains braces that are not template placeholders (a literal needle would break the
+    // day it became a template string), and a PARTIAL replacement leaves "raise SystemExit("
+    // unclosed — which made an earlier version of this control die with a SyntaxError and
+    // then "pass" because any hard failure also omits "declared twice".
+    writeFileSync(
+      path,
+      source.slice(0, guardAt) + "            if False: pass" + String.fromCharCode(10) + source.slice(assignAt),
     );
   };
-  const reverted = runOpsGateAgainst(firstWins);
-  assert.doesNotMatch(
-    reverted.out,
-    /declared twice/,
-    "first-wins must not report the duplicate, or this test proves nothing; got: " + reverted.out,
+  const reverted = runOpsGateAgainst(withoutDuplicateRefusal);
+  // rc === 0, not merely "the message is absent": the claim is that removing the refusal
+  // makes the gate GREEN on the same duplicate. A crash also omits the message.
+  assert.equal(
+    reverted.rc,
+    0,
+    "without the refusal the ops gate must read GREEN on the same duplicate; a non-zero " +
+      "rc here means the fixture died instead of exercising first-wins. got: " + reverted.out,
   );
+  assert.match(reverted.out, /WIT host surface ops OK/, "got: " + reverted.out);
+  assert.doesNotMatch(reverted.out, /declared twice/, "got: " + reverted.out);
 });
 
 test("column-0 brace comment hiding an UNIMPLEMENTED op: ops gate RED and names it, arity count holds", () => {
@@ -954,6 +966,8 @@ test("check_wit_arity.py: the audit records ONE entry per read (no hook double-c
   // MUT: audit-hook-double-counting
   const audit = runPython([GATE, "--audit"], { cwd: REPO });
   assert.equal(audit.rc, 0, "--audit must pass; got: " + audit.out);
+  // The file list, the boundary note and the summary all go to stdout: --audit prints an
+  // inventory, so its output has to stand alone.
   const registryLines = audit.out.split("\n").filter((line) => line.includes("registry.ts"));
   assert.equal(
     registryLines.length,
@@ -965,5 +979,100 @@ test("check_wit_arity.py: the audit records ONE entry per read (no hook double-c
     source,
     /Path\.read_text = read_text_hook/,
     "one hook on the primitive is enough; also wrapping Path.read_text double-counts",
+  );
+
+  // The audit must state what it does NOT see: os.open + os.read is outside the hook, so
+  // "reads no runtime source" is a claim about the open/read_text path, not every syscall.
+  // MUT: audit-boundary-undocumented
+  assert.match(
+    audit.out,
+    /A read through os\.open \+ os\.read would NOT be recorded/,
+    "the audit must print its own boundary instead of implying universality; got: " + audit.out,
+  );
+  assert.match(
+    audit.out,
+    /reads \d+ \(\d+ distinct files\)/,
+    "the summary must distinguish reads from distinct files; got: " + audit.out,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// The inventory: one MUT id per id, and the list is pinned.
+// ---------------------------------------------------------------------------
+
+/**
+ * Every `// MUT:` id in this file.
+ *
+ * The PR body's mutation table is written from this list, so an id that exists only in
+ * the table (or only here) is a documentation defect a reviewer cannot replay. An
+ * earlier revision claimed full coverage while THREE ids existed only in the prose; the
+ * fix is this pin plus the assertion below, not a promise in a description.
+ */
+const MUT_IDS_IN_TREE = [
+  "allowance-count-unpinned",
+  "allowance-deleted",
+  "allowance-direction-inverted",
+  "allowance-reason-placeholder",
+  "allowance-stale-backfill",
+  "allowance-stale-undeclared",
+  "allowance-stale-unimplemented",
+  "audit-boundary-undocumented",
+  "audit-hook-double-counting",
+  "audit-phase-global-reintroduced",
+  "audit-phase-relabel-plus-read",
+  "audit-phase-relabelled",
+  "audit-same-phase-duplicate-read",
+  "column-0-brace-hides-unimplemented-op",
+  "column-0-brace-truncates-body",
+  "compared-count-is-a-floor",
+  "counter-off-by-one",
+  "default-parameter-counted-as-present",
+  "duplicate-interface-first-wins",
+  "fixture-baseline-green",
+  "func-set-disagreement",
+  "kebab-export-unresolved",
+  "list-compared-documentation",
+  "mut-inventory-exact",
+  "ops-gate-duplicate-first-wins",
+  "planted-source-read",
+  "registry-reader-copied",
+  "remove-event-listener-3-ary",
+  "runtime-source-read",
+  "selftest-exists-and-passes",
+  "selftest-skipped",
+  "stale-allowance-wired-undeclared",
+  "stripper-disabled",
+  "table-entry-dropped",
+  "typescript-lexer-reintroduced",
+  "wit-angle-brackets-unbalanced",
+  "wit-block-comment-paren",
+  "wit-line-comment-comma",
+  "wit-unparseable-guessed",
+];
+
+test("the MUT inventory is exact: one marker per id, and the pinned set matches", () => {
+  // The mechanical reconciliation the review asked for. It fails three ways, each with a
+  // different message: a DUPLICATE marker, an id missing from the file, or an id in the
+  // file the pin does not know (which is what a stale PR table looks like from here).
+  // MUT: mut-inventory-exact
+  assert.equal(
+    new Set(MUT_IDS_IN_TREE).size,
+    MUT_IDS_IN_TREE.length,
+    "the pinned list itself must have no duplicates",
+  );
+  const source = readFileSync(join(HERE, "wit-arity.test.ts"), "utf8");
+  const found = [...source.matchAll(/MUT: ([a-z0-9][a-z0-9-]*)/g)].map((match) => match[1]);
+  const duplicates = found.filter((id, index) => found.indexOf(id) !== index);
+  assert.deepEqual(
+    [...new Set(duplicates)],
+    [],
+    "each id may appear exactly once: a duplicated marker makes the table ambiguous " +
+      "about which test pins it. got: " + duplicates.join(", "),
+  );
+  assert.deepEqual(
+    [...found].sort(),
+    [...MUT_IDS_IN_TREE].sort(),
+    "the markers in this file and the pinned inventory must be the same set. An id " +
+      "only in the PR table cannot be replayed; an id only here means the table is short",
   );
 });
