@@ -38,36 +38,14 @@ import { fileURLToPath } from "node:url";
 
 
 // ---------------------------------------------------------------------------
-// Runtime instrumentation: the sequence of assertions this file EXECUTED.
+// Mutation suppression: the hook the inventory driver uses to observe this file.
 // ---------------------------------------------------------------------------
 //
-// Wraps node:assert's functions to append each call's method name to one flat list, and a
-// process exit hook writes that list to the file named by TAIRITSU_ARITY_ASSERT_LOG.
-// scripts/check_wit_arity_inventory.py reads it and holds the expected sequence PER CONTROL.
-//
-// The list carries NO control names and this file keeps NO "current control" state. That is
-// deliberate: attribution is owned by the driver, which runs ONE control per process
-// (`--test-name-pattern`) and takes the assertions that run after the module-scope prefix.
-// A control therefore cannot relabel another control's assertions, because there is no label
-// in this file to set.
-const ASSERTIONS_EXECUTED = [];
-for (const [name, value] of Object.entries(assert)) {
-  if (typeof value !== "function") continue;
-  assert[name] = (...args) => {
-    ASSERTIONS_EXECUTED.push(name);
-    return value(...args);
-  };
-}
-process.on("exit", () => {
-  const target = process.env.TAIRITSU_ARITY_ASSERT_LOG;
-  if (!target) return;
-  try {
-    writeFileSync(target, JSON.stringify({ sequence: ASSERTIONS_EXECUTED }));
-  } catch {
-    // The sidecar is diagnostics: failing to write it must not turn a green run red. The
-    // inventory script treats a MISSING sidecar as a failure of its own.
-  }
-});
+// The driver runs a mutation-based control twice: normally (the control must pass) and with
+// TAIRITSU_ARITY_SUPPRESS_MUTATIONS set (the fixture is built WITHOUT the mutation, so the
+// gate stays green and the control must FAIL). It reads that from the runner's own report,
+// not from anything this file writes - a file that can write its evidence can forge it.
+const SUPPRESS_MUTATIONS = Boolean(process.env.TAIRITSU_ARITY_SUPPRESS_MUTATIONS);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG = join(HERE, "..");
 const REPO = join(PKG, "..", "..");
@@ -151,7 +129,9 @@ function withFixture(body) {
 /** Run the ARITY gate against a fixture with one edit applied. */
 function runGateAgainst(mutate) {
   return withFixture((root) => {
-    mutate(root);
+    // Suppressed for the inventory driver: the fixture is then the UNMUTATED tree, so a
+    // working control fails on its own "the gate must be RED" assertion.
+    if (!SUPPRESS_MUTATIONS) mutate(root);
     return runPython([join(root, "scripts", "check_wit_arity.py"), "--check"], { cwd: root });
   });
 }
