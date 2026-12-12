@@ -464,7 +464,7 @@ test("check_wit_arity.py: --selftest pins the counter, and --check runs it first
   assert.match(source, /def check\(\)[\s\S]*?if selftest\(\) != 0:/, "the gate must self-test before it measures");
   const { rc, out } = runPython([GATE, "--selftest"], { cwd: REPO });
   assert.equal(rc, 0, "the self-test must pass on master; got: " + out);
-  assert.match(out, /selftest ok: the WIT parameter counter still produces every captured verdict \(13 shapes, 4 refusals\)/);
+  assert.match(out, /selftest ok: the WIT parameter counter still produces every captured verdict \(14 shapes, 4 body shapes, 4 refusals\)/);
 });
 
 test("check_wit_arity.py: a broken counter turns --check RED before it measures the tree", () => {
@@ -522,4 +522,161 @@ test("check_wit_arity.py: a func-set disagreement with the ops gate is RED, not 
     "the finding must name the interface and both sides; got: " + out,
   );
   assert.match(out, /this file parsed \['prevent-default'\]/, "got: " + out);
+});
+
+// ---------------------------------------------------------------------------
+// The parsers' fail-closed arms: shapes that used to read GREEN.
+// ---------------------------------------------------------------------------
+
+test("check_wit_arity.py: a DUPLICATE interface block is RED, never first-wins", () => {
+  // The blind spot: both parsers kept the first block and silently dropped the second, so a
+  // duplicate restating an op with a different arity agreed with itself everywhere and the
+  // gate read green on a stale table. WIT forbids the duplicate; a duplicate has two
+  // readings and no way to pick one, so the gate refuses instead of choosing.
+  // MUT: duplicate-interface-first-wins
+  const { rc, out } = runGateAgainst((root) => {
+    const path = witFile(root, "_handwritten.wit");
+    const source = readFileSync(path, "utf8");
+    const start = source.indexOf("interface event-target {");
+    assert.notEqual(start, -1, "the fixture must find the event-target block");
+    const end = source.indexOf("\n}", start) + 2;
+    const duplicate = source.slice(start, end).replace(
+      "remove-event-listener: func(target: u64, listener-id: u64) -> result<_, string>;",
+      "remove-event-listener: func(target: u64, listener-id: u64, use-capture: bool) -> result<_, string>;",
+    );
+    writeFileSync(path, source + "\n" + duplicate + "\n");
+  });
+  assert.equal(rc, 1, "a duplicate interface must fail the gate");
+  assert.match(
+    out,
+    /interface 'event-target' is declared twice \(first at line \d+, again at line \d+\)/,
+    "the finding must name the interface AND both lines; got: " + out,
+  );
+});
+
+test("check_wit_arity.py: an adapter exported under the KEBAB name is RED and NAMED", () => {
+  // A legal ESM computed key is a name the camelCase lookup cannot reach. The op used to
+  // drop out of the comparison with only the total register moving, and the pin's
+  // documented escape hatch would then re-green the gate on an op it never compared.
+  // MUT: kebab-export-unresolved
+  const { rc, out } = runGateAgainst((root) => {
+    patch(
+      runtimeFile(root, "eventTarget.ts"),
+      "  removeEventListener(target: bigint, listenerId: bigint): void {",
+      '  ["remove-event-listener"](target: bigint, listenerId: bigint): void {',
+    );
+  });
+  assert.equal(rc, 1, "an export under the kebab name must fail the gate");
+  assert.match(
+    out,
+    /event-target\.remove-event-listener: declared by the WIT and reachable in the runtime table, but the arity arm cannot compare it/,
+    "the finding must name the op; got: " + out,
+  );
+  assert.match(out, /found only 'remove-event-listener'/, "got: " + out);
+});
+
+test("check_wit_arity.py: an allowance on a wired-but-undeclared interface is STALE", () => {
+  // This arm used to skip, so a row pointing at an interface the WIT does not declare could
+  // sit there forever, never in force and never reported.
+  // MUT: stale-allowance-wired-undeclared
+  const { rc, out } = runGateAgainst((root) => {
+    writeFileSync(
+      allowFile(root),
+      readFileSync(allowFile(root), "utf8") +
+        "observers.get-bounding-client-rect\timpl-gt-wit\ta row for a wired interface the composed WIT declares nowhere, so it must be stale\n",
+    );
+  });
+  assert.equal(rc, 1, "an allowance on an undeclared interface must be stale");
+  assert.match(
+    out,
+    /stale allowance: arity-allow:observers\.get-bounding-client-rect is allowed but the interface 'observers' is wired but the composed WIT declares it nowhere/,
+    "the wired-but-undeclared arm must fire; got: " + out,
+  );
+});
+
+test("check_wit_arity.py: --check is RED when the self-test did not run", () => {
+  // The gate no longer trusts that it called selftest(): it requires the token a completed
+  // run produces. Skipping or stubbing the call is red at the GATE, not only in the suite.
+  // MUT: selftest-skipped
+  const { rc, out } = runGateAgainst((root) => {
+    patch(gateFile(root), "    if selftest() != 0:", "    if False and selftest() != 0:");
+  });
+  assert.equal(rc, 1, "a skipped self-test must fail the gate itself");
+  assert.match(out, /the self-test did not run, so the parameter counter is unverified/, "got: " + out);
+});
+
+test("check_wit_arity.py: the gate READS no runtime source, measured not asserted", () => {
+  // The old guard grepped for an identifier that was not in the file, so it was vacuously
+  // true and a planted reader still passed. This drives --audit, which records what the
+  // process actually opened, and requires every source read to be the one declared wiring
+  // table.
+  // MUT: runtime-source-read
+  const audit = runPython([GATE, "--audit"], { cwd: REPO });
+  assert.equal(audit.rc, 0, "--audit must pass on the tree as it stands; got: " + audit.out);
+  const lines = audit.out.split("\n").filter((line) => line.includes("\t"));
+  const sourceReads = lines.filter((line) => /\.(ts|tsx|js|mjs|cjs)\t/.test(line));
+  assert.deepEqual(
+    sourceReads.map((line) => line.split("\t")[0]),
+    ["packages/browser-glue/src/runtime/registry.ts"],
+    "the ONLY source read allowed is the wiring table; got: " + audit.out,
+  );
+  assert.match(sourceReads[0], /wiring$/, "the wiring table is read only while resolving wiring; got: " + sourceReads[0]);
+  // Every other recorded read must be WIT or a data file — never source. This is the
+  // claim the old identifier grep could not make.
+  assert.equal(sourceReads.length, 1, "exactly one source read is allowed; got: " + audit.out);
+});
+
+test("check_wit_arity.py: a PLANTED source read turns --check RED", () => {
+  // The negative control the old grep could not pass: a real read, executed during the
+  // measurement phase, must be a finding rather than invisible.
+  // MUT: planted-source-read
+  const { rc, out } = runGateAgainst((root) => {
+    patch(
+      gateFile(root),
+      "    implementations = implementation_arities(REGISTRY)",
+      '    _planted = (GLUE_PKG / "src" / "runtime" / "document.ts").read_text(encoding="utf-8")\n    del _planted\n    implementations = implementation_arities(REGISTRY)',
+    );
+  });
+  assert.equal(rc, 1, "a planted runtime source read must fail the gate");
+  assert.match(
+    out,
+    /source-read:.*document\.ts was read in phase 'measure'/,
+    "the audit must name the file and the phase; got: " + out,
+  );
+});
+
+test("check_wit_arity.py: --list-compared prints the pin's number, not every declared op", () => {
+  // The how-to-update note pointed at --list, which prints the unimplemented ops too and
+  // therefore yields 589, not the 309 the pin holds. Following the documented instruction
+  // would have set the pin wrong on the first edit.
+  // MUT: list-compared-documentation
+  const compared = runPython([GATE, "--list-compared"], { cwd: REPO });
+  assert.equal(compared.rc, 0, "got: " + compared.out);
+  const count = compared.out.trim().split("\n").length;
+  assert.equal(count, 309, "--list-compared must print exactly EXPECTED_ARITY_COMPARED rows; got: " + count);
+  const full = runPython([GATE, "--list"], { cwd: REPO });
+  assert.equal(
+    full.out.trim().split("\n").length,
+    589,
+    "the full listing is the larger number; got: " + full.out.slice(0, 200),
+  );
+});
+
+test("check_wit_arity.py: a column-0 brace comment keeps the func after it in the world", () => {
+  // The S2-1 shape end to end: a block comment at column 0 holding a closing brace, placed
+  // before a func. Both parsers used to truncate at that brace and lose everything after it.
+  // The declared count must grow, which is what proves the body reader kept going.
+  // MUT: column-0-brace-truncates-body
+  const baseline = runPython([GATE, "--list"], { cwd: REPO });
+  assert.equal(baseline.rc, 0, "the baseline listing must run: " + baseline.out);
+  const before = baseline.out.trim().split("\n").length;
+  assert.equal(before, 589, "the baseline count is the pin; got: " + before);
+  const { out } = runGateAgainst((root) => {
+    patch(
+      witFile(root, "_handwritten.wit"),
+      "    remove-event-listener: func(target: u64, listener-id: u64) -> result<_, string>;",
+      "/*\n}\n*/\n    after-the-comment: func(a: u64, b: u64);\n    remove-event-listener: func(target: u64, listener-id: u64) -> result<_, string>;",
+    );
+  });
+  assert.match(out, /590 declared ops/, "the func after the comment must be counted; got: " + out);
 });

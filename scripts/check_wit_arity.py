@@ -25,13 +25,19 @@ exported function answers with Function.length.
 
 WHAT Function.length MEANS HERE
 ===============================
-'length' is the number of parameters before the first default or rest parameter, which is
+'length' is the number of parameters BEFORE the first default or rest parameter, which is
 the right notion for this contract: jco passes every declared argument positionally, so an
 extra DECLARED parameter is the defect (it can only ever be undefined) and a trailing
-omitted optional is legal (it is simply never passed). A default or rest parameter is
-therefore invisible to 'length' — the one place where 'length' differs from the source
-text — and the difference runs in the safe direction: it cannot invent an arity the guest
-does not pass.
+omitted optional is legal (it is simply never passed).
+
+THE CONSEQUENCE, stated plainly because it is a false positive and not a blind spot: an
+adapter written as `(target = 0n, listenerId)` has Function.length 1, so a 2-parameter WIT
+op reports as a mismatch and the gate goes RED. Defaulting a parameter is therefore not a
+way to silence this gate — it is a way to trip it. That direction is deliberate (a wrong
+RED is a conversation; a wrong GREEN is the class of defect this gate exists for), and the
+only sanctioned ways past it are: do not default the parameter, or record the measurement
+as an allowance with its direction, which the review then sees. A REST parameter behaves
+the same way and for the same reason.
 
 THE WIT SIDE IS THE ONLY THING PARSED, AND IT IS SMALL
 ======================================================
@@ -73,6 +79,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import builtins
+import io
 import json
 import os
 import re
@@ -107,9 +115,11 @@ NODE_TIMEOUT_SECONDS = 180
 # so a change shows up in the diff of a run, not in a review memory.
 #
 # HOW TO UPDATE (a deliberate edit, never a blind bump):
-#   1. run 'python3 scripts/check_wit_arity.py --list | wc -l' for the pair count and the
-#      row count of packages/browser-glue/wit-arity-allow.tsv (both are also printed by the
-#      failing finding itself);
+#   1. EXPECTED_ARITY_COMPARED = `python3 scripts/check_wit_arity.py --list-compared | wc -l`
+#      (309 today). NOT `--list`: that prints every declared op including the ~280 nobody
+#      implements, and its count is not the number this pin holds.
+#      EXPECTED_ARITY_ALLOWED  = `grep -cv '^#' packages/browser-glue/wit-arity-allow.tsv`.
+#      The failing finding prints both numbers too, so a mismatch is self-describing;
 #   2. account for EVERY digit of the difference in the PR body: a new op implemented, an
 #      allowance added, an interface wired — or a scan that broke;
 #   3. only then change the constant.
@@ -176,11 +186,46 @@ def _skip_comments(text: str, index: int) -> int:
     return index
 
 
+def strip_wit_comments(text: str) -> str:
+    """Drop WIT comments, reusing the ops gate's one stripper rather than a second copy.
+
+    This runs BEFORE anything is balanced, and that ordering is the whole point: a block
+    comment holding a closing brace at column 0 (
+
+        /*
+        }
+        */
+
+    ) used to end an interface body early, so every func after it vanished from the parse
+    while the gate still read green. The ops gate truncated at the same byte (its body
+    reader looked for the first newline-brace), so the two parsers lost the SAME func and
+    the cross-check between them could not notice. Stripping first removes the shape
+    instead of teaching two scanners about it.
+
+    strip_comments keeps every newline and never grows the text, so offsets and line
+    numbers stay put. WIT has no string literals, so its quote handling never triggers.
+    """
+    return check_wit_ops.strip_comments(text)
+
+
 def interface_bodies(text: str) -> dict[str, str]:
-    """interface name -> its body, by balanced braces (raises on imbalance)."""
+    """interface name -> its body, by balanced braces (raises on imbalance).
+
+    EXPECTS COMMENT-STRIPPED TEXT (see strip_wit_comments): balancing raw WIT is what let
+    a brace inside a comment truncate a body.
+
+    A SECOND declaration of the same interface is an ERROR, not a first-wins overwrite.
+    `setdefault` used to keep whichever block came first, so a later duplicate could
+    restate an op with a different arity and both parsers would read the stale first
+    block, agree with each other, and stay green. WIT forbids the duplicate; a tree that
+    contains one has two possible readings and no way to pick.
+    """
     bodies: dict[str, str] = {}
+    lines: dict[str, int] = {}
     for match in WIT_INTERFACE_RE.finditer(text):
+        name = match.group(1)
         start = match.end() - 1  # the opening brace
+        line = text.count("\n", 0, start) + 1
         depth = 0
         index = start
         while index < len(text):
@@ -192,11 +237,16 @@ def interface_bodies(text: str) -> dict[str, str]:
                     break
             index += 1
         if depth != 0:
+            raise WitParseError(f"interface {name!r} is never closed", line)
+        if name in bodies:
             raise WitParseError(
-                f"interface {match.group(1)!r} is never closed",
-                text.count("\n", 0, start) + 1,
+                f"interface {name!r} is declared twice (first at line {lines[name]}, again "
+                f"at line {line}) — a duplicate declaration has two readings and no way to "
+                "pick one, so this gate refuses instead of keeping the first",
+                line,
             )
-        bodies.setdefault(match.group(1), text[start + 1 : index])
+        bodies[name] = text[start + 1 : index]
+        lines[name] = line
     return bodies
 
 
@@ -293,7 +343,7 @@ def read_world() -> World:
     arities: dict[str, dict[str, int]] = {}
     problems: list[str] = []
     for path in sorted(WIT_COMPOSED.glob("*.wit")):
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = strip_wit_comments(path.read_text(encoding="utf-8", errors="replace"))
         try:
             bodies = interface_bodies(text)
         except WitParseError as error:
@@ -304,6 +354,122 @@ def read_world() -> World:
             arities.setdefault(iface, declared)
             problems.extend(f"{path.name}: {problem}" for problem in found)
     return World(arities, problems)
+
+
+# ---------------------------------------------------------------------------
+# The audit: what this process READ, recorded rather than asserted about itself.
+# ---------------------------------------------------------------------------
+
+# The claim 'the implementation side is never read from source' is only worth something if
+# it is MEASURED, so this gate records every file it OPENS FOR READING and `--check`
+# rejects the run when a source file shows up in the wrong place. A TypeScript reader has
+# exactly one way to exist — it opens the file — so wrapping the three ways Python opens
+# files catches it, including a helper nobody remembered to grep for.
+#
+# (An earlier version of this guard grepped the source text for an identifier. That was
+# worth nothing: the identifier was not in the shipped file, so the assertion was
+# vacuously true, and a planted `Path.read_text()` on a runtime module still passed.)
+#
+# ONE source read is legitimate and is therefore declared rather than hidden:
+# `check_wit_ops.wired_interfaces()` reads `registry.ts` to learn which interfaces are
+# wired to which module. That file is a table of imports and carries no arity at all, so
+# reading it cannot produce a count — and the guard below pins it as the ONLY source read,
+# exactly once, and only while wiring is being resolved. Any other source read, or a
+# second read of that one, is a finding.
+READS: list[tuple[str, str]] = []
+# Set only by a COMPLETED selftest run; `--check` requires it (see selftest()).
+SELFTEST_TOKEN: tuple[int, int, int] | None = None
+PHASE = "measure"
+WIRING_PHASE = "wiring"
+# The wiring table, and the only source file this gate is allowed to open.
+DECLARED_SOURCE_READ = "registry.ts"
+_SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".mjs", ".cjs")
+_WRITE_MODES = frozenset("wax+")
+
+
+def _record(path: object, mode: str) -> None:
+    """Note a READ of `path` in the current phase, ignoring pseudo-files and writes."""
+    if any(flag in mode for flag in _WRITE_MODES) and "r" not in mode:
+        return  # a write is not a read; the probe file is written, never trusted
+    try:
+        text = os.fspath(path)  # type: ignore[arg-type]
+    except TypeError:
+        return
+    if not isinstance(text, str) or not text:
+        return
+    if text.startswith("<") or text == "/dev/null":
+        return
+    try:
+        resolved = os.path.abspath(text)
+    except (OSError, ValueError):
+        return
+    entry = (resolved, PHASE)
+    if entry not in READS:
+        READS.append(entry)
+
+
+def _install_read_audit() -> None:
+    """Wrap the three ways Python opens a file so reads are recorded, not assumed.
+
+    The wrappers are thin pass-throughs: nothing about the read changes, so this cannot
+    affect a verdict — it only makes the claim falsifiable.
+    """
+    real_open, real_io_open = builtins.open, io.open
+    real_read_text, real_read_bytes = Path.read_text, Path.read_bytes
+
+    def open_hook(file, mode="r", *args, **kwargs):
+        if isinstance(mode, str):
+            _record(file, mode)
+        return real_open(file, mode, *args, **kwargs)
+
+    def io_open_hook(file, mode="r", *args, **kwargs):
+        if isinstance(mode, str):
+            _record(file, mode)
+        return real_io_open(file, mode, *args, **kwargs)
+
+    def read_text_hook(self, *args, **kwargs):
+        _record(self, "r")
+        return real_read_text(self, *args, **kwargs)
+
+    def read_bytes_hook(self, *args, **kwargs):
+        _record(self, "rb")
+        return real_read_bytes(self, *args, **kwargs)
+
+    builtins.open = open_hook
+    io.open = io_open_hook
+    Path.read_text = read_text_hook
+    Path.read_bytes = read_bytes_hook
+
+
+def source_reads() -> list[str]:
+    """Source reads this gate is NOT allowed to make — the measurement, not an assertion.
+
+    A source read is legitimate in exactly one place: resolving the wiring table (which
+    maps interfaces to modules and carries no arity). A read of the declared wiring table
+    is allowed ONCE and only in the wiring phase; everything else — a runtime module, a
+    second read of the wiring table, the same file read while measuring — is a finding.
+    """
+    problems: list[str] = []
+    seen_declared = 0
+    for path, phase in READS:
+        if not path.lower().endswith(_SOURCE_SUFFIXES):
+            continue
+        if os.path.basename(path) == DECLARED_SOURCE_READ:
+            seen_declared += 1
+            if phase != WIRING_PHASE or seen_declared > 1:
+                problems.append(
+                    f"{path} was read in phase {phase!r} (occurrence {seen_declared}); the wiring "
+                    "table may be read exactly once, while resolving the wiring"
+                )
+            continue
+        problems.append(f"{path} was read in phase {phase!r}")
+    return problems
+
+
+def read_report() -> list[str]:
+    """Every recorded read, rendered for `--audit` (path<TAB>phase)."""
+    return [f"{path}\t{phase}" for path, phase in READS]
+
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +639,10 @@ class Finding:
             return f"stale allowance: {self.key} is allowed but {self.detail}"
         if self.kind == "count-pin":
             return self.detail
+        if self.kind == "source-read":
+            return f"source-read: {self.detail}"
+        if self.kind == "export-unresolved":
+            return f"{self.key}: {self.detail}"
         return f"{self.kind}: {self.key} ({self.detail})"
 
 
@@ -499,17 +669,75 @@ class Summary:
     unimplemented: int
     allowances: int
     in_force: int
+    wiring_failed: bool = False
+
+
+def _resolve_export(export_name: str, op: str, exports: dict[str, int | None]) -> str | None:
+    """Which key of the measured table answers for this op, or None when none does.
+
+    The camelCase spelling is the one jco emits and the one the emitter ships, so it wins.
+    The WIT kebab spelling is the only other documented one (a legal computed ESM key); it
+    is returned so the caller can report a NAMED finding instead of letting the op
+    silently leave the comparison.
+    """
+    if export_name in exports:
+        return export_name
+    if op in exports:
+        return op
+    return None
 
 
 def findings() -> tuple[list[Finding], Summary]:
-    wired = check_wit_ops.wired_interfaces()
-    implementations = implementation_arities(REGISTRY)
-    world = read_world()
-    allowances = arity_allowances()
-
+    global PHASE
+    # Reading the wiring table is the one source read this gate declares (see
+    # DECLARED_SOURCE_READ): it answers "which module implements this interface" and
+    # carries no parameter count, and the audit records it under its own phase so a second
+    # read — or the same read during measurement — is still a finding.
     results: list[Finding] = []
+    # The WIT is read FIRST: its findings are richer than the wiring reader's (it names a
+    # duplicate interface with BOTH line numbers), and a wiring refusal must not hide them.
+    PHASE = "measure"
+    world = read_world()
     for problem in world.problems:
         results.append(Finding("wit-unparseable", "world", problem))
+
+    # A world this gate could not read in full is not a world it can compare: a partially
+    # parsed WIT makes every number below describe a different tree, and the wiring reader
+    # (which re-parses the same files) would exit on the same shape. Report the parse
+    # findings and stop, rather than measure a tree that is already known to be unreadable.
+    if world.problems:
+        return results, Summary(
+            interfaces=0,
+            declared=0,
+            compared=0,
+            unimplemented=0,
+            allowances=len(arity_allowances()),
+            in_force=0,
+            wiring_failed=True,
+        )
+
+    PHASE = WIRING_PHASE
+    # The reused wiring reader exits rather than guess on a shape it refuses (it now
+    # refuses a duplicate interface instead of taking the first). That is a finding, not a
+    # crash: losing the process to a SystemExit would hide every other reading below.
+    try:
+        wired = check_wit_ops.wired_interfaces()
+    except SystemExit as error:
+        results.append(Finding("wit-unparseable", "wiring", str(error)))
+        # Nothing below can be judged without the wiring, and the count pins must NOT fire
+        # here: they would report a comparison that never ran as a coverage regression.
+        return results, Summary(
+            interfaces=0,
+            declared=0,
+            compared=0,
+            unimplemented=0,
+            allowances=len(arity_allowances()),
+            in_force=0,
+            wiring_failed=True,
+        )
+    PHASE = "measure"
+    implementations = implementation_arities(REGISTRY)
+    allowances = arity_allowances()
 
     compared = 0
     unimplemented = 0
@@ -517,6 +745,7 @@ def findings() -> tuple[list[Finding], Summary]:
     mismatched: set[str] = set()
     implemented: set[str] = set()
     in_force: set[str] = set()
+    wiring_failed = False
 
     for iface in sorted(wired):
         specifier = f"@tairitsu-glue/{iface}"
@@ -560,8 +789,30 @@ def findings() -> tuple[list[Finding], Summary]:
         for op in sorted(op_names):
             key = f"{iface}.{op}"
             export_name = check_wit_ops.camel(op)
-            if export_name not in exports:
+            # The probe answers with the table's own keys. jco's emitted name is the
+            # camelCase of the WIT kebab name, but ESM also allows an adapter to be
+            # exported under the kebab spelling (`export const ["remove-event-listener"]`,
+            # a legal computed key). A lookup that only tried the camel spelling would
+            # let such an op DROP OUT of the comparison with nothing naming it: the only
+            # red would be the total register moving, and the pin's documented escape
+            # hatch would then re-green the gate on an op it never compared. So a miss is
+            # resolved explicitly, and a hit under the other documented spelling is a
+            # NAMED finding.
+            resolved = _resolve_export(export_name, op, exports)
+            if resolved is None:
                 unimplemented += 1
+                continue
+            if resolved != export_name:
+                results.append(
+                    Finding(
+                        "export-unresolved",
+                        key,
+                        f"declared by the WIT and reachable in the runtime table, but the "
+                        f"arity arm cannot compare it: it looked for {export_name!r} (jco's "
+                        f"camelCase) and found only {resolved!r}, so this op would vanish "
+                        "from the comparison without this finding",
+                    )
+                )
                 continue
             length = exports[export_name]
             if length is None:
@@ -607,9 +858,19 @@ def findings() -> tuple[list[Finding], Summary]:
             continue
         declared = world.arities.get(iface)
         if declared is None:
-            # Wired, undeclared interface: the surface/ops gates own the name gap, so an
-            # allowance here cannot be judged — and cannot silently pass either, because the
-            # interface's absence is already red elsewhere.
+            # Wired, but the composed WIT declares no such interface. An allowance here
+            # describes an op of an interface that does not exist, so it is stale by
+            # construction: it can never be in force, and leaving it would let the list
+            # carry a row nothing can ever satisfy. (The interface's own absence is a
+            # separate finding owned by the surface/ops gates; this one is about the row.)
+            results.append(
+                Finding(
+                    "stale-allowance",
+                    label,
+                    f"the interface {iface!r} is wired but the composed WIT declares it "
+                    "nowhere, so this allowance can never apply to a real op",
+                )
+            )
             continue
         if op not in declared:
             results.append(
@@ -640,7 +901,9 @@ def findings() -> tuple[list[Finding], Summary]:
                 )
             )
 
-    if compared != EXPECTED_ARITY_COMPARED:
+    # Skipped when the wiring itself was refused: there is no comparison to pin, and
+    # reporting one as short would name the wrong cause.
+    if not wiring_failed and compared != EXPECTED_ARITY_COMPARED:
         results.append(
             Finding(
                 "count-pin",
@@ -650,7 +913,7 @@ def findings() -> tuple[list[Finding], Summary]:
                 "(or the world grew). Update the pin in this file only with a reason in the PR",
             )
         )
-    if len(allowances) != EXPECTED_ARITY_ALLOWED:
+    if not wiring_failed and len(allowances) != EXPECTED_ARITY_ALLOWED:
         results.append(
             Finding(
                 "count-pin",
@@ -673,6 +936,36 @@ def findings() -> tuple[list[Finding], Summary]:
 # ---------------------------------------------------------------------------
 # The counter's own oracle: the WIT parameter counter, pinned on captured shapes.
 # ---------------------------------------------------------------------------
+
+# Shapes that pin the BODY reader, not just the counter: every func listed here must be
+# found. This is the class that hid an op from two parsers at once — a column-0 block
+# comment holding a closing brace truncated the interface body, so every func after it
+# vanished while the gate read green. A counter-only assertion cannot see that (the params
+# of the funcs it DOES find are still right), which is exactly why it is a separate list.
+SELFTEST_BODIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("a column-0 comment holding a closing brace",
+     "    before: func(a: u64);\n/*\n}\n*/\n    after: func(a: u64, b: u64);",
+     ("before", "after")),
+    ("a column-0 line comment",
+     "    before: func(a: u64);\n// a comment\n    after: func(b: u64);",
+     ("before", "after")),
+    ("a nested record before a func",
+     "    record entry {\n        id: u64,\n    }\n    after: func(a: u64);",
+     ("after",)),
+    ("an indented comment holding a closing brace",
+     "    before: func(a: u64);\n    /*\n    }\n    */\n    after: func(b: u64);",
+     ("before", "after")),
+)
+
+
+def _selftest_interface(body: str) -> str:
+    """A one-interface document, comment-stripped — exactly what the gate parses.
+
+    Stripping here rather than inside the loop is deliberate: the shapes must travel the
+    same route a real `.wit` file travels, or the self-test cannot pin the stripper.
+    """
+    return strip_wit_comments("interface selftest {\n" + body + "\n}\n")
+
 
 # (label, body of the interface, expected parameter count). The body is the text BETWEEN the
 # interface's braces, so the same interface_bodies -> function_arities path the gate uses is
@@ -707,6 +1000,12 @@ SELFTEST_SHAPES: tuple[tuple[str, str, int], ...] = (
         "    f: func(\n        a: u64,\n        b: u64,\n        c: u64\n    );",
         3,
     ),
+    # The shape that hid an op from TWO parsers at once: a block comment at column 0
+    # holding a closing brace. Comments are stripped before anything is balanced, so the
+    # func AFTER the comment is still found and still counted. `f` is the first one.
+    ("a column-0 comment holding a closing brace",
+     "    f: func(a: u64, b: u64);\n/*\n}\n*/\n    after: func(a: u64);",
+     2),
 )
 
 # Shapes the counter must REFUSE rather than count. Each is a guess in disguise, and every
@@ -729,9 +1028,12 @@ def selftest() -> int:
     """
     failures: list[str] = []
 
+    # The shapes go through the SAME path the gate takes — comment stripping included.
+    # Routing them around `strip_wit_comments` would have let the column-0 brace shape
+    # "pass" on a raw text slice while the real reader still truncated on it.
     for label, body, expected in SELFTEST_SHAPES:
         try:
-            bodies = interface_bodies("interface selftest {\n" + body + "\n}\n")
+            bodies = interface_bodies(_selftest_interface(body))
             arities, problems = function_arities("selftest", bodies.get("selftest", ""))
         except WitParseError as error:
             failures.append(f"{label}: refused ({error}), wanted a count of {expected}")
@@ -743,9 +1045,28 @@ def selftest() -> int:
         if actual != expected:
             failures.append(f"{label}: got {actual!r}, wanted {expected!r}")
 
+    # The body reader: every func must survive, or the gate cannot compare it at all.
+    for label, body, expected_names in SELFTEST_BODIES:
+        try:
+            bodies = interface_bodies(_selftest_interface(body))
+            arities, problems = function_arities("selftest", bodies.get("selftest", ""))
+        except WitParseError as error:
+            failures.append(f"{label}: refused ({error}), wanted the funcs {expected_names}")
+            continue
+        if problems:
+            failures.append(f"{label}: reported {problems!r}, wanted the funcs {expected_names}")
+            continue
+        actual_names = tuple(sorted(arities))
+        wanted_names = tuple(sorted(expected_names))
+        if actual_names != wanted_names:
+            failures.append(
+                f"{label}: the body reader found {actual_names}, wanted {wanted_names} — a"
+                " func after a comment or a nested type disappeared from the parse"
+            )
+
     for label, body in SELFTEST_REFUSALS:
         try:
-            bodies = interface_bodies("interface selftest {\n" + body + "\n}\n")
+            bodies = interface_bodies(_selftest_interface(body))
             _arities, problems = function_arities("selftest", bodies.get("selftest", ""))
         except WitParseError:
             continue
@@ -762,8 +1083,17 @@ def selftest() -> int:
         return 1
     print(
         "selftest ok: the WIT parameter counter still produces every captured verdict "
-        f"({len(SELFTEST_SHAPES)} shapes, {len(SELFTEST_REFUSALS)} refusals)"
+        f"({len(SELFTEST_SHAPES)} shapes, {len(SELFTEST_BODIES)} body shapes, "
+        f"{len(SELFTEST_REFUSALS)} refusals)"
     )
+    # The token: --check does not trust that it called selftest(), it requires the evidence
+    # that a run actually produced. Deleting the call, short-circuiting it (`and False`),
+    # or stubbing the body all leave the token at None, so the gate goes red instead of
+    # measuring a tree with an unverified counter. The suite exercised exactly that hole:
+    # with the self-test skipped the gate still read green and only the suite noticed,
+    # which made `just wit-arity-check` weaker than its docstring claimed.
+    global SELFTEST_TOKEN
+    SELFTEST_TOKEN = (len(SELFTEST_SHAPES), len(SELFTEST_BODIES), len(SELFTEST_REFUSALS))
     return 0
 
 
@@ -772,8 +1102,15 @@ def selftest() -> int:
 # ---------------------------------------------------------------------------
 
 
-def list_pairs() -> int:
-    """Every iface.op the gate examines, with both counts — for diffing a run."""
+def list_pairs(only_compared: bool = False) -> int:
+    """Every iface.op the gate examines, with both counts — for diffing a run.
+
+    `only_compared=True` is the pin's number: the ops the arity arm actually compared.
+    Without the flag the unimplemented ops are listed too, which is useful for diffing
+    the world but is NOT the number EXPECTED_ARITY_COMPARED holds — that distinction is
+    why this flag exists (the how-to-update note used to point at the full listing,
+    which yields 589 rather than 309).
+    """
     wired = check_wit_ops.wired_interfaces()
     implementations = implementation_arities(REGISTRY)
     world = read_world()
@@ -786,7 +1123,8 @@ def list_pairs() -> int:
         for op in sorted(declared):
             export_name = check_wit_ops.camel(op)
             if export_name not in exports:
-                print(f"{iface}\t{op}\t-\t{declared[op]}\tunimplemented")
+                if not only_compared:
+                    print(f"{iface}\t{op}\t-\t{declared[op]}\tunimplemented")
                 continue
             length = exports[export_name]
             if length == declared[op]:
@@ -801,7 +1139,33 @@ def list_pairs() -> int:
     return 0
 
 
+def audit() -> int:
+    """Print every file this gate read, and fail if any of them is source.
+
+    The measured form of "the implementation side is never read from source": a caller
+    can diff this list, and the suite asserts the source part is empty on a real run.
+    """
+    _install_read_audit()
+    try:
+        findings()
+    except GateError as error:
+        print(f"WIT arity gate failed: {error}", file=sys.stderr)
+        return 1
+    for path, phase in sorted(READS):
+        print(f"{os.path.relpath(path, REPO_ROOT)}\t{phase}")
+    read = source_reads()
+    if read:
+        print("source-read: this gate read source files it must not read:", file=sys.stderr)
+        for problem in read:
+            print(f"  - {problem}", file=sys.stderr)
+        return 1
+    print(f"reads {len(READS)} files; the only source read is the wiring table", file=sys.stderr)
+    return 0
+
+
 def check() -> int:
+    _install_read_audit()
+
     # The self-test runs FIRST: a counter that cannot tell 1 from 2 makes every finding
     # below meaningless, and the cheapest way to keep it honest is to require it to agree
     # with its captured shapes before it measures the tree.
@@ -811,12 +1175,36 @@ def check() -> int:
             file=sys.stderr,
         )
         return 1
+    # The self-test must have RUN, not merely returned 0: the token is produced only by a
+    # completed run, so a skipped or stubbed call is red here rather than only in the suite.
+    if SELFTEST_TOKEN is None:
+        print(
+            "WIT arity gate failed: the self-test did not run, so the parameter counter is "
+            "unverified and no verdict below it is worth anything",
+            file=sys.stderr,
+        )
+        return 1
 
     try:
         results, summary = findings()
     except GateError as error:
         print(f"WIT arity gate failed: {error}", file=sys.stderr)
         return 1
+
+    # The mechanism guard, measured not asserted: if this process read a source file, the
+    # implementation side is not being measured any more and every number above is suspect.
+    read = source_reads()
+    if read:
+        results = list(results) + [
+            Finding(
+                "source-read",
+                "runtime-source",
+                "this gate READ source it must not read. The implementation side is measured "
+                "by node importing the modules and reading Function.length, so any runtime "
+                "source read is a second, unmeasured path for an arity to enter: "
+                + " | ".join(read),
+            )
+        ]
 
     if results:
         print("WIT arity gate failed:", file=sys.stderr)
@@ -839,13 +1227,27 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--check", action="store_true", help="enforce (runs the self-test first)")
     group.add_argument("--selftest", action="store_true", help="pin the WIT parameter counter")
-    group.add_argument("--list", action="store_true", help="print every compared pair")
+    group.add_argument("--list", action="store_true", help="print every declared op")
+    group.add_argument(
+        "--list-compared",
+        action="store_true",
+        help="print only the ops the arity arm actually compared (the pin's number)",
+    )
+    group.add_argument(
+        "--audit",
+        action="store_true",
+        help="print every file this gate read; the source-read claim, measured",
+    )
     args = parser.parse_args()
 
     if args.selftest:
         return selftest()
     if args.list:
-        return list_pairs()
+        return list_pairs(only_compared=False)
+    if args.list_compared:
+        return list_pairs(only_compared=True)
+    if args.audit:
+        return audit()
     return check()
 
 

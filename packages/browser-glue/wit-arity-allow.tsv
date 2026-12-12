@@ -28,11 +28,16 @@
 #   dropping it is legal for a host that ignores it — the guest cannot tell, because
 #   the omitted parameter is the LAST one.
 # - platform-helpers.file-reader-sync-read-as-text /
-#   file-reader-sync-read-as-array-buffer: these bridge an async FileReader through a
-#   synchronous result, so the adapter takes an extra `callback-id` the WIT does not
-#   declare. That extra parameter IS the shape this gate exists to catch, recorded
-#   rather than hidden: the ops are pre-existing and out of scope here, and the
-#   direction row says so instead of forgiving both directions at once.
+#   file-reader-sync-read-as-array-buffer: the WIT declares these as
+#   `-> result<string, string>` / `-> result<list<u8>, string>`, and the adapters take an
+#   extra third parameter (`callback-id`) those declarations have no slot for. The extra
+#   parameter is therefore NEVER BOUND — jco passes two arguments, so `callbackId` is
+#   `undefined` at every call — and the adapters return `undefined` rather than a
+#   `result`, so the guest gets no value of the declared type either. Both ops have zero
+#   callers in this tree. This row RECORDS an existing defect; it is not a design where
+#   the extra parameter means something. Fixing it (returning a real `result`, or moving
+#   the callback onto a declared parameter) is a runtime change and is out of scope for
+#   a gate-only PR.
 document.create-element	impl-lt-wit	the WIT's trailing `options` is never read; the adapter omits the last declared parameter, which the guest cannot observe
-platform-helpers.file-reader-sync-read-as-text	impl-gt-wit	the adapter takes an extra `callback-id` to bridge an async FileReader through a sync result; pre-existing, out of scope for this gate
-platform-helpers.file-reader-sync-read-as-array-buffer	impl-gt-wit	the adapter takes an extra `callback-id` to bridge an async FileReader through a sync result; pre-existing, out of scope for this gate
+platform-helpers.file-reader-sync-read-as-text	impl-gt-wit	the extra `callback-id` is never bound (jco passes 2 args, so it is always undefined) and the adapter returns no `result`; zero callers, recorded not designed
+platform-helpers.file-reader-sync-read-as-array-buffer	impl-gt-wit	the extra `callback-id` is never bound (jco passes 1 arg, so it is always undefined) and the adapter returns no `result`; zero callers, recorded not designed
