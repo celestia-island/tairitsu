@@ -139,7 +139,11 @@ function runGateAgainst(mutate) {
 /** Run the OPS gate against a fixture with one edit applied. */
 function runOpsGateAgainst(mutate) {
   return withFixture((root) => {
-    mutate(root);
+    // The SAME switch as runGateAgainst. This used to apply unconditionally, so a control
+    // that mutates through the ops gate satisfied both inventory arms: its mutation ran in
+    // both rounds and the suppressed round went red on a DIFFERENT arm (the arity
+    // assertion), which made its ops half invisible.
+    if (!SUPPRESS_MUTATIONS) mutate(root);
     return runPython([join(root, "scripts", "check_wit_ops.py"), "--check"], { cwd: root });
   });
 }
