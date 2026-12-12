@@ -264,7 +264,7 @@ wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
 # CI checks (format check + clippy + test)
-ci: wit-sync-check wit-surface-check wit-ops-check wit-generator-check wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
+ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
 
 # ------
@@ -432,6 +432,20 @@ wit-surface-check:
 # packages/browser-glue/wit-callback-allow.tsv.
 wit-ops-check:
     {{python}} scripts/check_wit_ops.py --check
+
+# Gate: arity. An interface can be wired, its ops can all exist, and an adapter can still
+# take the wrong NUMBER of parameters — jco passes every declared argument positionally,
+# so an extra one binds the guest's arguments to the wrong names and leaves the adapter's
+# own last parameter undefined. That is how `event-target.remove-event-listener` (declared
+# 2, written 3) returned `ok` while detaching nothing.
+#
+# The implementation side is MEASURED, never parsed: the gate imports the runtime modules
+# under node --experimental-strip-types and reads Function.length off the real INTERFACES
+# table. Only the WIT is parsed, and it is small. Parameters that differ are recorded, one
+# direction per line, in packages/browser-glue/wit-arity-allow.tsv.
+wit-arity-check:
+    {{python}} scripts/check_wit_arity.py --check
+    {{python}} scripts/check_wit_arity_inventory.py --check
 
 # Step 1: Fetch W3C/WHATWG WebIDL spec files into target/tairitsu-wit/webidl-cache/
 wit-fetch-idl:
