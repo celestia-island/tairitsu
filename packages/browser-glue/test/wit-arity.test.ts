@@ -36,6 +36,44 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+
+// ---------------------------------------------------------------------------
+// Runtime instrumentation: the size of this file's evidence, measured by running it.
+// ---------------------------------------------------------------------------
+//
+// An inventory pin cannot be derived from this file's TEXT: measured bypasses put a whole
+// control's body inside a column-0 /* … */ block, or inside a multi-line template literal,
+// where every line still looks like code to a line-oriented scan while nothing executes.
+// Counting at RUNTIME is not fooled by either: text is not an execution.
+//
+// Two facts are produced here and consumed by scripts/check_wit_arity_inventory.py:
+//   * the set of controls that actually PASSED — read from the TAP report of this file;
+//   * how many assertions actually RAN — this counter, written to the sidecar file the
+//     inventory script names in TAIRITSU_ARITY_ASSERT_LOG.
+//
+// The wrapper is deliberately dumb: it increments and calls through. It cannot change a
+// verdict, and it does not know which control is running — the per-control evidence is the
+// TAP name, which the runner reports only for a test that ran.
+let ASSERTIONS_EXECUTED = 0;
+for (const [name, value] of Object.entries(assert)) {
+  if (typeof value !== "function") continue;
+  assert[name] = (...args) => {
+    ASSERTIONS_EXECUTED += 1;
+    return value(...args);
+  };
+}
+process.on("exit", () => {
+  const target = process.env.TAIRITSU_ARITY_ASSERT_LOG;
+  if (!target) return;
+  try {
+    writeFileSync(target, JSON.stringify({ assertions: ASSERTIONS_EXECUTED }));
+  } catch {
+    // The sidecar is diagnostics: failing to write it must not turn a green run red. The
+    // inventory script treats a MISSING sidecar as a failure of its own, which is where
+    // this belongs.
+  }
+});
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG = join(HERE, "..");
 const REPO = join(PKG, "..", "..");
@@ -934,6 +972,23 @@ test("check_wit_arity.py: no module-global phase exists for the audit to consult
     source,
     /frame\.f_code\.co_name == _WIRING_READER/,
     "the measurement must look at the call stack, not at a variable",
+  );
+  // And no caller may LABEL a read: `_record` must not take a phase argument. The previous
+  // revision accepted one as an optional parameter — inert while the single call site omitted
+  // it, but the same hole as the module global it replaced: a caller could write the label.
+  // This is a spelling ban, which is what a grep is good for (unlike 'prove a read happened',
+  // where the audit measures instead).
+  // MUT: audit-phase-parameter
+  const record = source.slice(source.indexOf("def _record("), source.indexOf("def _install_read_audit"));
+  assert.match(
+    record,
+    /^def _record\(path: object, mode: str\) -> None:/m,
+    "the phase must come from _measured_phase(); a parameter lets a caller choose the label",
+  );
+  assert.doesNotMatch(
+    record,
+    /phase\s*[:=]|phase if|PHASE/,
+    "a phase name inside _record means the caller can influence the label",
   );
 });
 

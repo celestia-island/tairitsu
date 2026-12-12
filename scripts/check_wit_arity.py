@@ -424,15 +424,13 @@ def _measured_phase() -> str:
     return MEASURE_PHASE
 
 
-def _record(path: object, mode: str, phase: str | None = None) -> None:
+def _record(path: object, mode: str) -> None:
     """Note a READ of `path`, ignoring pseudo-files and writes.
 
-    `phase` is a PARAMETER whose default is the measured phase — not a module global any
-    caller can set. That distinction is the whole guard: a global phase is self-reported, so
-    relabelling the measurement call site as the wiring phase would make every read during it
-    legitimate and nothing in the gate could tell (measured on the previous revision:
-    `--check` stayed green). The default derives the phase from the LIVE CALL STACK instead,
-    so there is no label to relabel.
+    The phase is taken from `_measured_phase()` and from NOWHERE ELSE. An earlier revision
+    accepted it as an optional parameter: one call site did not pass one, so it looked inert,
+    but it was the same hole as the module global it replaced — a caller could label a read
+    by writing an argument. There is no parameter to write, so the label cannot be chosen.
     """
     if any(flag in mode for flag in _WRITE_MODES) and "r" not in mode:
         return  # a write is not a read; the probe file is written, never trusted
@@ -450,7 +448,7 @@ def _record(path: object, mode: str, phase: str | None = None) -> None:
         return
     # Appended UNCONDITIONALLY: the count of reads is part of the claim ('exactly once'), so
     # collapsing duplicates would hide a second read of the same file in the same phase.
-    READS.append((resolved, phase if phase is not None else _measured_phase()))
+    READS.append((resolved, _measured_phase()))
 
 
 def _install_read_audit() -> None:
