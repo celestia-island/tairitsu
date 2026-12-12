@@ -1,8 +1,6 @@
-<div align="center"><img src="https://raw.githubusercontent.com/celestia-island/celestia-island.github.io/main/res/logos/tairitsu.webp" width="120" /></div>
+<p align="center"><img src="https://raw.githubusercontent.com/celestia-island/celestia-island.github.io/main/res/logos/tairitsu.webp" alt="Tairitsu" width="180"/></p>
 <h1 align="center">Tairitsu</h1>
-<div align="center">
- <strong>Full-stack framework powered by the WASM Component Model</strong>
-</div>
+<div align="center"><strong>One runtime, frontend to backend</strong></div>
 
 <br />
 
@@ -19,9 +17,11 @@
   </a>
 </div>
 
+**English** · [简体中文](docs/zh-Hans/README.md) · [繁體中文](docs/zh-Hant/README.md) · [日本語](docs/ja/README.md) · [한국어](docs/ko/README.md) · [Français](docs/fr/README.md) · [Español](docs/es/README.md) · [Русский](docs/ru/README.md) · [العربية](docs/ar/README.md)
+
 <div align="center">
   <h3>
-    <a href="#quick-start">Quick Start</a>
+    <a href="#quick-start">Quick start</a>
     <span> | </span>
     <a href="docs/en/system/overview.md">Architecture</a>
     <span> | </span>
@@ -60,7 +60,7 @@ Tairitsu unifies two worlds that are typically separate:
 - **MCP server**: AI agent integration via Model Context Protocol (browser tools come from shirabe; the packager bridge adds terminal/vtty tools)
 - **Desktop packaging**: Bundle as native app (Wry/Tao)
 
-## Quick Start
+## Quick start
 
 ### Prerequisites
 
@@ -134,9 +134,10 @@ Same component, two execution paths:
 - [Migration Guide](docs/en/guides/migration.md)
 - Multilingual docs under `docs/` (en, zh-Hans, zh-Hant, ja, ko, es, fr, ru, ar)
 
+## The name
+
+"Tairitsu" (対立) means "conflict" or "opposition" in Japanese, from the rhythm game [Arcaea](https://arcaea.lowiro.com/).
+
 ## License
 
 Licensed under the [Synthetic Source License (SySL), Version 1.0](./LICENSE).
-## Name
-
-"Tairitsu" (対立) means "conflict" or "opposition" in Japanese, from the rhythm game [Arcaea](https://arcaea.lowiro.com/).
