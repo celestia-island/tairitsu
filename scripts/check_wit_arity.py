@@ -321,11 +321,22 @@ def function_arities(iface: str, body: str) -> tuple[dict[str, int], list[str]]:
         name = match.group(1)
         key = f"{iface}.{name}"
         cursor = match.end()
-        while cursor < len(body) and body[cursor] in " \t":
+        # ANY whitespace, newlines included: 'func' and its '(' may sit on different lines,
+        # and skipping only spaces and tabs read that as "no parameter list" and reported
+        # ZERO parameters — a fail-OPEN on the one side of this gate that is supposed to
+        # refuse rather than guess.
+        while cursor < len(body) and body[cursor].isspace():
             cursor += 1
-        # 'f: func;' declares a function with no parameters; WIT allows it.
-        if cursor >= len(body) or body[cursor] != "(":
+        # 'f: func;' declares a function with no parameters; WIT allows it, and a `;` is the
+        # only shape that genuinely means zero. Anything else that is not '(' is refused.
+        if cursor < len(body) and body[cursor] == ";":
             arities[name] = 0
+            continue
+        if cursor >= len(body) or body[cursor] != "(":
+            problems.append(
+                f"{key}: `func` is followed by {body[cursor:cursor + 20]!r}, which is neither "
+                "a parameter list nor `;`; failing closed instead of reporting zero parameters"
+            )
             continue
         try:
             arities[name] = count_parameters(body, cursor)
@@ -1022,7 +1033,12 @@ SELFTEST_SHAPES: tuple[tuple[str, str, int], ...] = (
         2,
     ),
     ("a record-typed parameter", "    f: func(entry: mutation-entry, other: u64);", 2),
-    ("an empty parameter list", "    f: func();", 0),
+    (
+        "a parameter list on the next line",
+        "    f: func(\n        a: u64,\n        b: string\n    );",
+        2,
+    ),
+    ("a bare func, which is the ONLY zero-parameter shape", "    f: func;", 0),
     ("a bare func with no parameter list", "    f: func;", 0),
     ("a generic type holding a comma", "    f: func(pair: tuple<u64, string>, flag: bool);", 2),
     ("an option of a record", "    f: func(options: option<mutation-entry>);", 1),
@@ -1048,6 +1064,7 @@ SELFTEST_REFUSALS: tuple[tuple[str, str], ...] = (
     ("a brace inside a parameter list", "    f: func(a: u64, b: record { x: u64 });"),
     ("an unmatched type close", "    f: func(a: u64 >, b: u64);"),
     ("a parameter list that never closes", "    f: func(a: u64, b: u64;"),
+    ("a func followed by neither a list nor a semicolon", "    f: func oops;"),
 )
 
 
