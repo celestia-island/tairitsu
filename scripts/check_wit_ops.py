@@ -458,6 +458,27 @@ def module_exports(module: str) -> set[str]:
     return keys
 
 
+def interface_body_after(text: str, start: int) -> str | None:
+    """The text of an interface body, by BALANCED braces, or None when it never closes.
+
+    `start` is where the body begins (just past `interface <name> {`). A nesting counter
+    replaces the old first-newline-brace search, which stopped at whatever `}` happened to
+    start a line — inside a comment, or inside a nested record.
+    """
+    depth = 1
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index]
+        index += 1
+    return None
+
+
 @lru_cache(maxsize=1)
 def world_declarations() -> dict[str, list[str]]:
     """Every `interface → declared funcs` pair in the composed WIT.
@@ -472,12 +493,40 @@ def world_declarations() -> dict[str, list[str]]:
     """
     declarations: dict[str, list[str]] = {}
     for path in sorted(WIT_COMPOSED.glob("*.wit")):
-        text = path.read_text(encoding="utf-8", errors="replace")
+        # COMMENTS ARE STRIPPED FIRST, and the interface body is found by BALANCED braces.
+        # The boundary used to be `body.find("\n}")` — the first newline-brace, whatever it
+        # belonged to. A block comment at column 0 holding a closing brace
+        #
+        #     /*
+        #     }
+        #     */
+        #
+        # therefore ended the body early and every func after it disappeared from this scan
+        # SILENTLY: no floor and no count can notice, because this gate's verdict is 'these
+        # funcs exist'. `check_wit_arity.py` truncated at its own byte, so a shape that moved
+        # BOTH parsers also hid the func from the cross-check between them.
+        text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
         for match in WIT_INTERFACE_RE.finditer(text):
-            body = text[match.end():]
-            declarations.setdefault(
-                match.group(1), WIT_FUNC_RE.findall(body[: body.find("\n}")])
-            )
+            name = match.group(1)
+            line = text.count("\n", 0, match.start()) + 1
+            body = interface_body_after(text, match.end())
+            if body is None:
+                # Fail closed: an interface this reader cannot delimit is a finding, never an
+                # empty declaration list that reads as 'no ops here'.
+                raise SystemExit(
+                    f"error: {path.name}:{line}: could not find the end of interface "
+                    f"{name!r}; the composed WIT is not balanced"
+                )
+            if name in declarations:
+                # A DUPLICATE declaration is refused, never first-wins. `setdefault` kept
+                # whichever block came first, so a later block restating an op with a
+                # different arity was invisible: both this reader and check_wit_arity.py
+                # saw the same stale first block, agreed, and every gate stayed green.
+                raise SystemExit(
+                    f"error: {path.name}:{line}: interface {name!r} is declared twice; a "
+                    "duplicate declaration has two readings and no way to pick one"
+                )
+            declarations[name] = WIT_FUNC_RE.findall(body)
     return declarations
 
 
