@@ -9,15 +9,53 @@ installGlobalDelegates();
 // Re-entrancy guard: track which (element, eventType) pairs are currently being dispatched
 // to WASM to prevent infinite recursion when a handler triggers the same event type.
 
+/**
+ * Report a failed `result<_, string>` import the way jco 1.42 reads one.
+ *
+ * The two ops below are declared as results in `_handwritten.wit`
+ * (`add-event-listener: func(…) -> result<u64, string>` and
+ * `remove-event-listener: func(…) -> result<_, string>`). jco lowers an
+ * import's result from two places, and this is the contract a runtime adapter
+ * has to keep:
+ *
+ *   ret = typeof hostRet == "object" && hostRet && (hostRet.tag === "ok" || hostRet.tag === "err")
+ *     ? hostRet                                   // explicit `{tag: "ok"|"err", val}`
+ *     : { tag: "ok", val: hostRet };              // the RETURN VALUE is the ok payload
+ *
+ * and, on `case "ok"`, `val` is converted with `toUint64(...)` = `BigInt(...)` for a
+ * `result<u64, _>`. So a host failure signalled by RETURNING its message is not an
+ * error at all to jco — it is an ok payload, and `BigInt("Error adding event
+ * listener: …")` throws `Cannot convert Error adding event listener: … to a
+ * BigInt` from inside the trap.
+ *
+ * The error direction is a THROW, and jco's `getErrorPayload` decides what the
+ * guest sees:
+ *
+ *   if (error && hasOwnProperty.call(error, "payload")) return error.payload;
+ *   if (error instanceof Error) throw error;   // a bare Error is a trap, not an err
+ *   return error;
+ *
+ * hence the `payload` own property below (plus the `Error` itself, so the host
+ * console still shows a stack). A bare `throw new Error(message)` would have
+ * turned a recoverable guest error into a component trap — the other half of
+ * what this helper is for.
+ */
+function resultError(message: string, cause: unknown): Error {
+  const payload = `${message}: ${cause}`;
+  const error = new Error(payload);
+  (error as Error & { payload: string }).payload = payload;
+  return error;
+}
+
 export const eventTarget_exports = {
   /**
-   * Add an event listener to an element.
+   * Add an event listener to an element. `result<u64, string>`.
    * @param target Handle to the element
    * @param eventType Event type (e.g., "click", "input")
    * @param useCapture Whether to use capture phase
-   * @returns Handle to the listener or error message
+   * @returns Handle to the listener; a failure throws (see `resultError`)
    */
-  addEventListener(target: bigint, eventType: string, useCapture: boolean): bigint | string {
+  addEventListener(target: bigint, eventType: string, useCapture: boolean): bigint {
     try {
       const element = globalThis.__lookupElement(target);
 
@@ -133,7 +171,15 @@ export const eventTarget_exports = {
 
       // Store the listener for later reference
       const handle = (globalThis as any).__nextListenerHandle++ as unknown as bigint; // ts-escape-ok: retires with L40
-      (globalThis as any).__listenerHandles.set(handle, { element, type: eventType, listener }); // ts-escape-ok: retires with L40
+      // The capture flag rides along: `remove-event-listener` is WIT-2-parameter
+      // and does not carry it, but the DOM matches listeners on (type, fn, capture),
+      // so a capture listener could never be detached without it.
+      (globalThis as any).__listenerHandles.set(handle, { // ts-escape-ok: retires with L40
+        element,
+        type: eventType,
+        listener,
+        capture: useCapture,
+      });
 
       // Maintain a reverse index for O(1) listener lookup by element+type
       if (!(globalThis as any).__listenerByElement) { // ts-escape-ok: retires with L40
@@ -148,32 +194,53 @@ export const eventTarget_exports = {
 
       return handle;
     } catch (error) {
-      return `Error adding event listener: ${error}`;
+      throw resultError("Error adding event listener", error);
     }
   },
 
   /**
-   * Remove an event listener from an element.
+   * Remove an event listener from an element. `result<_, string>`: an ok value
+   * is `undefined`, a failure throws (see `resultError`).
+   *
+   * `_handwritten.wit` declares TWO parameters —
+   * `remove-event-listener: func(target: u64, listener-id: u64)` — and jco calls
+   * it with exactly those two. This used to declare
+   * `(target, eventType, listenerHandle)`: `listenerHandle` was always
+   * `undefined`, the match below never found anything, and the call reported
+   * **ok** while nothing was detached — a silent no-op dressed as success. The
+   * event type and the handler are the host's own bookkeeping in
+   * `__listenerHandles`, so they are read back from the id, not passed.
+   *
+   * A missing / foreign listener id is an `err`, not an ok: the guest asked for
+   * a detachment that did not happen.
    * @param target Handle to the element
-   * @param eventType Event type
-   * @param listenerHandle Handle to the listener
+   * @param listenerId Handle to the listener, as returned by `addEventListener`
    */
-  removeEventListener(target: bigint, eventType: string, listenerHandle: bigint): void {
+  removeEventListener(target: bigint, listenerId: bigint): void {
     try {
       const element = globalThis.__lookupElement(target);
-      const listenerInfo = globalThis.__listenerHandles.get(listenerHandle);
-
-      if (listenerInfo && listenerInfo.element === element && listenerInfo.type === eventType) {
-        element.removeEventListener(eventType, listenerInfo.listener);
-        (globalThis as any).__listenerHandles.delete(listenerHandle); // ts-escape-ok: retires with L40
-        const byType = (globalThis as any).__listenerByElement?.get(element); // ts-escape-ok: retires with L40
-        if (byType && byType.get(eventType) === listenerHandle) {
-          byType.delete(eventType);
-          if (byType.size === 0) (globalThis as any).__listenerByElement.delete(element); // ts-escape-ok: retires with L40
-        }
+      const listenerInfo = globalThis.__listenerHandles.get(listenerId);
+      if (!listenerInfo) {
+        throw new Error("listener " + listenerId + " is not tracked by this host");
+      }
+      if (listenerInfo.element !== element) {
+        throw new Error(
+          "listener " + listenerId + " was not registered on this element",
+        );
+      }
+      element.removeEventListener(
+        listenerInfo.type,
+        listenerInfo.listener,
+        listenerInfo.capture,
+      );
+      globalThis.__listenerHandles.delete(listenerId);
+      const byType = (globalThis as any).__listenerByElement?.get(element); // ts-escape-ok: retires with L40
+      if (byType && byType.get(listenerInfo.type) === listenerId) {
+        byType.delete(listenerInfo.type);
+        if (byType.size === 0) (globalThis as any).__listenerByElement.delete(element); // ts-escape-ok: retires with L40
       }
     } catch (error) {
-      console.error(`Error removing event listener: ${error}`);
+      throw resultError("Error removing event listener", error);
     }
   },
   preventDefault(event: bigint): void {
