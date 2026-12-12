@@ -9,9 +9,14 @@ reason is structural: the writer is the thing under test, so it can write whatev
 wants to see - a control that asserts nothing could push the expected method names onto the
 list (measured). No amount of extra checks inside the file fixes that.
 
-The one thing the file cannot forge is what the DRIVER observes from outside: whether a
-control goes red when its mutation is removed. That is what this script measures, and it needs
-no cooperation from the file beyond a hook the file already needs anyway.
+What the driver observes - and the file cannot fabricate - is the runner verdict on the
+UNMUTATED tree: every listed control must pass there, and a control that stopped doing work
+still has to be a real control. The suppressed-run verdict is a different matter: the
+suppression switch is a boolean the file reads, so a control carrying an explicit
+`if (SUPPRESS_MUTATIONS) assert.fail(...)` line passes both arms (measured). What this pin
+buys is that a control which does NOT contain such a line cannot be silently gutted; the
+forgery that remains is an explicit, diff-visible statement in a control body, which is code
+review work rather than a pin work.
 
 WHAT IS RUN, PER CONTROL
 =========================
@@ -34,6 +39,10 @@ WHAT THIS CANNOT SEE (stated, not papered over)
     this arm. The argument-level pin is the control itself: it fails on its own verdict.
   * controls with NO mutation (`None` in the manifest): they assert static properties and are
     pinned only by passing. There are few, and they are listed rather than hidden.
+  * a control that deliberately reds when the suppression switch is set: it passes both arms,
+    because the switch is a value the control file reads. Such a line is an explicit,
+    diff-visible statement rather than a silent hole - a control WITHOUT that line cannot be
+    gutted unnoticed, and that is the guarantee this pin provides.
 
 Usage:
     python3 scripts/check_wit_arity_inventory.py --check   # observe every control
