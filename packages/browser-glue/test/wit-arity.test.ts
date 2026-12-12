@@ -38,22 +38,13 @@ import { fileURLToPath } from "node:url";
 
 
 // ---------------------------------------------------------------------------
-// Runtime instrumentation: the size of this file's evidence, measured by running it.
+// Runtime instrumentation: what this file EXECUTED, written to a sidecar.
 // ---------------------------------------------------------------------------
 //
-// An inventory pin cannot be derived from this file's TEXT: measured bypasses put a whole
-// control's body inside a column-0 /* … */ block, or inside a multi-line template literal,
-// where every line still looks like code to a line-oriented scan while nothing executes.
-// Counting at RUNTIME is not fooled by either: text is not an execution.
-//
-// Two facts are produced here and consumed by scripts/check_wit_arity_inventory.py:
-//   * the set of controls that actually PASSED — read from the TAP report of this file;
-//   * how many assertions actually RAN — this counter, written to the sidecar file the
-//     inventory script names in TAIRITSU_ARITY_ASSERT_LOG.
-//
-// The wrapper is deliberately dumb: it increments and calls through. It cannot change a
-// verdict, and it does not know which control is running — the per-control evidence is the
-// TAP name, which the runner reports only for a test that ran.
+// Wraps node:assert's functions to count calls, and writes the total to the file named
+// by TAIRITSU_ARITY_ASSERT_LOG. scripts/check_wit_arity_inventory.py reads that file and
+// holds the expected value. The wrapper increments and calls through, so it does not
+// change a verdict and needs no knowledge of which control is running.
 let ASSERTIONS_EXECUTED = 0;
 for (const [name, value] of Object.entries(assert)) {
   if (typeof value !== "function") continue;
