@@ -42,9 +42,9 @@ import { fileURLToPath } from "node:url";
 // ---------------------------------------------------------------------------
 //
 // Wraps node:assert's functions to count calls, and writes the total to the file named
-// by TAIRITSU_ARITY_ASSERT_LOG. scripts/check_wit_arity_inventory.py reads that file and
-// holds the expected value. The wrapper increments and calls through, so it does not
-// change a verdict and needs no knowledge of which control is running.
+// by TAIRITSU_ARITY_ASSERT_LOG; scripts/check_wit_arity_inventory.py reads that file.
+// The wrapper increments and calls through. It takes no control name, so it cannot
+// report which control is running - the TAP name is the runner's answer to that.
 let ASSERTIONS_EXECUTED = 0;
 for (const [name, value] of Object.entries(assert)) {
   if (typeof value !== "function") continue;
