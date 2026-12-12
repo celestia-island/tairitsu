@@ -73,7 +73,9 @@ WHAT THIS GATE DOES NOT DO
 Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
     python3 scripts/check_wit_arity.py --selftest  # the WIT parameter counter, on shapes
-    python3 scripts/check_wit_arity.py --list      # every compared pair, for diffing
+    python3 scripts/check_wit_arity.py --list            # every DECLARED op (589 today)
+    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 309)
+    python3 scripts/check_wit_arity.py --audit           # every file read, and its phase
 """
 
 from __future__ import annotations
@@ -379,16 +381,54 @@ def read_world() -> World:
 READS: list[tuple[str, str]] = []
 # Set only by a COMPLETED selftest run; `--check` requires it (see selftest()).
 SELFTEST_TOKEN: tuple[int, int, int] | None = None
-PHASE = "measure"
+MEASURE_PHASE = "measure"
 WIRING_PHASE = "wiring"
 # The wiring table, and the only source file this gate is allowed to open.
 DECLARED_SOURCE_READ = "registry.ts"
 _SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".mjs", ".cjs")
 _WRITE_MODES = frozenset("wax+")
+# The one function whose job is resolving the wiring table. A read is allowed to touch
+# source only while it is ON THE STACK; that is what makes the phase a measurement instead
+# of a label somebody can relabel.
+_WIRING_READER = "wired_interfaces"
 
 
-def _record(path: object, mode: str) -> None:
-    """Note a READ of `path` in the current phase, ignoring pseudo-files and writes."""
+def _measured_phase() -> str:
+    """Which phase this read is ACTUALLY happening in, read from the live call stack.
+
+    A module-global phase that `_record` consults is self-reported: relabelling the
+    measurement call site as WIRING makes every read during it legitimate, and nothing in
+    the gate could tell the difference (measured on the previous revision — `--check` stayed
+    green). So the phase is not consulted from a variable at all: a read is attributed to
+    the wiring phase only when `check_wit_ops.wired_interfaces` is on the stack, which is
+    the function whose entire job is turning the registry into a name-to-module map.
+
+    Consequences, both deliberate:
+      * relabelling anything changes no verdict, because there is no label to relabel;
+      * a source read that is NOT inside that function is attributed to measurement no matter
+        how the surrounding code is written — including a read of registry.ts itself.
+    """
+    frame = sys._getframe(1)
+    while frame is not None:
+        if (
+            frame.f_code.co_name == _WIRING_READER
+            and frame.f_globals.get("__name__") == check_wit_ops.__name__
+        ):
+            return WIRING_PHASE
+        frame = frame.f_back
+    return MEASURE_PHASE
+
+
+def _record(path: object, mode: str, phase: str | None = None) -> None:
+    """Note a READ of `path`, ignoring pseudo-files and writes.
+
+    `phase` is a PARAMETER whose default is the measured phase — not a module global any
+    caller can set. That distinction is the whole guard: a global phase is self-reported, so
+    relabelling the measurement call site as the wiring phase would make every read during it
+    legitimate and nothing in the gate could tell (measured on the previous revision:
+    `--check` stayed green). The default derives the phase from the LIVE CALL STACK instead,
+    so there is no label to relabel.
+    """
     if any(flag in mode for flag in _WRITE_MODES) and "r" not in mode:
         return  # a write is not a read; the probe file is written, never trusted
     try:
@@ -403,9 +443,9 @@ def _record(path: object, mode: str) -> None:
         resolved = os.path.abspath(text)
     except (OSError, ValueError):
         return
-    entry = (resolved, PHASE)
-    if entry not in READS:
-        READS.append(entry)
+    # Appended UNCONDITIONALLY: the count of reads is part of the claim ('exactly once'), so
+    # collapsing duplicates would hide a second read of the same file in the same phase.
+    READS.append((resolved, phase if phase is not None else _measured_phase()))
 
 
 def _install_read_audit() -> None:
@@ -414,31 +454,20 @@ def _install_read_audit() -> None:
     The wrappers are thin pass-throughs: nothing about the read changes, so this cannot
     affect a verdict — it only makes the claim falsifiable.
     """
-    real_open, real_io_open = builtins.open, io.open
-    real_read_text, real_read_bytes = Path.read_text, Path.read_bytes
-
-    def open_hook(file, mode="r", *args, **kwargs):
-        if isinstance(mode, str):
-            _record(file, mode)
-        return real_open(file, mode, *args, **kwargs)
+    # ONE hook, on the primitive everything funnels through. Measured: `builtins.open is
+    # io.open`, and `Path.read_text` / `Path.read_bytes` both delegate to it — so hooking all
+    # four recorded a single logical read TWICE (the count is part of the claim here: 'exactly
+    # once'), and the duplicate looked like a second read. Hooking the primitive keeps one
+    # record per open, which is what the occurrences are counted for.
+    real_io_open = io.open
 
     def io_open_hook(file, mode="r", *args, **kwargs):
         if isinstance(mode, str):
             _record(file, mode)
         return real_io_open(file, mode, *args, **kwargs)
 
-    def read_text_hook(self, *args, **kwargs):
-        _record(self, "r")
-        return real_read_text(self, *args, **kwargs)
-
-    def read_bytes_hook(self, *args, **kwargs):
-        _record(self, "rb")
-        return real_read_bytes(self, *args, **kwargs)
-
-    builtins.open = open_hook
+    builtins.open = io_open_hook
     io.open = io_open_hook
-    Path.read_text = read_text_hook
-    Path.read_bytes = read_bytes_hook
 
 
 def source_reads() -> list[str]:
@@ -450,6 +479,10 @@ def source_reads() -> list[str]:
     second read of the wiring table, the same file read while measuring — is a finding.
     """
     problems: list[str] = []
+    # Occurrences, not distinct (path, phase) pairs: `_record` appends one entry per READ, so
+    # a second read of the wiring table inside the SAME phase is visible. Deduplicating by
+    # the pair would have hidden exactly that (an earlier version did), which would make the
+    # 'exactly once' wording below a promise the code does not keep.
     seen_declared = 0
     for path, phase in READS:
         if not path.lower().endswith(_SOURCE_SUFFIXES):
@@ -688,15 +721,14 @@ def _resolve_export(export_name: str, op: str, exports: dict[str, int | None]) -
 
 
 def findings() -> tuple[list[Finding], Summary]:
-    global PHASE
-    # Reading the wiring table is the one source read this gate declares (see
-    # DECLARED_SOURCE_READ): it answers "which module implements this interface" and
-    # carries no parameter count, and the audit records it under its own phase so a second
-    # read — or the same read during measurement — is still a finding.
+    # The one source read this gate allows is the wiring table, resolved by
+    # check_wit_ops.wired_interfaces(). Its phase is MEASURED: `_record` walks the live call
+    # stack and attributes a read to the wiring phase only when that function is on it, so
+    # no variable here can relabel a read. A second read, or a read of anything else, is a
+    # finding regardless of how the surrounding code is written.
     results: list[Finding] = []
     # The WIT is read FIRST: its findings are richer than the wiring reader's (it names a
     # duplicate interface with BOTH line numbers), and a wiring refusal must not hide them.
-    PHASE = "measure"
     world = read_world()
     for problem in world.problems:
         results.append(Finding("wit-unparseable", "world", problem))
@@ -716,7 +748,6 @@ def findings() -> tuple[list[Finding], Summary]:
             wiring_failed=True,
         )
 
-    PHASE = WIRING_PHASE
     # The reused wiring reader exits rather than guess on a shape it refuses (it now
     # refuses a duplicate interface instead of taking the first). That is a finding, not a
     # crash: losing the process to a SystemExit would hide every other reading below.
@@ -735,7 +766,6 @@ def findings() -> tuple[list[Finding], Summary]:
             in_force=0,
             wiring_failed=True,
         )
-    PHASE = "measure"
     implementations = implementation_arities(REGISTRY)
     allowances = arity_allowances()
 

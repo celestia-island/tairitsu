@@ -33,11 +33,18 @@
 #   extra third parameter (`callback-id`) those declarations have no slot for. The extra
 #   parameter is therefore NEVER BOUND — jco passes two arguments, so `callbackId` is
 #   `undefined` at every call — and the adapters return `undefined` rather than a
-#   `result`, so the guest gets no value of the declared type either. Both ops have zero
-#   callers in this tree. This row RECORDS an existing defect; it is not a design where
-#   the extra parameter means something. Fixing it (returning a real `result`, or moving
-#   the callback onto a declared parameter) is a runtime change and is out of scope for
-#   a gate-only PR.
+#   `result`, so the guest gets no value of the declared type either. This row RECORDS an
+#   existing defect; it is not a design where the extra parameter means something. Fixing
+#   it (returning a real `result`, or moving the callback onto a declared parameter) is a
+#   runtime change and is out of scope for a gate-only PR.
+#
+#   CAVEAT on "zero callers": that is measured on the JS side of this tree. Both ops are
+#   reached through the `FileOps` trait (`packages/vdom/src/platform/file.rs`), which has a
+#   `WitPlatform` implementation — so a future vdom/DOM-side caller would make the
+#   "unreachable" part of this reason stale WITHOUT touching this file. The count and the
+#   direction stay correct either way (an extra declared parameter is still unbound); only
+#   the callers claim would be out of date, and this caveat is here so a reader does not
+#   read the reason as a promise about the whole tree.
 document.create-element	impl-lt-wit	the WIT's trailing `options` is never read; the adapter omits the last declared parameter, which the guest cannot observe
 platform-helpers.file-reader-sync-read-as-text	impl-gt-wit	the extra `callback-id` is never bound (jco passes 2 args, so it is always undefined) and the adapter returns no `result`; zero callers, recorded not designed
 platform-helpers.file-reader-sync-read-as-array-buffer	impl-gt-wit	the extra `callback-id` is never bound (jco passes 1 arg, so it is always undefined) and the adapter returns no `result`; zero callers, recorded not designed

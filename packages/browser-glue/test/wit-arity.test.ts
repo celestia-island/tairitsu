@@ -43,6 +43,8 @@ const GATE = join(REPO, "scripts", "check_wit_arity.py");
 const OPS_GATE = join(REPO, "scripts", "check_wit_ops.py");
 const RUNTIME_DIR = join(PKG, "src", "runtime");
 const WIT_DIR = join(REPO, "packages", "browser-worlds", "wit", "composed");
+const WIT_MIRROR_DIR = join(REPO, "packages", "web", "wit", "composed");
+const EMITTER = join(PKG, "scripts", "emit-glue-esm.ts");
 const ALLOW = join(PKG, "wit-arity-allow.tsv");
 
 /** Run a python script and return its exit code plus everything it printed. */
@@ -60,16 +62,21 @@ function runPython(args, options = {}) {
 }
 
 /**
- * Run the gate against a throwaway copy of the tree with one edit applied.
+ * Build the throwaway fixture tree the gate is run against, then hand it to `body`.
  *
- * The fixture carries exactly what the gate reads: the two scripts (the arity gate imports
+ * The fixture carries exactly what BOTH gates read: the two scripts (the arity gate imports
  * the ops gate for its registry reader — copying it proves that reuse resolves through the
  * fixture and that no path is hard-coded to the real checkout), the whole runtime source
  * tree (the introspection imports the registry, which imports every module), the composed
- * WIT and the allowance file. The composed WIT MIRROR is not needed: this gate reads the
- * single source, and mirror byte-equality is check_wit_ops.py's finding.
+ * WIT in both copies (the ops gate cross-checks the mirror byte-for-byte, so a one-copy
+ * fixture would trip that check instead of the mutation), and every allowance file.
+ *
+ * Running the OPS gate through the same fixture is what makes the `check_wit_ops.py`
+ * boundary change this PR carries testable: without it, the only thing pinning that
+ * file's new interface-body reader would be the arity gate's `declaration-disagreement`,
+ * which fires for a different reason.
  */
-function runGateAgainst(mutate) {
+function withFixture(body) {
   const root = mkdtempSync(join(tmpdir(), "tairitsu-arity-gate-"));
   try {
     const copy = (from, to) => {
@@ -81,18 +88,48 @@ function runGateAgainst(mutate) {
     cpSync(RUNTIME_DIR, join(root, "packages", "browser-glue", "src", "runtime"), {
       recursive: true,
     });
-    const witCopy = join(root, "packages", "browser-worlds", "wit", "composed");
-    mkdirSync(witCopy, { recursive: true });
-    for (const file of readdirSync(WIT_DIR)) {
-      if (file.endsWith(".wit")) copy(join(WIT_DIR, file), join(witCopy, file));
+    copy(EMITTER, join(root, "packages", "browser-glue", "scripts", "emit-glue-esm.ts"));
+    // Both composed copies: the ops gate reads declarations from the single source and
+    // cross-checks the mirror byte-for-byte.
+    for (const [source, relative] of [
+      [WIT_DIR, ["browser-worlds", "wit", "composed"]],
+      [WIT_MIRROR_DIR, ["web", "wit", "composed"]],
+    ]) {
+      const target = join(root, "packages", ...relative);
+      mkdirSync(target, { recursive: true });
+      for (const file of readdirSync(source)) {
+        if (file.endsWith(".wit")) copy(join(source, file), join(target, file));
+      }
     }
-    copy(ALLOW, join(root, "packages", "browser-glue", "wit-arity-allow.tsv"));
+    for (const file of [
+      "wit-arity-allow.tsv",
+      "wit-op-allow.tsv",
+      "wit-interface-allow.tsv",
+      "wit-callback-allow.tsv",
+    ]) {
+      copy(join(PKG, file), join(root, "packages", "browser-glue", file));
+    }
 
-    mutate(root);
-    return runPython([join(root, "scripts", "check_wit_arity.py"), "--check"], { cwd: root });
+    return body(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+/** Run the ARITY gate against a fixture with one edit applied. */
+function runGateAgainst(mutate) {
+  return withFixture((root) => {
+    mutate(root);
+    return runPython([join(root, "scripts", "check_wit_arity.py"), "--check"], { cwd: root });
+  });
+}
+
+/** Run the OPS gate against a fixture with one edit applied. */
+function runOpsGateAgainst(mutate) {
+  return withFixture((root) => {
+    mutate(root);
+    return runPython([join(root, "scripts", "check_wit_ops.py"), "--check"], { cwd: root });
+  });
 }
 
 /** Replace one occurrence of a needle, asserting the fixture actually found it. */
@@ -105,6 +142,20 @@ function patch(path, needle, replacement) {
 }
 
 const fixture = (root, ...rest) => join(root, "packages", ...rest);
+
+/**
+ * Patch a composed WIT file in BOTH copies the ops gate reads.
+ *
+ * The ops gate cross-checks the mirror byte-for-byte, so editing only the single source
+ * would make it red for DRIFT — a different finding from the one the test is about. Both
+ * copies move together here so the only thing the assertion can observe is the behaviour
+ * under test.
+ */
+function patchBothWitCopies(root, name, needle, replacement) {
+  for (const dir of ["browser-worlds", "web"]) {
+    patch(join(root, "packages", dir, "wit", "composed", name), needle, replacement);
+  }
+}
 const runtimeFile = (root, name) => fixture(root, "browser-glue", "src", "runtime", name);
 const allowFile = (root) => fixture(root, "browser-glue", "wit-arity-allow.tsv");
 const witFile = (root, name) => fixture(root, "browser-worlds", "wit", "composed", name);
@@ -679,4 +730,240 @@ test("check_wit_arity.py: a column-0 brace comment keeps the func after it in th
     );
   });
   assert.match(out, /590 declared ops/, "the func after the comment must be counted; got: " + out);
+});
+
+test("check_wit_arity.py: disabling the comment stripper turns --check RED via its own shapes", () => {
+  // The stripper is load-bearing: with it removed, a column-0 block comment holding a closing
+  // brace truncates an interface body and the func after it disappears. The self-test carries
+  // two shapes for exactly that, so breaking the stripper must be caught by the GATE's own
+  // oracle rather than by a downstream count moving.
+  // MUT: stripper-disabled
+  const { rc, out } = runGateAgainst((root) => {
+    patch(
+      gateFile(root),
+      "    return check_wit_ops.strip_comments(text)",
+      "    return text  # MUTATED: comments are no longer stripped",
+    );
+  });
+  assert.equal(rc, 1, "a disabled stripper must fail the gate");
+  assert.match(
+    out,
+    /selftest FAILED \(2 of the captured shapes disagree\):/,
+    "the self-test must be what catches it; got: " + out,
+  );
+  assert.match(
+    out,
+    /a column-0 comment holding a closing brace: the body reader found \('before',\), wanted \('after', 'before'\)/,
+    "the named shape must be the column-0 brace case; got: " + out,
+  );
+  assert.match(out, /the parameter counter no longer matches its shapes/, "got: " + out);
+});
+
+test("check_wit_ops.py: its OWN reader refuses a duplicate block, and the refusal is the pin", () => {
+  // This PR changed check_wit_ops.py, so that FILE needs its own control. The arity test
+  // above asserts the arity gate's message; this one drives the ops gate directly and then
+  // reverts ONLY the duplicate check, to prove the assertion is pinned to that branch rather
+  // than to any nearby refusal.
+  // MUT: ops-gate-duplicate-first-wins
+  const duplicate = (root) => {
+    const path = witFile(root, "_handwritten.wit");
+    const source = readFileSync(path, "utf8");
+    const start = source.indexOf("interface event-target {");
+    assert.notEqual(start, -1, "the fixture must find the event-target block");
+    const end = source.indexOf("\n}", start) + 2;
+    writeFileSync(path, source + "\n" + source.slice(start, end) + "\n");
+  };
+  const baseline = runOpsGateAgainst(() => {});
+  assert.equal(baseline.rc, 0, "the unmutated fixture must pass the ops gate; got: " + baseline.out);
+  assert.match(baseline.out, /WIT host surface ops OK/);
+
+  const { rc, out } = runOpsGateAgainst(duplicate);
+  assert.equal(rc, 1, "the ops gate must refuse a duplicate interface");
+  assert.match(
+    out,
+    /_handwritten\.wit:\d+: interface 'event-target' is declared twice; a duplicate declaration has two readings and no way to pick one/,
+    "the OPS gate's own message (file:line) must be the one that fires; got: " + out,
+  );
+
+  // The discriminating half: restore first-wins (setdefault) and the same duplicate must
+  // read GREEN. Measured rc=0 with `declared twice` absent — that is what proves the test
+  // pins THIS branch instead of any refusal that happens to be nearby.
+  const firstWins = (root) => {
+    duplicate(root);
+    patch(
+      join(root, "scripts", "check_wit_ops.py"),
+      "            if name in declarations:",
+      "            if False:",
+    );
+    patch(
+      join(root, "scripts", "check_wit_ops.py"),
+      [
+        "                    f\"error: {path.name}:{line}: interface {name!r} is declared twice; a \"",
+        "                    \"duplicate declaration has two readings and no way to pick one\"",
+        "                )",
+        "            declarations[name] = WIT_FUNC_RE.findall(body)",
+      ].join(String.fromCharCode(10)),
+      "                pass",
+    );
+  };
+  const reverted = runOpsGateAgainst(firstWins);
+  assert.doesNotMatch(
+    reverted.out,
+    /declared twice/,
+    "first-wins must not report the duplicate, or this test proves nothing; got: " + reverted.out,
+  );
+});
+
+test("column-0 brace comment hiding an UNIMPLEMENTED op: ops gate RED and names it, arity count holds", () => {
+  // The highest-value control in this file: the S2-1 shape end to end, on the two gates.
+  //
+  // Before the boundary fix, a block comment at column 0 holding a closing brace truncated an
+  // interface body, so every func after it vanished from BOTH parsers, they agreed with each
+  // other, and four gates read green while a declared op was uncompared. This drives the
+  // shape with an op nobody implements (the case the declared-count pin cannot see, because
+  // an unimplemented op is normally not compared at all):
+  //   * the OPS gate must go RED and name the op — that is the new boundary earning its keep;
+  //   * the ARITY gate's declared count must NOT drop — the op is still parsed, just not
+  //     compared, which is the correct classification.
+  // MUT: column-0-brace-hides-unimplemented-op
+  const inject = (root) => {
+    // A func with no implementation and no allowance: an honest, previously-visible finding.
+    patch(
+      witFile(root, "_handwritten.wit"),
+      "    remove-event-listener: func(target: u64, listener-id: u64) -> result<_, string>;",
+      "/*\n}\n*/\n    hidden-by-a-comment: func(a: u64, b: u64);\n    remove-event-listener: func(target: u64, listener-id: u64) -> result<_, string>;",
+    );
+  };
+
+  const ops = runOpsGateAgainst(inject);
+  assert.equal(ops.rc, 1, "the ops gate must go RED on an op it can no longer see; got: " + ops.out);
+  assert.match(
+    ops.out,
+    /event-target\.hidden-by-a-comment: declared by WIT for a wired interface, the runtime does not export/,
+    "the ops gate must NAME the hidden op, which is what proves the body reader kept going; got: " + ops.out,
+  );
+
+  const arity = runGateAgainst(inject);
+  assert.match(
+    arity.out,
+    /590 declared ops/,
+    "the arity gate must still PARSE the func after the comment (589 + 1); a 589 here means " +
+      "the body truncated and the op was silently dropped; got: " + arity.out,
+  );
+  assert.match(arity.out, /281 not implemented/, "got: " + arity.out);
+});
+
+test("check_wit_arity.py: the audit phase is MEASURED from the call stack, not relabelable", () => {
+  // The previous revision attributed a read to a phase by consulting a module global. That is
+  // self-reported: setting the measurement point's phase to WIRING made every read during it
+  // legitimate and nothing in the gate could tell the difference (measured: --check stayed
+  // green). The phase now comes from the LIVE call stack, so there is no label to set.
+  //
+  // MUT: audit-phase-relabelled
+  // Relabelling the measurement point must change NOTHING: with no global phase to consult,
+  // writing the wiring phase into a variable is inert.
+  const relabel = (root) => {
+    patch(
+      gateFile(root),
+      "    implementations = implementation_arities(REGISTRY)",
+      "    _relabelled = WIRING_PHASE  # a variable nobody consults\n    implementations = implementation_arities(REGISTRY)",
+    );
+  };
+  const inert = runGateAgainst(relabel);
+  assert.equal(
+    inert.rc,
+    0,
+    "relabelling must be INERT now; got: " + inert.out,
+  );
+  assert.match(inert.out, /WIT arity OK/);
+});
+
+test("check_wit_arity.py: a read at the measurement point is attributed to MEASURE, not wiring", () => {
+  // The attack the guard has to stop: a real read at the measurement point. Even with a
+  // relabel attempt beside it, the read is attributed to MEASURE because the wiring reader is
+  // not on the call stack.
+  // MUT: audit-phase-relabel-plus-read
+  const relabelPlusRead = (root) => {
+    patch(
+      gateFile(root),
+      "    implementations = implementation_arities(REGISTRY)",
+      '    _relabelled = WIRING_PHASE\n' +
+        '    _planted = (GLUE_PKG / "src" / "runtime" / "registry.ts").read_text(encoding="utf-8")\n' +
+        "    del _planted\n" +
+        "    implementations = implementation_arities(REGISTRY)",
+    );
+  };
+  const caught = runGateAgainst(relabelPlusRead);
+  assert.equal(caught.rc, 1, "a real read at the measurement point must fail the gate");
+  assert.match(
+    caught.out,
+    /registry\.ts was read in phase 'measure'/,
+    "the read must be attributed to MEASURE, not to the relabelled wiring phase; got: " + caught.out,
+  );
+  assert.match(
+    caught.out,
+    /occurrence 2/,
+    "a second read of the wiring table is its own finding; got: " + caught.out,
+  );
+});
+
+test("check_wit_arity.py: no module-global phase exists for the audit to consult", () => {
+  // The structural half: the reason relabelling is inert is that there is no global. This
+  // asserts the shape, so a future edit cannot quietly reintroduce one.
+  // MUT: audit-phase-global-reintroduced
+  const source = readFileSync(GATE, "utf8");
+  assert.doesNotMatch(
+    source,
+    /^PHASE\s*=/m,
+    "a module-global PHASE is a self-reported label; the phase must come from _measured_phase()",
+  );
+  assert.match(source, /def _measured_phase\(\) -> str:/, "the measured-phase function must exist");
+  assert.match(
+    source,
+    /frame\.f_code\.co_name == _WIRING_READER/,
+    "the measurement must look at the call stack, not at a variable",
+  );
+});
+
+test("check_wit_arity.py: a SECOND read of the wiring table is caught (occurrences, not a set)", () => {
+  // The audit counted distinct (path, phase) pairs, so a second read of registry.ts in the
+  // SAME wiring phase was invisible — the "exactly once" wording was a promise the code did
+  // not keep. Reads are now appended per occurrence and the count is part of the claim.
+  // MUT: audit-same-phase-duplicate-read
+  const { rc, out } = runGateAgainst((root) => {
+    patch(
+      gateFile(root),
+      "    implementations = implementation_arities(REGISTRY)",
+      '    _second = (GLUE_PKG / "src" / "runtime" / "registry.ts").read_text(encoding="utf-8")\n' +
+        "    del _second\n" +
+        "    implementations = implementation_arities(REGISTRY)",
+    );
+  });
+  assert.equal(rc, 1, "a second read of the wiring table must fail the gate");
+  assert.match(
+    out,
+    /registry\.ts was read in phase 'measure' \(occurrence 2\)/,
+    "the second read must be counted, not collapsed; got: " + out,
+  );
+});
+
+test("check_wit_arity.py: the audit records ONE entry per read (no hook double-counting)", () => {
+  // The audit hooked builtins.open, io.open, Path.read_text and Path.read_bytes. Measured:
+  // builtins.open IS io.open, and Path.read_text delegates to io.open — so every read was
+  // recorded TWICE and the occurrence count doubled, which made "exactly once" unreadable.
+  // MUT: audit-hook-double-counting
+  const audit = runPython([GATE, "--audit"], { cwd: REPO });
+  assert.equal(audit.rc, 0, "--audit must pass; got: " + audit.out);
+  const registryLines = audit.out.split("\n").filter((line) => line.includes("registry.ts"));
+  assert.equal(
+    registryLines.length,
+    1,
+    "the wiring table must appear exactly ONCE in the audit, or a hook is double-counting; got: " + audit.out,
+  );
+  const source = readFileSync(GATE, "utf8");
+  assert.doesNotMatch(
+    source,
+    /Path\.read_text = read_text_hook/,
+    "one hook on the primitive is enough; also wrapping Path.read_text double-counts",
+  );
 });
