@@ -234,8 +234,8 @@ test("MUT:wit-arity-matches-implementation — the implemented arity equals the 
   // jco calls an import with exactly the declared parameter list. `Function.length`
   // is compared here against the WIT's declared parameter count, including
   // trailing optional parameters: an omitted TRAILING argument is legal, an
-  // EXTRA parameter is not. This test is the only arity pin on this tree; the
-  // repository-wide gate does not count parameters.
+  // EXTRA parameter is not. This test is the only arity pin on this tree.
+  // Anchor: MUT:wit-arity-matches-implementation.
   assert.deepEqual(
     [
       ["event-target.add-event-listener", 3, eventTarget_exports.addEventListener.length],
