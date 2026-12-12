@@ -21,6 +21,25 @@ include_scss!("tests/fixtures/facade.scss");
 const FACADE_GENERATION: u32 = tairitsu::dep_tracking_generation!();
 const _: () = assert!(FACADE_GENERATION >= 2);
 
+// `class_names` had zero callers in the whole workspace (rvdoca): it is a
+// public method the generated rustdoc advertises, so its exact output --
+// space-joined, in the order given -- is pinned here.
+//
+// MUT: class_names-contract -- changing the separator or dropping a class
+// reds this.
+#[test]
+fn facade_class_names_joins_in_the_given_order() {
+    assert_eq!(
+        FacadeClasses::class_names(&[FacadeClasses::FacadeChipOn, FacadeClasses::FacadeBtn]),
+        "facade-chip--on facade-btn",
+    );
+    assert_eq!(FacadeClasses::class_names(&[]), "");
+    assert_eq!(
+        FacadeClasses::class_names(FacadeClasses::ALL),
+        "facade-btn facade-chip--on",
+    );
+}
+
 #[test]
 fn facade_enum_carries_the_sheet_classes() {
     assert_eq!(FacadeClasses::FacadeBtn.as_str(), "facade-btn");

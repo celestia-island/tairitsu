@@ -376,15 +376,25 @@ fn generate_enum(
         /// stylesheet.
         ///
         /// Each variant maps 1:1 to a class the compiled CSS carries.
-        /// Use in rsx! `class:` attributes for compile-time safety:
+        /// Use in rsx! `class:` attributes for compile-time safety.
         ///
         /// ```ignore
         /// // Single class via .as_str():
-        /// rsx! { button { class: #enum_name::HiButton.as_str() } }
-        /// // Multiple classes via .classes():
-        /// let c = #enum_name::classes(&[#enum_name::HiButton, #enum_name::HiButtonPrimary]);
-        /// rsx! { div { class: c } }
+        /// let one = MySheet::MyClass.as_str();
+        /// // Multiple classes via .class_names():
+        /// let many = MySheet::class_names(&[MySheet::MyClass, MySheet::Other]);
+        /// // The whole sheet: .ALL (slice) and .COUNT (usize).
+        /// assert_eq!(MySheet::ALL.len(), MySheet::COUNT);
         /// ```
+        ///
+        /// This block is `ignore`d on purpose: cargo's doc lanes (`cargo doc`,
+        /// `cargo test --doc`) cover lib and bin targets only, and every
+        /// `include_scss!` site in the workspace today lives in a test target
+        /// -- a doctest here would never be collected, so it would only look
+        /// like a pin. The methods the example names are pinned where they are
+        /// called instead: `as_str` / `ALL` / `COUNT` by hikari's enum-rollout
+        /// guards and tairitsu's `include_scss_all.rs`, `class_names` by
+        /// tairitsu's `include_scss_facade.rs`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum #enum_name {
             #(#variant_tokens),*
