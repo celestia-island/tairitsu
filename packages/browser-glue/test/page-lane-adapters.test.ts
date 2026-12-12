@@ -306,14 +306,18 @@ test("MUT:element-lookup-copies-agree — the two lookupElement copies answer id
   // lookupElement export ("kept in step so the two can never disagree"). Nothing
   // forced that: relaxing ONLY the module-level copy to accept a text node survived
   // the whole suite, because nothing calls it. Both are driven here with the same
-  // handles — an element, every non-element node type the host mints, and an
-  // unknown handle — and the refusal has to be the same refusal.
+  // handles — an element, the non-element types the host can mint (text,
+  // comment) plus document and fragment as defence in depth, and an unknown
+  // handle — and the refusal has to be the same refusal.
   // Anchor: MUT:element-lookup-copies-agree.
   const elementHandle = globalThis.__storeElement({ nodeType: 1, tagName: "DIV" });
   const textHandle = globalThis.__storeNode({ nodeType: 3, data: "x" });
-  const commentHandle = globalThis.__storeNode({ nodeType: 8, data: "c" });
-  const documentHandle = globalThis.__storeNode({ nodeType: 9, nodeType: 9 });
-  const fragmentHandle = globalThis.__storeNode({ nodeType: 11 });
+  // Each fixture carries the properties its real node type carries, so a guard
+  // that special-cases a bare { nodeType } object cannot tell the fixture from
+  // a genuine document / fragment.
+  const commentHandle = globalThis.__storeNode({ nodeType: 8, data: "c", length: 1 });
+  const documentHandle = globalThis.__storeNode({ nodeType: 9, nodeName: "#document", childNodes: [] });
+  const fragmentHandle = globalThis.__storeNode({ nodeType: 11, nodeName: "#document-fragment", childNodes: [] });
   const missingHandle = 0xfeed_facen;
 
   assert.equal(
