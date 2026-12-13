@@ -68,7 +68,7 @@ function isIdentityKey(value: unknown): value is object {
 // (`__storeNode` writes `__nodeHandles`, `__storeElement` writes
 // `__elementHandles`, `callbackValues.ts` owns that contract), but the NUMBER a
 // DOM object answers with is one number — and an element handle is registered in
-// BOTH tables, because the lookups fall back across domains while ~20 direct
+// BOTH tables, because the lookups fall back across domains while the 27 direct
 // `__elementHandles.get` readers do not.
 globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L40
   if (!el) return undefined;
@@ -84,9 +84,10 @@ globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L
   if (known !== undefined) {
     // One object, one NUMBER — and both tables name it. The number may have
     // been minted by the node/text adapter (an element first reached through
-    // `node-list.item`), and ~20 readers outside this file read
+    // `node-list.item`), and 27 readers outside this file read
     // `__elementHandles` DIRECTLY with no cross-domain fallback
-    // (`element.ts:17`, `observers.ts:4`, `platformHelpers.ts:106`, …): they
+    // (`element.ts:17`, `observers.ts:4`, 25 in `platformHelpers.ts`, e.g.
+    // `platformHelpers.ts:106`): they
     // would answer `undefined` — `getBoundingClientRect` → {0,0,0,0},
     // contenteditable ops → a no-op, `node.getParentElement`'s scan →
     // undefined. Registering the hit keeps them correct without touching a
@@ -159,14 +160,20 @@ globalThis.__lookupNode = function (handle: bigint) {
   return node;
 };
 
-// ── The module-export copy of the same four ops ───────────────────────────
+// ── The module-export twins of the same four ops ──────────────────────────
 //
-// `helpers.ts` is loaded twice at runtime: the install above (what the emitted
-// glue modules reach through `globalThis`), and these exports (what runtime
-// modules import). Both carry the reverse identity table, per instance and
-// through the same delegates, so the two can never disagree about a node's
-// handle. `test/node-identity.test.ts` drives BOTH — a fix in one copy only
-// leaves the other minting fresh handles (measured: mutation (d) of the PR).
+// These exports are SOURCE-LEVEL symmetry, not an artifact contract. The
+// shipped `dist/runtime.js` calls only the `globalThis` copies above, and
+// esbuild tree-shakes these four exports out of it: no `src/` module imports
+// `./helpers` (the emitted glue delegates through `globalThis.__TAIRITSU_GLUE__`
+// and the runtime entry imports this file for side effects only), so the bundle
+// carries `globalThis.__storeElement = function` once and
+// `function storeElement(` zero times. They exist for tests that import this
+// module directly, and for a future bundler or realm that keeps them. Both
+// copies carry the reverse identity table through the same per-instance
+// delegates; `test/node-identity.test.ts` pins that symmetry copy by copy
+// (`MUT:identity-both-copies-agree`, `MUT:identity-text-store-reuses`), while
+// the artifact's own behaviour is pinned through the `globalThis` copies.
 
 export function storeElement(el: any) { // ts-escape-ok: retires with L40
   // Twin of `globalThis.__storeElement` above, identity table and the

@@ -4,10 +4,19 @@
  * Every behaviour claim in this file carries a mutation id, and the PR's
  * mutation table carries the same ids with the verdict each one produced:
  * MUT:identity-node-handle-stable, MUT:identity-element-domain-shares-table,
- * MUT:identity-table-bounded, MUT:identity-text-store-reuses,
- * MUT:identity-guard-removed, MUT:identity-both-copies-agree,
- * MUT:identity-survives-detach, MUT:identity-element-not-registered,
+ * MUT:identity-table-bounded, MUT:identity-handles-still-resolve,
+ * MUT:identity-text-store-reuses, MUT:identity-guard-removed,
+ * MUT:identity-both-copies-agree, MUT:identity-survives-detach,
+ * MUT:identity-element-not-registered, MUT:identity-null-never-stored,
  * MUT:identity-dropped-with-instance.
+ *
+ * The twelve `MUT:identity-…` ids below split into two kinds worth naming:
+ * the ARTIFACT pins (the `globalThis` copies, which is what `dist/runtime.js`
+ * calls) and the SOURCE-SYMMETRY pins on the module-export twins, which esbuild
+ * tree-shakes out of the bundle (evidence: the built `dist/runtime.js` carries
+ * `globalThis.__storeElement = function` once and `function storeElement(` zero
+ * times). The twins are still pinned, because a future bundler that keeps them
+ * must not ship a second, divergent contract.
  *
  * Both defects this file pins were measured in a real browser by the A1 probe
  * (`.agents` report `ui-stack-restructure-20261211/A1-PROBE.md` §3); #220 landed
@@ -322,9 +331,9 @@ test("MUT:identity-element-domain-shares-table — an element has ONE number, wh
 test("MUT:identity-element-not-registered — node-first elements keep the element readers working", () => {
   // Round-2 S1, the regression this pins: `__storeElement`'s identity hit used
   // to return the node-domain number WITHOUT putting it in `__elementHandles`.
-  // ~20 readers outside helpers.ts read that table directly — `element.ts:17`
-  // (`getBoundingClientRect`), `observers.ts:4`, and the
-  // `platformHelpers.ts:106`/`:151` contenteditable arms — so they answered
+  // 27 readers outside helpers.ts read that table directly — `element.ts:17`
+  // (`getBoundingClientRect`), `observers.ts:4`, and 25 in `platformHelpers.ts`
+  // (e.g. the `platformHelpers.ts:106`/`:151` contenteditable arms) — so they answered
   // `undefined`: a rect of {0,0,0,0} where master answered the real one, and a
   // no-op where an op used to run. MUT:identity-element-not-registered drops
   // the registration and reds this test.
@@ -441,10 +450,15 @@ test("MUT:identity-handles-still-resolve — every handle a walk returned resolv
 // 4 — both copies: the global install and the module exports agree
 // ---------------------------------------------------------------------------
 test("MUT:identity-both-copies-agree — the two helpers.ts copies answer with one handle", () => {
-  // helpers.ts carries the same contract twice: the `globalThis.__*` install (what
-  // the emitted glue modules reach) and the module exports (what runtime modules
-  // import). Fixing only one leaves the other minting a fresh handle per call:
-  // MUT:identity-both-copies-agree is that mutation, so both are driven here.
+  // helpers.ts carries the same contract twice: the `globalThis.__*` install
+  // (what the shipped glue calls — the only copy that survives in
+  // `dist/runtime.js`) and the module exports (source-level symmetry, for tests
+  // that import this module directly and for a future bundler that keeps them;
+  // esbuild tree-shakes the twins out of the bundle). Fixing only one leaves the
+  // other minting a fresh handle per call, and MUT:identity-both-copies-agree is
+  // that mutation — so both are driven here. This test pins SCHEMA symmetry, not
+  // artifact behaviour: the artifact half is pinned by the `globalThis` drives
+  // throughout this file.
   const { root, textA } = makeTree();
 
   // Same instance, same node: both copies must return the SAME handle.
@@ -516,6 +530,18 @@ test("MUT:identity-text-store-reuses — each __storeText copy reuses a text han
   );
 
   // …and the copies agree on an object the OTHER one minted.
+  // The module copy's own element registration, on an object it mints itself:
+  // the shipped bundle never runs this line, so this is the source-symmetry pin
+  // (MUT:identity-element-not-registered deletes it and reds here).
+  const { a: nodeFirstOnly } = makeTree();
+  const nodeFirstHandle = globalThis.__storeNode(nodeFirstOnly) as bigint;
+  assert.equal(moduleStoreElement(nodeFirstOnly), nodeFirstHandle, "the module element copy reuses the node-first number");
+  assert.equal(
+    globalThis.__elementHandles.get(nodeFirstHandle),
+    nodeFirstOnly,
+    "the module element copy registers the hit in the element table too",
+  );
+
   assert.equal(globalThis.__storeText(textB), viaModule, "the global copy must see the module's text handle");
   assert.equal(moduleStoreText(textA), viaGlobal, "the module copy must see the global's text handle");
   assert.equal(globalThis.__storeNode(textA), viaGlobal, "the node adapter agrees with the text adapter");
