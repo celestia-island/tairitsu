@@ -1,0 +1,411 @@
+/**
+ * Node identity: one DOM node object, one handle, for the life of the instance.
+ *
+ * Both defects this file pins were measured in a real browser by the A1 probe
+ * (`.agents` report `ui-stack-restructure-20261211/A1-PROBE.md` §3); #220 landed
+ * the other five (D1–D3, D8) and recorded these two as residuals:
+ *
+ *   D4 / #214 — one 1000-row text update costs 8104 glue calls, and the walk
+ *               behind it minted ~2000 handles that no handle table could ever
+ *               hit again;
+ *   D5 / #215 — the guest's listener de-dup (`wit_platform.rs`,
+ *               `ELEMENT_LISTENERS` keyed by the RAW handle) never matched a key
+ *               across re-renders, so `remove_event_listener` never ran and
+ *               listeners piled up until the main thread livelocked.
+ *
+ * Root cause, both: `helpers.ts`'s `__storeNode` was a handle→node table with
+ * no reverse table, so the same DOM node answered with a fresh handle every
+ * time a walk reached it (`node-list.item`, `node.get-first-child`, the
+ * mutation/resize bridges). The fix is `__nodeIdentity`: a per-instance
+ * `WeakMap` from the node OBJECT to the one handle it has.
+ *
+ * Every test below is a named control for one property of that table, and each
+ * negative control the PR reports is a mutation of this file's subject
+ * (`src/runtime/helpers.ts`), run against these tests. Run with:
+ *
+ *   node --experimental-strip-types --test test/node-identity.test.ts
+ *
+ * The runtime sources are imported for real, not reconstructed: `helpers.ts`
+ * installs the tables (both of its copies — see the "both copies" test below),
+ * `node.ts` and `nodeList.ts` are the two walk entry points, and the lookups
+ * under test are the ones the emitted glue modules call.
+ */
+
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import test from "node:test";
+
+// The runtime sources use bundler-style extensionless imports, so the resolver
+// needs the same hook the other suites register before anything is imported.
+register("./ts-resolve-hook.ts", import.meta.url);
+
+// Both copies of the store/lookup contract: the module-exports below and the
+// `globalThis.__*` install the emitted glue modules call.
+const {
+  lookupElement: moduleLookupElement,
+  lookupNode: moduleLookupNode,
+  storeElement: moduleStoreElement,
+  storeNode: moduleStoreNode,
+  storeText: moduleStoreText,
+} = await import("../src/runtime/helpers.ts");
+
+const { node_exports } = await import("../src/runtime/node.ts");
+const { nodeList_exports } = await import("../src/runtime/nodeList.ts");
+const { createInstance, disposeInstance, setCurrentInstance, withInstance } = await import(
+  "../src/runtime/instance.ts"
+);
+
+/** The shape both walk adapters need from a DOM node. */
+interface FakeNode {
+  nodeType: number;
+  nodeName: string;
+  tagName?: string;
+  childNodes: { length: number; item(index: number): FakeNode | null };
+  firstChild: FakeNode | null;
+  parentElement: FakeNode | null;
+}
+
+/** A fake DOM node. `childNodes.item` is the only accessor `nodeList.item` uses. */
+function makeNode(nodeType: number, name: string, children: FakeNode[] = []): FakeNode {
+  return {
+    nodeType,
+    nodeName: name,
+    tagName: nodeType === 1 ? name : undefined,
+    childNodes: {
+      length: children.length,
+      item: (index: number) => children[index] ?? null,
+    },
+    firstChild: children[0] ?? null,
+    parentElement: null,
+  };
+}
+
+function makeText(data: string): FakeNode {
+  return makeNode(3, "#text", []);
+}
+
+/**
+ * A fixed tree: `root` (DIV) > `a`, `b` (both SPAN, same tag) > one text child
+ * each. Five DISTINCT nodes, and the same-tag siblings are what the "keyed by
+ * the object, not by tag" control turns on.
+ */
+function makeTree() {
+  const textA = makeText("a");
+  const textB = makeText("b");
+  const a = makeNode(1, "SPAN", [textA]);
+  const b = makeNode(1, "SPAN", [textB]);
+  const root = makeNode(1, "DIV", [a, b]);
+  return { root, a, b, textA, textB };
+}
+
+/** Walk every node of the tree once, through the REAL adapters. */
+function walkTree(rootHandle: bigint): bigint[] {
+  const handles: bigint[] = [rootHandle];
+  const list = node_exports.getChildNodes(rootHandle);
+  const length = nodeList_exports.getLength(list);
+  for (let index = 0; index < length; index += 1) {
+    const child = nodeList_exports.item(list, index);
+    assert.equal(typeof child, "bigint", "node-list.item must answer a node handle");
+    handles.push(child as bigint);
+    const inner = node_exports.getChildNodes(child as bigint);
+    for (let innerIndex = 0; innerIndex < nodeList_exports.getLength(inner); innerIndex += 1) {
+      handles.push(nodeList_exports.item(inner, innerIndex) as bigint);
+    }
+  }
+  return handles;
+}
+
+// ---------------------------------------------------------------------------
+// 1 — identity: the same DOM node answers the same handle, always
+// ---------------------------------------------------------------------------
+test("MUT:identity-node-handle-stable — one node object, one handle across every walk", () => {
+  const { root, a, b, textA } = makeTree();
+  const rootHandle = globalThis.__storeNode(root) as bigint;
+  assert.equal(typeof rootHandle, "bigint", "the root must be stored as a node");
+
+  const list = node_exports.getChildNodes(rootHandle);
+
+  // (1) The same child, addressed by index twice: same bigint. This is the
+  // walk `tairitsu-web`'s patch path repeats per re-render (`get_child_at` ->
+  // `getChildNodes` + `item`), so it is the D4/D5 hammer.
+  const first = nodeList_exports.item(list, 0) as bigint;
+  const firstAgain = nodeList_exports.item(list, 0) as bigint;
+  assert.equal(
+    first,
+    firstAgain,
+    "MUT:identity-node-handle-stable — node-list.item must answer the same handle for the same node",
+  );
+
+  // (2) Two different adapters, same node: `node.get-first-child` and
+  // `node-list.item(…, 0)` are both how a walker reaches child 0.
+  const viaNode = node_exports.getFirstChild(rootHandle) as bigint;
+  assert.equal(
+    viaNode,
+    first,
+    "MUT:identity-node-handle-stable — node.get-first-child and node-list.item must agree on the handle",
+  );
+
+  // (3) Identity is per OBJECT, never per tag: the two SPAN siblings keep two
+  // handles (the mutation that keys the table by `nodeName` collapses them).
+  const second = nodeList_exports.item(list, 1) as bigint;
+  assert.notEqual(
+    second,
+    first,
+    "MUT:identity-node-handle-stable — two distinct nodes with the same tag must keep two handles",
+  );
+  assert.equal(globalThis.__lookupNode(first), a);
+  assert.equal(globalThis.__lookupNode(second), b);
+
+  // (4) Nested walks agree too, including for a TEXT child.
+  const innerList = node_exports.getChildNodes(first);
+  const textHandle = nodeList_exports.item(innerList, 0) as bigint;
+  const textAgain = nodeList_exports.item(node_exports.getChildNodes(first), 0) as bigint;
+  assert.equal(textHandle, textAgain, "a text child keeps its handle across walks");
+  assert.equal(globalThis.__lookupNode(textHandle), textA);
+
+  // (5) A node re-fetched through a DIFFERENT child list is still the same
+  // object, so it keeps its handle: removing and re-inserting a node does not
+  // change its identity.
+  root.childNodes = {
+    length: 2,
+    item: (index: number) => (index === 0 ? (b as FakeNode) : index === 1 ? (a as FakeNode) : null),
+  };
+  const reordered = node_exports.getChildNodes(rootHandle);
+  assert.equal(
+    nodeList_exports.item(reordered, 1),
+    first,
+    "MUT:identity-node-handle-stable — a re-fetched node must keep its handle",
+  );
+
+  // (6) null is not a node: no identity, no handle — and, in particular, no
+  // reuse of some shared "null handle". Preserved as-is: WIT `option<u64>`
+  // carriers (`get-previous-sibling`) spell none as `undefined`.
+  const sizeBefore = globalThis.__nodeHandles.size;
+  const nextBefore = globalThis.__nextHandle;
+  assert.equal(globalThis.__storeNode(null), undefined, "null must mint no handle");
+  assert.equal(globalThis.__storeNode(null), undefined, "null must mint no handle, every time");
+  assert.equal(globalThis.__storeNode(undefined), undefined, "undefined must mint no handle");
+  assert.equal(
+    globalThis.__nodeHandles.size,
+    sizeBefore,
+    "MUT:identity-null-never-stored — null must not enter the handle table",
+  );
+  assert.equal(globalThis.__nextHandle, nextBefore, "null must not consume a handle number");
+});
+
+// ---------------------------------------------------------------------------
+// 1b — the element domain answers with the same number (the listener key)
+// ---------------------------------------------------------------------------
+test("MUT:identity-element-domain-shares-table — an element has ONE number, whichever adapter reached it", () => {
+  // The guest's listener de-dup is keyed by the raw handle
+  // (`wit_platform.rs`, `ELEMENT_LISTENERS: HashMap<(u64, String), u64>`). A
+  // mount-time listener is attached on the handle `document.create-element`
+  // minted; every later patch reaches the same element through
+  // `node-list.item`. If those are two numbers, the de-dup can never remove
+  // what the first render attached: live listeners go 1 -> 2 and stay at 2,
+  // and each click fires the handler twice. Measured on the A1 probe rig.
+  const { a } = makeTree();
+
+  const elementHandle = globalThis.__storeElement(a) as bigint;
+  assert.equal(typeof elementHandle, "bigint", "create-element mints a handle");
+  assert.equal(
+    globalThis.__elementHandles.get(elementHandle),
+    a,
+    "the element domain still records the handle in __elementHandles",
+  );
+
+  // The SAME object reached through the node adapter answers with the same
+  // number, in both copies.
+  assert.equal(
+    globalThis.__storeNode(a),
+    elementHandle,
+    "MUT:identity-element-domain-shares-table — node adapter must reuse the element handle",
+  );
+  assert.equal(moduleStoreNode(a), elementHandle, "the module copy agrees");
+  assert.equal(moduleStoreElement(a), elementHandle, "the module element copy agrees");
+  assert.equal(globalThis.__storeElement(a), elementHandle, "a re-store keeps the number");
+
+  // Both lookups resolve it: the handle lives in ONE table but always names the
+  // same DOM object.
+  assert.equal(globalThis.__lookupElement(elementHandle), a);
+  assert.equal(globalThis.__lookupNode(elementHandle), a);
+  assert.equal(moduleLookupElement(elementHandle), a);
+  assert.equal(moduleLookupNode(elementHandle), a);
+
+  // Node-first is the mirror case: the number is minted in the node table, and
+  // the element adapter reuses it (both lookups already fall back across the
+  // domains — that is #220's symmetric-lookup contract, not new behaviour).
+  const { b } = makeTree();
+  const nodeFirst = globalThis.__storeNode(b) as bigint;
+  assert.equal(
+    globalThis.__storeElement(b),
+    nodeFirst,
+    "MUT:identity-element-domain-shares-table — element adapter must reuse a node-first handle",
+  );
+  assert.equal(globalThis.__elementHandles.has(nodeFirst), false, "…without migrating the domain table");
+  assert.equal(globalThis.__lookupElement(nodeFirst), b, "…and the element lookup still resolves it");
+});
+
+// ---------------------------------------------------------------------------
+// 2 — growth: the handle→node table is bounded by the DISTINCT nodes
+// ---------------------------------------------------------------------------
+test("MUT:identity-table-bounded — N walks of a fixed tree mint distinct-node handles, not N × nodes", () => {
+  const WALKS = 25;
+  // A fresh instance gives the pin an empty table to count from (`createInstance`
+  // is the same entry point the boot template uses).
+  const instance = createInstance();
+  const previous = setCurrentInstance(instance);
+  try {
+    const { root } = makeTree();
+    const rootHandle = globalThis.__storeNode(root) as bigint;
+    assert.equal(globalThis.__nodeHandles.size, 1, "storing the root is one handle");
+
+    for (let walk = 0; walk < WALKS; walk += 1) walkTree(rootHandle);
+
+    // root + a + b + one text child each = FIVE distinct nodes. Without the
+    // reverse table this walk mints 1 + 25 × 4 = 101 handles and the table is
+    // 101 entries deep; the bound is the fixture, not the number of walks.
+    assert.equal(
+      globalThis.__nodeHandles.size,
+      5,
+      "MUT:identity-table-bounded — after " +
+        WALKS +
+        " walks the node table holds the 5 distinct nodes, not " +
+        (1 + WALKS * 4),
+    );
+    assert.equal(
+      globalThis.__textHandles.size,
+      0,
+      "MUT:identity-table-bounded — nodes reached through the node domain stay in the node table",
+    );
+  } finally {
+    setCurrentInstance(previous);
+    disposeInstance(instance);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3 — lookup: every handle ever minted still resolves, through both copies
+// ---------------------------------------------------------------------------
+test("MUT:identity-handles-still-resolve — every handle a walk returned resolves in both lookups", () => {
+  const { root, a, b, textA, textB } = makeTree();
+  const rootHandle = globalThis.__storeNode(root) as bigint;
+  const handles = walkTree(rootHandle);
+  const handlesAgain = walkTree(rootHandle);
+
+  // Same walk, same handles, in order — the walk itself is now idempotent.
+  assert.deepEqual(
+    handlesAgain,
+    handles,
+    "MUT:identity-handles-still-resolve — a second walk must return the same handles in the same order",
+  );
+
+  const expected: Array<[bigint, FakeNode]> = [
+    [rootHandle, root],
+    [handles[1], a],
+    [handles[2], textA],
+    [handles[3], b],
+    [handles[4], textB],
+  ];
+  for (const [handle, node] of expected) {
+    assert.equal(globalThis.__lookupNode(handle), node, "global __lookupNode must resolve " + node.nodeName);
+    assert.equal(moduleLookupNode(handle), node, "the module-export lookupNode must resolve " + node.nodeName);
+    if (node.nodeType === 1) {
+      assert.equal(globalThis.__lookupElement(handle), node, "global __lookupElement must resolve " + node.nodeName);
+      assert.equal(moduleLookupElement(handle), node, "the module-export lookupElement must resolve " + node.nodeName);
+    } else {
+      // A text handle is a NODE handle only; the element lookup stays a loud
+      // refusal (the D3 contract), not a silent "any node is an element".
+      const refusal = "Element handle " + handle + " not found";
+      assert.throws(() => globalThis.__lookupElement(handle), (error: Error) => error.message === refusal);
+      assert.throws(() => moduleLookupElement(handle), (error: Error) => error.message === refusal);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4 — both copies: the global install and the module exports agree
+// ---------------------------------------------------------------------------
+test("MUT:identity-both-copies-agree — the two helpers.ts copies answer with one handle", () => {
+  // helpers.ts carries the same contract twice: the `globalThis.__*` install (what
+  // the emitted glue modules reach) and the module exports (what runtime modules
+  // import). Fixing only one leaves the other minting a fresh handle per call —
+  // measured as mutation (d) in the PR — so both are driven here.
+  const { root, textA } = makeTree();
+
+  // Same instance, same node: both copies must return the SAME handle.
+  const viaGlobal = globalThis.__storeNode(root) as bigint;
+  const viaModule = moduleStoreNode(root) as bigint;
+  assert.equal(
+    viaModule,
+    viaGlobal,
+    "MUT:identity-both-copies-agree — the module storeNode must reuse the handle the global storeNode minted",
+  );
+
+  // …and each copy on its own must not mint a second handle on a re-store.
+  assert.equal(globalThis.__storeNode(root), viaGlobal, "the global copy must reuse its own handle");
+  assert.equal(moduleStoreNode(root), viaGlobal, "the module copy must reuse the handle it saw");
+
+  // The text domain shares the one identity table, so a Text node reached by
+  // either op answers with one handle (a text node is a node).
+  const textViaText = globalThis.__storeText(textA) as bigint;
+  assert.equal(moduleStoreText(textA), textViaText, "both storeText copies must agree");
+  assert.equal(
+    globalThis.__storeNode(textA),
+    textViaText,
+    "MUT:identity-both-copies-agree — create-text-node and the first walk must agree on a text node's handle",
+  );
+  assert.equal(moduleStoreNode(textA), textViaText, "the module copy agrees too");
+
+  // Per-instance: identity is scoped like every other table (W4), so the SAME
+  // node gets a different handle in another instance and the two never cross.
+  const other = createInstance();
+  try {
+    const foreign = withInstance(other, () => globalThis.__storeNode(root) as bigint);
+    assert.notEqual(foreign, viaGlobal, "MUT:identity-both-copies-agree — handles must be per instance");
+    assert.equal(withInstance(other, () => globalThis.__lookupNode(foreign)), root);
+    assert.throws(
+      () => globalThis.__lookupNode(foreign),
+      /Node handle .* not found/,
+      "MUT:identity-both-copies-agree — another instance's handle must not resolve here",
+    );
+  } finally {
+    disposeInstance(other);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 5 — dispose: a disposed instance must not answer from a stale identity table
+// ---------------------------------------------------------------------------
+test("MUT:identity-dropped-with-instance — dispose replaces the reverse table", () => {
+  const instance = createInstance();
+  const previous = setCurrentInstance(instance);
+  const { root } = makeTree();
+  let before!: bigint;
+  try {
+    before = globalThis.__storeNode(root) as bigint;
+    assert.equal(globalThis.__storeNode(root), before, "identity holds while the instance lives");
+  } finally {
+    setCurrentInstance(previous);
+  }
+  disposeInstance(instance);
+
+  // The forward tables were cleared, so the old handle must not resolve…
+  assert.throws(
+    () => withInstance(instance, () => globalThis.__lookupNode(before)),
+    /Node handle .* not found/,
+    "a disposed instance's handle must stop resolving",
+  );
+  // …and a store AFTER dispose must MINT (registering a forward entry), not
+  // answer from the old reverse table: a WeakMap cannot be cleared, so dispose
+  // has to replace it. The counter resets to the instance's seed on dispose
+  // (`instance.ts`), so the number itself may repeat — what must not repeat is
+  // a handle with no forward entry behind it.
+  const minted = withInstance(instance, () => globalThis.__storeNode(root) as bigint);
+  assert.equal(
+    instance.tables.nodeHandles.get(minted),
+    root,
+    "MUT:identity-dropped-with-instance — a post-dispose store must re-register the node, not reuse a dropped handle",
+  );
+  assert.equal(withInstance(instance, () => globalThis.__lookupNode(minted)), root);
+});

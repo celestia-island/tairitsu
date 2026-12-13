@@ -73,6 +73,30 @@ declare global {
    */
   var __elementReverseMap: Map<EventTarget, bigint> | undefined;
 
+  /**
+   * Reverse identity for the node/text DOMAINS: DOM node object -> the ONE
+   * handle that object has for this instance's lifetime.
+   *
+   * Written by `__storeNode` / `__storeText` (`helpers.ts`) and read by them
+   * BEFORE minting, so a walk that reaches a node again returns the handle it
+   * already has instead of a fresh number (D4 / #214, D5 / #215). Keyed by the
+   * object, never by tag or `nodeName`: two same-tag siblings are two handles.
+   *
+   * A WeakMap because the forward `__nodeHandles` / `__textHandles` /
+   * `__elementHandles` tables already hold each value strongly — an entry
+   * therefore lives exactly as long as a handle that names it, and the map never
+   * keeps a node alive by itself. Per instance like every other table;
+   * `dispose` replaces it (a WeakMap cannot be cleared) so a disposed instance
+   * cannot reuse a dropped handle.
+   *
+   * Keyed by `object` rather than `Node`: the same table backs `__storeElement`,
+   * and that table is also this runtime's generic host-object store
+   * (`ResizeObserver`, `WebSocket`, canvas contexts — see `__elementHandles`'s
+   * note above). A DOM node is an object, so the node/text stores narrow the
+   * usual way; nothing here reads a property off the key.
+   */
+  var __nodeIdentity: WeakMap<object, bigint>;
+
   var __nextHandle: bigint;
   var __nextMutationRecord: bigint;
   var __nextResizeObserverEntry: bigint;
