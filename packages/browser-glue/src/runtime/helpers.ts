@@ -64,10 +64,12 @@ function isIdentityKey(value: unknown): value is object {
 // is a Node, and two adapters reach one element from different directions
 // (`document.create-element` at mount, `node-list.item` in every patch), so a
 // per-op identity would keep the mount-time handle and the patch-time handle
-// apart. The tables stay separate DOMAINS — `__storeElement` still records the
-// handle in `__elementHandles`, `__storeNode` in `__nodeHandles`, and both
-// lookups already fall back to the other table (`callbackValues.ts` owns that
-// contract) — but the NUMBER a DOM object answers with is one number.
+// apart. The domain tables keep recording WHICH op minted a handle
+// (`__storeNode` writes `__nodeHandles`, `__storeElement` writes
+// `__elementHandles`, `callbackValues.ts` owns that contract), but the NUMBER a
+// DOM object answers with is one number — and an element handle is registered in
+// BOTH tables, because the lookups fall back across domains while ~20 direct
+// `__elementHandles.get` readers do not.
 globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L40
   if (!el) return undefined;
   // Same reverse table as `__storeNode`: an Element IS a Node, and the guest
@@ -79,7 +81,20 @@ globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L
   // nobody can remove (live count 1 -> 2 -> flat at 2, and one click then fires
   // the handler twice); with it the count stays at 1.
   const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    // One object, one NUMBER — and both tables name it. The number may have
+    // been minted by the node/text adapter (an element first reached through
+    // `node-list.item`), and ~20 readers outside this file read
+    // `__elementHandles` DIRECTLY with no cross-domain fallback
+    // (`element.ts:17`, `observers.ts:4`, `platformHelpers.ts:106`, …): they
+    // would answer `undefined` — `getBoundingClientRect` → {0,0,0,0},
+    // contenteditable ops → a no-op, `node.getParentElement`'s scan →
+    // undefined. Registering the hit keeps them correct without touching a
+    // single one of those readers. (Round-2 review, S1: returning the hit
+    // WITHOUT this registration was the regression.)
+    globalThis.__elementHandles.set(known, el);
+    return known;
+  }
   const handle = globalThis.__nextHandle++;
   globalThis.__elementHandles.set(handle, el);
   if (isIdentityKey(el)) globalThis.__nodeIdentity.set(el, handle);
@@ -154,10 +169,14 @@ globalThis.__lookupNode = function (handle: bigint) {
 // leaves the other minting fresh handles (measured: mutation (d) of the PR).
 
 export function storeElement(el: any) { // ts-escape-ok: retires with L40
-  // Twin of `globalThis.__storeElement` above, identity table included.
+  // Twin of `globalThis.__storeElement` above, identity table and the
+  // hit registration included.
   if (!el) return undefined;
   const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    globalThis.__elementHandles.set(known, el);
+    return known;
+  }
   const handle = globalThis.__nextHandle++;
   globalThis.__elementHandles.set(handle, el);
   if (isIdentityKey(el)) globalThis.__nodeIdentity.set(el, handle);

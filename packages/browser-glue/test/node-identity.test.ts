@@ -6,7 +6,8 @@
  * MUT:identity-node-handle-stable, MUT:identity-element-domain-shares-table,
  * MUT:identity-table-bounded, MUT:identity-text-store-reuses,
  * MUT:identity-guard-removed, MUT:identity-both-copies-agree,
- * MUT:identity-survives-detach, MUT:identity-dropped-with-instance.
+ * MUT:identity-survives-detach, MUT:identity-element-not-registered,
+ * MUT:identity-dropped-with-instance.
  *
  * Both defects this file pins were measured in a real browser by the A1 probe
  * (`.agents` report `ui-stack-restructure-20261211/A1-PROBE.md` §3); #220 landed
@@ -60,6 +61,7 @@ const {
 } = await import("../src/runtime/helpers.ts");
 
 const { node_exports } = await import("../src/runtime/node.ts");
+const { element_exports } = await import("../src/runtime/element.ts");
 const { nodeList_exports } = await import("../src/runtime/nodeList.ts");
 const { createInstance, disposeInstance, setCurrentInstance, withInstance } = await import(
   "../src/runtime/instance.ts"
@@ -127,6 +129,9 @@ function makeMutableElement(name: string) {
     get parentElement() {
       const parent = element.parentNode;
       return parent && parent.nodeType === 1 ? parent : null;
+    },
+    getBoundingClientRect() {
+      return { x: 5, y: 7, width: 11, height: 13 };
     },
     appendChildNode(node: FakeNode) {
       children.push(node);
@@ -300,8 +305,59 @@ test("MUT:identity-element-domain-shares-table — an element has ONE number, wh
     nodeFirst,
     "MUT:identity-element-domain-shares-table — element adapter must reuse a node-first handle",
   );
-  assert.equal(globalThis.__elementHandles.has(nodeFirst), false, "…without migrating the domain table");
+  // Round-2 S1: the element table must ALSO name that number. ~20 readers
+  // outside helpers.ts read `__elementHandles` directly and have no
+  // cross-domain fallback, so an unregistered hit made them answer `undefined`.
+  assert.equal(
+    globalThis.__elementHandles.has(nodeFirst),
+    true,
+    "MUT:identity-element-not-registered — an element hit must be registered in the element table",
+  );
   assert.equal(globalThis.__lookupElement(nodeFirst), b, "…and the element lookup still resolves it");
+});
+
+// ---------------------------------------------------------------------------
+// 1c — a node-first element stays readable by the element adapters
+// ---------------------------------------------------------------------------
+test("MUT:identity-element-not-registered — node-first elements keep the element readers working", () => {
+  // Round-2 S1, the regression this pins: `__storeElement`'s identity hit used
+  // to return the node-domain number WITHOUT putting it in `__elementHandles`.
+  // ~20 readers outside helpers.ts read that table directly — `element.ts:17`
+  // (`getBoundingClientRect`), `observers.ts:4`, and the
+  // `platformHelpers.ts:106`/`:151` contenteditable arms — so they answered
+  // `undefined`: a rect of {0,0,0,0} where master answered the real one, and a
+  // no-op where an op used to run. MUT:identity-element-not-registered drops
+  // the registration and reds this test.
+  const parent = makeMutableElement("UL");
+  const child = makeMutableElement("LI");
+  parent.appendChildNode(child);
+
+  // The walk reaches the child first, so the NUMBER is minted by the node domain.
+  const childHandle = globalThis.__storeNode(child) as bigint;
+  assert.equal(
+    globalThis.__elementHandles.has(childHandle),
+    false,
+    "before any element op the number lives in the node table only",
+  );
+
+  // An element op stores it, then a DIRECT-read op consumes the same number.
+  assert.equal(globalThis.__storeElement(child), childHandle, "one object, one number");
+  const rect = element_exports.getBoundingClientRect(childHandle);
+  assert.deepEqual(
+    [rect.x, rect.y, rect.width, rect.height],
+    [5, 7, 11, 13],
+    "MUT:identity-element-not-registered — getBoundingClientRect must read the element, not answer {0,0,0,0}",
+  );
+
+  // `node.getParentElement` walks `__elementHandles` to name the parent, so it
+  // needs the parent's number registered too.
+  const parentHandle = globalThis.__storeNode(parent) as bigint;
+  assert.equal(globalThis.__storeElement(parent), parentHandle, "the parent is the same number in both domains");
+  assert.equal(
+    node_exports.getParentElement(childHandle),
+    parentHandle,
+    "MUT:identity-element-not-registered — getParentElement must find the parent it just walked to",
+  );
 });
 
 // ---------------------------------------------------------------------------
