@@ -1,6 +1,13 @@
 /**
  * Node identity: one DOM node object, one handle, for the life of the instance.
  *
+ * Every behaviour claim in this file carries a mutation id, and the PR's
+ * mutation table carries the same ids with the verdict each one produced:
+ * MUT:identity-node-handle-stable, MUT:identity-element-domain-shares-table,
+ * MUT:identity-table-bounded, MUT:identity-text-store-reuses,
+ * MUT:identity-guard-removed, MUT:identity-both-copies-agree,
+ * MUT:identity-survives-detach, MUT:identity-dropped-with-instance.
+ *
  * Both defects this file pins were measured in a real browser by the A1 probe
  * (`.agents` report `ui-stack-restructure-20261211/A1-PROBE.md` §3); #220 landed
  * the other five (D1–D3, D8) and recorded these two as residuals:
@@ -12,6 +19,9 @@
  *               `ELEMENT_LISTENERS` keyed by the RAW handle) never matched a key
  *               across re-renders, so `remove_event_listener` never ran and
  *               listeners piled up until the main thread livelocked.
+ *
+ * (The ids above anchor this paragraph too: the reverse table below is what
+ * MUT:identity-node-handle-stable removes, and MUT:identity-table-bounded counts.)
  *
  * Root cause, both: `helpers.ts`'s `__storeNode` was a handle→node table with
  * no reverse table, so the same DOM node answered with a fresh handle every
@@ -63,6 +73,7 @@ interface FakeNode {
   childNodes: { length: number; item(index: number): FakeNode | null };
   firstChild: FakeNode | null;
   parentElement: FakeNode | null;
+  parentNode: FakeNode | null;
 }
 
 /** A fake DOM node. `childNodes.item` is the only accessor `nodeList.item` uses. */
@@ -77,6 +88,7 @@ function makeNode(nodeType: number, name: string, children: FakeNode[] = []): Fa
     },
     firstChild: children[0] ?? null,
     parentElement: null,
+    parentNode: null,
   };
 }
 
@@ -98,6 +110,47 @@ function makeTree() {
   return { root, a, b, textA, textB };
 }
 
+/** A fake element with the live child-list operations the DOM provides. */
+function makeMutableElement(name: string) {
+  const children: FakeNode[] = [];
+  const element = {
+    nodeType: 1,
+    nodeName: name,
+    tagName: name,
+    parentNode: null as FakeNode | null,
+    get childNodes() {
+      return { length: children.length, item: (index: number) => children[index] ?? null };
+    },
+    get firstChild() {
+      return children[0] ?? null;
+    },
+    get parentElement() {
+      const parent = element.parentNode;
+      return parent && parent.nodeType === 1 ? parent : null;
+    },
+    appendChildNode(node: FakeNode) {
+      children.push(node);
+      node.parentNode = element as unknown as FakeNode;
+      return node;
+    },
+    removeChild(node: FakeNode) {
+      const index = children.indexOf(node);
+      if (index < 0) throw new Error("removeChild: not a child");
+      children.splice(index, 1);
+      node.parentNode = null;
+      return node;
+    },
+    insertBefore(node: FakeNode, reference: FakeNode | null) {
+      const index = reference === null ? children.length : children.indexOf(reference);
+      if (index < 0) throw new Error("insertBefore: reference is not a child");
+      children.splice(index, 0, node);
+      node.parentNode = element as unknown as FakeNode;
+      return node;
+    },
+  };
+  return element;
+}
+
 /** Walk every node of the tree once, through the REAL adapters. */
 function walkTree(rootHandle: bigint): bigint[] {
   const handles: bigint[] = [rootHandle];
@@ -116,7 +169,8 @@ function walkTree(rootHandle: bigint): bigint[] {
 }
 
 // ---------------------------------------------------------------------------
-// 1 — identity: the same DOM node answers the same handle, always
+// 1 — identity: the same DOM node answers the same handle, every time
+// MUT:identity-node-handle-stable anchors every assertion in this block.
 // ---------------------------------------------------------------------------
 test("MUT:identity-node-handle-stable — one node object, one handle across every walk", () => {
   const { root, a, b, textA } = makeTree();
@@ -145,8 +199,9 @@ test("MUT:identity-node-handle-stable — one node object, one handle across eve
     "MUT:identity-node-handle-stable — node.get-first-child and node-list.item must agree on the handle",
   );
 
-  // (3) Identity is per OBJECT, never per tag: the two SPAN siblings keep two
-  // handles (the mutation that keys the table by `nodeName` collapses them).
+  // (3) Identity is per OBJECT, not per tag: the two SPAN siblings keep two
+  // handles. MUT:identity-node-handle-stable (keyed by `nodeName`) collapses
+  // them to one number.
   const second = nodeList_exports.item(list, 1) as bigint;
   assert.notEqual(
     second,
@@ -164,8 +219,9 @@ test("MUT:identity-node-handle-stable — one node object, one handle across eve
   assert.equal(globalThis.__lookupNode(textHandle), textA);
 
   // (5) A node re-fetched through a DIFFERENT child list is still the same
-  // object, so it keeps its handle: removing and re-inserting a node does not
-  // change its identity.
+  // object, so it keeps its handle. The real `removeChild` -> `insertBefore`
+  // round trip through these same adapters is driven by
+  // MUT:identity-survives-detach below.
   root.childNodes = {
     length: 2,
     item: (index: number) => (index === 0 ? (b as FakeNode) : index === 1 ? (a as FakeNode) : null),
@@ -195,15 +251,17 @@ test("MUT:identity-node-handle-stable — one node object, one handle across eve
 
 // ---------------------------------------------------------------------------
 // 1b — the element domain answers with the same number (the listener key)
+// MUT:identity-element-domain-shares-table is the mutation this block pins.
 // ---------------------------------------------------------------------------
 test("MUT:identity-element-domain-shares-table — an element has ONE number, whichever adapter reached it", () => {
   // The guest's listener de-dup is keyed by the raw handle
   // (`wit_platform.rs`, `ELEMENT_LISTENERS: HashMap<(u64, String), u64>`). A
   // mount-time listener is attached on the handle `document.create-element`
   // minted; every later patch reaches the same element through
-  // `node-list.item`. If those are two numbers, the de-dup can never remove
-  // what the first render attached: live listeners go 1 -> 2 and stay at 2,
-  // and each click fires the handler twice. Measured on the A1 probe rig.
+  // `node-list.item`. If those were two numbers, the de-dup could not remove
+  // what the first render attached: live listeners went 1 -> 2 and stayed at 2,
+  // and each click fired the handler twice (A1 probe rig; the run is in the
+  // PR's probe section, and MUT:identity-element-domain-shares-table is the pin).
   const { a } = makeTree();
 
   const elementHandle = globalThis.__storeElement(a) as bigint;
@@ -225,8 +283,8 @@ test("MUT:identity-element-domain-shares-table — an element has ONE number, wh
   assert.equal(moduleStoreElement(a), elementHandle, "the module element copy agrees");
   assert.equal(globalThis.__storeElement(a), elementHandle, "a re-store keeps the number");
 
-  // Both lookups resolve it: the handle lives in ONE table but always names the
-  // same DOM object.
+  // Both lookups resolve it: the handle lives in ONE table and names the same
+  // DOM object (MUT:identity-element-domain-shares-table re-breaks this).
   assert.equal(globalThis.__lookupElement(elementHandle), a);
   assert.equal(globalThis.__lookupNode(elementHandle), a);
   assert.equal(moduleLookupElement(elementHandle), a);
@@ -329,8 +387,8 @@ test("MUT:identity-handles-still-resolve — every handle a walk returned resolv
 test("MUT:identity-both-copies-agree — the two helpers.ts copies answer with one handle", () => {
   // helpers.ts carries the same contract twice: the `globalThis.__*` install (what
   // the emitted glue modules reach) and the module exports (what runtime modules
-  // import). Fixing only one leaves the other minting a fresh handle per call —
-  // measured as mutation (d) in the PR — so both are driven here.
+  // import). Fixing only one leaves the other minting a fresh handle per call:
+  // MUT:identity-both-copies-agree is that mutation, so both are driven here.
   const { root, textA } = makeTree();
 
   // Same instance, same node: both copies must return the SAME handle.
@@ -358,7 +416,8 @@ test("MUT:identity-both-copies-agree — the two helpers.ts copies answer with o
   assert.equal(moduleStoreNode(textA), textViaText, "the module copy agrees too");
 
   // Per-instance: identity is scoped like every other table (W4), so the SAME
-  // node gets a different handle in another instance and the two never cross.
+  // node gets a different handle in another instance and the two cannot cross
+  // (MUT:identity-both-copies-agree covers the same-instance half).
   const other = createInstance();
   try {
     const foreign = withInstance(other, () => globalThis.__storeNode(root) as bigint);
@@ -372,6 +431,109 @@ test("MUT:identity-both-copies-agree — the two helpers.ts copies answer with o
   } finally {
     disposeInstance(other);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 4b — each __storeText copy re-reads the table on its own
+// ---------------------------------------------------------------------------
+test("MUT:identity-text-store-reuses — each __storeText copy reuses a text handle it minted", () => {
+  // The both-copies test above starts from the GLOBAL copy, so it cannot tell
+  // whether the module copy (or the global one) re-reads the table at all: the
+  // first call mints and every later call hits whichever copy was fixed.
+  // MUT:identity-text-store-reuses is "delete the identity read from ONE
+  // __storeText copy", and it reds here because each copy is driven twice on
+  // its own object.
+  const { textA, textB } = makeTree();
+
+  const viaGlobal = globalThis.__storeText(textA) as bigint;
+  assert.equal(
+    globalThis.__storeText(textA),
+    viaGlobal,
+    "MUT:identity-text-store-reuses — the global copy must reuse its own text handle",
+  );
+
+  const viaModule = moduleStoreText(textB) as bigint;
+  assert.equal(
+    moduleStoreText(textB),
+    viaModule,
+    "MUT:identity-text-store-reuses — the module copy must reuse its own text handle",
+  );
+
+  // …and the copies agree on an object the OTHER one minted.
+  assert.equal(globalThis.__storeText(textB), viaModule, "the global copy must see the module's text handle");
+  assert.equal(moduleStoreText(textA), viaGlobal, "the module copy must see the global's text handle");
+  assert.equal(globalThis.__storeNode(textA), viaGlobal, "the node adapter agrees with the text adapter");
+  assert.equal(moduleStoreNode(textB), viaModule, "…in the module copy too");
+});
+
+// ---------------------------------------------------------------------------
+// 4c — the WeakMap key guard: primitives keep the pre-change path
+// ---------------------------------------------------------------------------
+test("MUT:identity-guard-removed — a primitive into __storeText mints, never throws", () => {
+  // `cssStyleDeclaration.ts` calls `__storeText` with STRINGS: `item()` returns a
+  // property NAME and `removeProperty()` the old VALUE. A WeakMap cannot hold a
+  // primitive key, so `isIdentityKey` (helpers.ts) sends those calls down the
+  // pre-change fresh-handle path. MUT:identity-guard-removed turns the guard
+  // into `return true`, and the mutated tree throws
+  // "Invalid value used as weak map key" from inside that CSS read — this test
+  // is the pin.
+  const before = globalThis.__nextHandle;
+  const first = globalThis.__storeText("color" as unknown as Text);
+  const second = globalThis.__storeText("color" as unknown as Text);
+  assert.equal(
+    typeof first,
+    "bigint",
+    "MUT:identity-guard-removed — a primitive must still mint a handle, not throw",
+  );
+  assert.equal(typeof second, "bigint");
+  assert.notEqual(first, second, "a primitive has no identity: every call mints (the pre-change path)");
+  assert.equal(globalThis.__nextHandle - before, 2n, "one handle per primitive call");
+
+  // The module copy carries the same guard.
+  assert.equal(
+    typeof moduleStoreText("color" as unknown as Text),
+    "bigint",
+    "MUT:identity-guard-removed — the module copy needs the guard too",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 4d — a real removeChild -> insertBefore round trip keeps the handle
+// ---------------------------------------------------------------------------
+test("MUT:identity-survives-detach — a detached then re-inserted node keeps its handle", () => {
+  // The reorder proxy in test 1 changes the child list's order without touching
+  // the DOM operations. This test drives the REAL adapters — node.removeChild
+  // and node.insertBefore — against a fixture that maintains a live children
+  // array the way the DOM does (node has no DOM, so the fixture is the tree;
+  // the adapters, the handle tables and both lookups are the real ones).
+  // MUT:identity-node-handle-stable is the mutation that breaks it (a fresh
+  // handle on every store, so the re-fetched child comes back as a new number).
+  const parent = makeMutableElement("UL");
+  const child = makeMutableElement("LI");
+  const sibling = makeMutableElement("LI");
+  parent.appendChildNode(child);
+  parent.appendChildNode(sibling);
+
+  const parentHandle = globalThis.__storeElement(parent) as bigint;
+  const childHandle = nodeList_exports.item(node_exports.getChildNodes(parentHandle), 0) as bigint;
+  assert.equal(globalThis.__lookupNode(childHandle), child);
+
+  const sizeBefore = globalThis.__nodeHandles.size;
+  const removed = node_exports.removeChild(parentHandle, childHandle) as bigint;
+  assert.equal(removed, childHandle, "removeChild returns the removed node's own handle");
+  assert.equal(child.parentNode, null, "the fixture really detached the node");
+
+  const reinserted = node_exports.insertBefore(parentHandle, childHandle, undefined) as bigint;
+  assert.equal(reinserted, childHandle, "insertBefore returns the inserted node's own handle");
+  assert.equal(child.parentNode, parent, "the fixture really re-inserted the node");
+
+  const after = nodeList_exports.item(node_exports.getChildNodes(parentHandle), 1) as bigint;
+  assert.equal(
+    after,
+    childHandle,
+    "MUT:identity-survives-detach — a detached and re-inserted node keeps its handle",
+  );
+  assert.equal(globalThis.__nodeHandles.size, sizeBefore, "the round trip minted no handle");
 });
 
 // ---------------------------------------------------------------------------

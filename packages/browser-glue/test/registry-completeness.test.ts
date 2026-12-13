@@ -125,9 +125,10 @@ globalThis.__nextHandle = 1n;
 globalThis.__nextEventHandle = 1n;
 // Faithful to helpers.ts in the part this suite asserts: __storeElement writes
 // ONLY __elementHandles and __storeNode writes ONLY __nodeHandles — a more
-// lenient fixture would mask handle-table routing bugs instead of catching them.
-// (helpers.ts now also keeps a reverse identity table; it is not modelled here,
-// because these stubs replace both store functions wholesale.)
+// lenient fixture would hide handle-table routing bugs from this suite.
+// helpers.ts now also keeps a reverse identity table; it is not modelled here
+// because these stubs replace both store functions wholesale. Its pins live in
+// node-identity.test.ts under MUT:identity-node-handle-stable.
 globalThis.__storeElement = (el) => {
   if (!el) return undefined;
   const handle = globalThis.__nextHandle++;
