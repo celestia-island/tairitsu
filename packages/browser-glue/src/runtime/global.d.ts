@@ -128,13 +128,13 @@ declare global {
    * to be resolvable without awaiting an `import()`: the host resolves it once
    * and installs it here.
    *
-   * A `Map`, NOT an object literal — unlike `__wasiShimModules` above, which is a
-   * plain object the boot assigns. The boot's `installIslands` and
-   * `tairitsu-host-client`'s `installIslands` both normalize to this shape, so use
-   * one of those doors rather than assigning this global yourself. The adapter
-   * also READS an object literal, so a host that modelled its own install on
-   * `__wasiShimModules` still works — but the declared shape here is the one the
-   * installers produce.
+   * Declared as a `Map`, but every reader and writer accepts an object literal
+   * too — unlike `__wasiShimModules` above, which is a plain object only. Use one
+   * of the two install doors (`__TAIRITSU_ISLANDS__.install` in the page lane,
+   * `tairitsu-host-client`'s `installIslands` / `loadComponent({ islands })`) rather
+   * than assigning this global yourself: those are byte-identical implementations
+   * driven against each other by a differential test. Assigning it directly still
+   * works (the adapter reads both shapes), it just skips the normalization.
    *
    * A host with no island installed answers `err` from the adapter rather than
    * failing to load the glue runtime. NOT a sandbox: an island is host-side JS
@@ -142,6 +142,24 @@ declare global {
    * `islandMarkdown.ts`.
    */
   var __TAIRITSU_ISLAND_MODULES__: Map<string, AnyValue> | undefined;
+
+  /**
+   * The page lane's programmatic island door (installed by `boot.template.js`
+   * before the wrapper is imported). One writer per realm:
+   * `install` normalizes a `Map` or a plain object into
+   * `__TAIRITSU_ISLAND_MODULES__` and returns the table that was there before;
+   * `installed` lists the specifiers currently installed.
+   *
+   * This is the door for a host that resolves an island AFTER boot (a dynamic
+   * import of an optional package) — there is no declaration-file channel, see
+   * `islandMarkdown.ts` for why a JSON declaration can never carry a module.
+   */
+  var __TAIRITSU_ISLANDS__:
+    | {
+        install: (islands: Record<string, AnyValue> | Map<string, AnyValue> | undefined) => Map<string, AnyValue> | undefined;
+        installed: () => string[];
+      }
+    | undefined;
 
   var __TAIRITSU_GLUE__: {
     INTERFACES: Record<string, Record<string, (...args: AnyValue[]) => AnyValue>>;

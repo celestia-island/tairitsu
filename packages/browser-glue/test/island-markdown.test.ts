@@ -22,10 +22,14 @@
  *      card. That refusal lives in
  *      `packages/packager/src/wasm/boot.template.js::buildImports`, so this file
  *      extracts that real function and drives it.
- *   4. THE WRITER (MUT:island-installer-vs-adapter-disagree). The adapter reads a
- *      table, so SOMETHING has to write it: the boot's installer and the host
- *      client's `islands` option are driven against the real adapter here,
- *      because a read with no writer is a feature that silently never works.
+ *   4. THE WRITERS, BOTH OF THEM (MUT:island-installer-vs-adapter-disagree,
+ *      MUT:island-host-client-door-rejects-map). The adapter reads a table, so
+ *      SOMETHING has to write it, and the first cut shipped a read whose only
+ *      writer was a comment. The boot's `installIslands` AND the host client's
+ *      real `installIslands` export are both imported/executed here, driven
+ *      through the same matrix and against the real adapter — a differential
+ *      test, because the two doors are literally two copies (a page template and
+ *      a module cannot share a code unit) and drifted apart once already.
  *
  * Run with: npm run test
  *       or: node --experimental-strip-types --test test/island-markdown.test.ts
@@ -48,6 +52,7 @@ const REPO = join(PKG, "..", "..");
 const WIT_DIR = join(REPO, "packages", "browser-worlds", "wit", "composed");
 const WIT_MIRROR_DIR = join(REPO, "packages", "web", "wit", "composed");
 const BOOT = join(REPO, "packages", "packager", "src", "wasm", "boot.template.js");
+const HOST_CLIENT_SRC = join(REPO, "packages", "npm", "tairitsu-host-client", "src", "index.ts");
 const ISLAND = "@tairitsu-island/markdown";
 const SPECIFIER = "@tairitsu-glue/island-markdown";
 
@@ -71,6 +76,24 @@ const { islandMarkdown_exports } = await import("../src/runtime/islandMarkdown.t
 
 /** The render export, typed as the loose callable the tests drive. */
 const render = islandMarkdown_exports.render;
+
+/**
+ * The boot template's `installIslands`, extracted from the REAL source so the
+ * tests drive the shipped function rather than a re-implementation. Bound to the
+ * real `globalThis` because that is the realm the adapter reads.
+ */
+function installIslandsFromBoot() {
+  if (installIslandsFromBoot.cached) return installIslandsFromBoot.cached;
+  const boot = readFileSync(BOOT, "utf8");
+  const start = boot.indexOf("const installIslands = (islands) => {");
+  assert.ok(start > 0, "the boot template no longer installs islands");
+  const end = boot.indexOf("\n        };", start);
+  assert.ok(end > start, "installIslands does not end where expected");
+  const body = boot.slice(start, end + "\n        };".length);
+  const factory = new Function("globalThis", body + "\nreturn installIslands;");
+  installIslandsFromBoot.cached = factory(globalThis);
+  return installIslandsFromBoot.cached;
+}
 
 /** Function names declared by an interface in a composed WIT copy. */
 function declaredFunctions(witFile, interfaceName, dir = WIT_DIR) {
@@ -112,9 +135,11 @@ test("island-markdown: declared in the world with exactly one op", () => {
   // compile a call to it, and the other three have nothing to wire.
   // MUT:island-wit-missing
   const declared = declaredFunctions("_handwritten.wit", "island-markdown");
+  // MUT:island-wit-missing
   assert.deepEqual(declared, ["render"], "the interface must declare exactly `render`");
 
   const world = readFileSync(join(WIT_DIR, "browser-full.wit"), "utf8");
+  // MUT:island-world-import-dropped
   assert.match(
     world,
     /^\s+import island-markdown;$/m,
@@ -153,6 +178,7 @@ test("island-markdown.render: the WIT declares the same one parameter", () => {
   // Pin BOTH sides of the count. `render.length === 1` alone would stay green if
   // the WIT later grew a parameter, which is the direction the guest notices.
   // MUT:island-wit-arity-drift
+  // MUT:island-wit-arity-drift
   assert.equal(declaredArity("_handwritten.wit", "island-markdown", "render"), 1);
   assert.deepEqual(
     Object.keys(islandMarkdown_exports).map((name) => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)),
@@ -180,6 +206,7 @@ test("island-markdown.render: an installed island\'s HTML comes back VERBATIM", 
   // The adapter is a shim, not a second renderer: whatever the island returns is
   // the answer. A wrapper that post-processed it would be the duplicate
   // implementation this island exists to delete, and it would do so invisibly.
+  // MUT:island-adapter-post-processes
   // MUT:island-adapter-post-processes
   const html = '<p><strong>x</strong></p>\n<img src="x" onerror="alert(1)">';
   installIsland({ render: (src) => `${src}::${html}` });
@@ -373,17 +400,108 @@ test("the boot publishes an install door for a host that resolves an island late
   const boot = readFileSync(BOOT, "utf8");
   assert.match(boot, /globalThis\.__TAIRITSU_ISLANDS__ = \{/);
   assert.match(boot, /install: installIslands,/);
-  assert.match(boot, /if \(capabilities\.islands !== undefined\)/, "the declaration channel must install too");
+  // …and NO LIVE declaration-file channel: the declaration reaches the boot as
+  // JSON, JSON cannot carry a function, so an `islands` key there would install
+  // `{}` and the adapter would answer "is installed but exports no render()"
+  // forever — a permanent err naming the wrong cause. Pinned as an ABSENCE so the
+  // dead channel cannot come back. Only COMMENT lines may mention it (the boot
+  // explains why it is absent), so the assertion reads the live code only.
+  // MUT:island-declaration-channel-revived
+  const liveCodeMentions = boot
+    .split("\n")
+    .filter((line) => /capabilities\.islands/.test(line))
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line));
+  assert.deepEqual(
+    liveCodeMentions,
+    [],
+    "there must be no declaration-file channel for islands: JSON cannot carry a module",
+  );
 });
 
-test("the host client exports the same writer", () => {
-  // Point ② of the four is the registry; this is the CLIENT side of the writer, so
-  // a host that loads the component itself (no page boot) can install an island.
-  // MUT:island-host-client-writer-missing
-  const source = readFileSync(join(REPO, "packages", "npm", "tairitsu-host-client", "src", "index.ts"), "utf8");
-  assert.match(source, /export function installIslands\(/);
-  assert.match(source, /islands\?: Record<string, unknown>;/);
-  assert.match(source, /installIslands\(islands\);/, "loadComponent must install what it is given");
+test("BOTH writer doors produce the same table (differential), Map and object alike", async () => {
+  // The two doors are two COPIES — a page template inlined into the dist and a
+  // module in a published package cannot share a code unit — so this drives both
+  // real implementations through one matrix and requires the same table from
+  // each. That is the mechanical answer to "the two doors drifted": they did, in
+  // the first cut (boot accepted a Map, the host client emptied the table).
+  // MUT:island-host-client-door-rejects-map
+  const hostClient = await import(HOST_CLIENT_SRC);
+
+  /** One door's isolation: install, read the table, restore. */
+  const through = (door, input) => {
+    const before = globalThis.__TAIRITSU_ISLAND_MODULES__;
+    try {
+      door(input);
+      const table = globalThis.__TAIRITSU_ISLAND_MODULES__;
+      return [...table.entries()].map(([specifier, module]) => specifier);
+    } finally {
+      globalThis.__TAIRITSU_ISLAND_MODULES__ = before;
+    }
+  };
+
+  const bootDoor = installIslandsFromBoot();
+  const inputs = [
+    ["a Map", () => new Map([[ISLAND, { render: () => "<p>x</p>" }]])],
+    ["a plain object", () => ({ [ISLAND]: { render: () => "<p>x</p>" } })],
+    ["a Map with a hole", () => new Map([[ISLAND, undefined]])],
+    ["an object with a hole", () => ({ [ISLAND]: undefined })],
+    ["absent", () => undefined],
+  ];
+  for (const [label, make] of inputs) {
+    assert.deepEqual(
+      through(hostClient.installIslands, make()),
+      through(bootDoor, make()),
+      `the two install doors disagree for ${label}`,
+    );
+  }
+
+  // The falsy-drop rule is observable, so it is pinned: a hole must not sit in
+  // the table as an entry, or `__TAIRITSU_ISLANDS__.installed()` would advertise a
+  // specifier whose module is `undefined` — "installed" and "absent" at once.
+  // MUT:island-falsy-entry-kept
+  globalThis.__TAIRITSU_ISLAND_MODULES__ = undefined;
+  try {
+    hostClient.installIslands({ [ISLAND]: undefined });
+    assert.equal(globalThis.__TAIRITSU_ISLAND_MODULES__.size, 0, "a hole must not become an entry");
+    assert.deepEqual([...globalThis.__TAIRITSU_ISLAND_MODULES__.keys()], []);
+  } finally {
+    installIsland(undefined);
+  }
+
+  // And the shape that actually bit the first cut: a Map handed to the host
+  // client must KEEP its island, not silently produce an empty table.
+  globalThis.__TAIRITSU_ISLAND_MODULES__ = undefined;
+  try {
+    hostClient.installIslands(new Map([[ISLAND, { render: (src) => `<p>${src}</p>` }]]));
+    assert.equal(globalThis.__TAIRITSU_ISLAND_MODULES__.size, 1, "a Map must not be emptied");
+    const rendered = render("x");
+    assert.equal(rendered.tag, "ok", "the adapter must see the island the Map carried");
+    assert.equal(rendered.val, "<p>x</p>");
+  } finally {
+    installIsland(undefined);
+  }
+});
+
+test("loadComponent without an \`islands\` option leaves the table ALONE, it does not clear it", async () => {
+  // Adjacent code used to default `islands = {}` and install unconditionally, so
+  // loading any component wiped islands a boot (or an earlier install) had put in
+  // place, and the next render said "not installed" for a module the process is
+  // still holding. A missing option means "leave it alone", not "remove it".
+  // MUT:island-load-component-clears-table
+  const hostClient = await import(HOST_CLIENT_SRC);
+  const wrapper = { ready: () => {}, exports: {} };
+  globalThis.__TAIRITSU_ISLAND_MODULES__ = new Map([[ISLAND, { render: () => "<p>kept</p>" }]]);
+  try {
+    await hostClient.loadComponent({ module: wrapper }).catch(() => {});
+    assert.equal(
+      globalThis.__TAIRITSU_ISLAND_MODULES__.size,
+      1,
+      "loadComponent without an islands option must not clear the table",
+    );
+    assert.deepEqual([...globalThis.__TAIRITSU_ISLAND_MODULES__.keys()], [ISLAND]);
+  } finally {
+    installIsland(undefined);
+  }
 });
 
 test("a guest declaring island-markdown on a host without the adapter is REFUSED by name", () => {

@@ -37,10 +37,15 @@ registry provides (28 today) plus all six shim modules. That set now includes
 out loud: **`island-markdown` is host-side JS and is NOT capability-sandboxed** — once a
 component declares it and the host provides it, the island runs with full page rights
 (network, storage, DOM; recon `A3-RECON.md` §5). What the grant buys is one auditable
-implementation plus a dependency gate, never isolation. Islands are installed into
-`globalThis.__TAIRITSU_ISLAND_MODULES__` by the boot (or by
-`tairitsu-host-client`'s `islands` option); an island the host does not ship answers a
-named `err`, never an empty render. The default is **emitted
+implementation plus a dependency gate, never isolation.
+
+Islands are installed **programmatically only** — `globalThis.__TAIRITSU_ISLANDS__.install(…)`
+in the page lane, or `tairitsu-host-client`'s `loadComponent({ islands })` in the library
+lane. There is deliberately no `islands` key in `tairitsu-capabilities.json`: that file is
+JSON, JSON cannot carry a function, so a module routed through it would install as `{}` and
+the adapter would answer *"is installed but exports no render()"* forever — a permanent
+error naming the wrong cause. An island the host does not install answers a named `err`,
+never an empty render. The default is **emitted
 from the registry** (`registryInterfaceNames()`), and the test in
 `packages/browser-glue/test/instance.test.ts` re-emits into a fresh directory
 and compares the emitted list with the registry's keys, the shim list with the

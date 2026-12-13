@@ -22,16 +22,22 @@
  * WHO WRITES THAT TABLE — this is the half a reader of the adapter alone cannot
  * see, and a read with no writer is a feature that silently never works:
  *
- *   * `packages/packager/src/wasm/boot.template.js` installs it before the
- *     wrapper is imported, from `capabilities.islands` in the capability
- *     declaration, and exposes `globalThis.__TAIRITSU_ISLANDS__.install(…)` for
- *     a host that resolves an island after boot;
+ *   * `packages/packager/src/wasm/boot.template.js` exposes
+ *     `globalThis.__TAIRITSU_ISLANDS__.install(…)`, and publishes an empty table
+ *     before the wrapper is imported so the read always has a table to consult;
  *   * `packages/npm/tairitsu-host-client/src/index.ts` exports the same
  *     `installIslands()` and its `loadComponent({ islands })` option is the
  *     supported door for a host that loads the component itself.
  *
  * Both normalize to a `Map` keyed by package specifier and drop absent entries,
- * so "not installed" always means the module is really absent.
+ * so "not installed" always means the module is really absent. Both accept a
+ * `Map` or a plain object, because both are shapes a host reaches for.
+ *
+ * There is deliberately NO declaration-file channel (`capabilities.islands`): the
+ * capability declaration arrives as JSON, JSON cannot carry a function, and a
+ * module routed through it would install as `{}` and make this adapter answer
+ * "is installed but exports no render()" forever — a permanent err naming the
+ * wrong cause. Only doors that can carry CODE install islands.
  *
  * HONEST BOUNDARY: an island is HOST-SIDE JavaScript, not a wasm component, and
  * it is NOT capability-sandboxed. Granting this interface grants the code behind

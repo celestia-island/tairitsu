@@ -105,8 +105,8 @@ const WIRED = {
     module: "wheelEvent",
     unwired: [],
   },
-  // The first third-party JS island. Listed here for the same reason as the six
-  // above: a `tairitsu-web` guest that calls it cannot instantiate without the
+  // The first third-party JS island. Listed here for the same reason as the
+  // others above: a `tairitsu-web` guest that calls it cannot instantiate without the
   // host export, and the per-function pin is the stricter half of the coverage
   // (the interface-level half is `scripts/check_wit_ops.py`). It has ONE op and
   // the adapter is a shim, so `unwired` is empty by construction — the island

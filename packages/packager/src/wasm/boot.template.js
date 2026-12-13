@@ -270,17 +270,27 @@
         // Third-party JS islands. A WIT island op is SYNCHRONOUS, so its module
         // cannot be reached with an awaited import() — the host installs the
         // modules it ships under their package specifiers and the glue adapter
-        // reads this table. Same shape as __wasiShimModules below: the host
-        // writes it, the runtime reads it, and an empty/absent table means "this
-        // host ships no island", which the adapter reports as a named err.
+        // reads this table. The runtime reads it; an empty/absent table means
+        // "this host ships no island", which the adapter reports as a named err.
         //
-        // It is published BEFORE the wrapper is imported: the adapter resolves
-        // the module at CALL time, but a page that installs it later would
-        // otherwise render one frame of "not installed" from a module that was
-        // always there. A host that wants an island provides it here — through
-        // tairitsu-host-client's `islands` option, or by assigning this global
-        // before boot.
+        // WHY THERE IS NO DECLARATION CHANNEL (no `capabilities.islands`): the
+        // capability declaration reaches this file as JSON from
+        // `/tairitsu-capabilities.json`, and JSON cannot carry a function. A
+        // module routed through it would arrive as `{}` and the adapter would
+        // answer "is installed but exports no render()" — a PERMANENT err that
+        // names the wrong cause, on a channel that can never work. So an island
+        // is installed PROGRAMMATICALLY only: `__TAIRITSU_ISLANDS__.install()`
+        // below, or `tairitsu-host-client`'s `loadComponent({ islands })`.
+        // Those are the doors that can actually carry code.
+        // The canonical normalization. `tairitsu-host-client` ships a BYTE-IDENTICAL
+        // copy (it cannot import this file: this is a page template, not a module),
+        // and `packages/browser-glue/test/island-markdown.test.ts` drives both
+        // copies through the same matrix — Map, plain object, holes, absent — and
+        // requires the same table from each. That differential test is what keeps
+        // the two doors from drifting apart, which is exactly how the first cut
+        // shipped a Map-rejecting host-client door beside a Map-accepting boot.
         const installIslands = (islands) => {
+            const previous = globalThis.__TAIRITSU_ISLAND_MODULES__;
             const table = islands instanceof Map
                 ? new Map(islands)
                 : new Map(Object.entries(islands || {}));
@@ -288,13 +298,15 @@
                 if (!module) table.delete(specifier);
             }
             globalThis.__TAIRITSU_ISLAND_MODULES__ = table;
-            return table;
+            return previous;
         };
+        // Only when nothing is installed yet: `loadComponent` and a later
+        // `__TAIRITSU_ISLANDS__.install()` must not be undone by a second boot.
         if (!globalThis.__TAIRITSU_ISLAND_MODULES__) installIslands(undefined);
 
-        // The programmatic install door for a host that resolves an island AFTER
-        // boot (a dynamic import of an optional package). Same function, so the
-        // table has exactly one writer and the adapter's read has one contract.
+        // The programmatic install door for a host that resolves an island (a
+        // dynamic import of an optional package). Same function, so the table has
+        // exactly one writer per realm and the adapter's read has one contract.
         globalThis.__TAIRITSU_ISLANDS__ = {
             install: installIslands,
             installed: () => [...(globalThis.__TAIRITSU_ISLAND_MODULES__ || new Map()).keys()],
@@ -303,12 +315,6 @@
         // Build imports object from the DECLARED capabilities only.
         const buildImports = async (capabilities) => {
             const imports = {};
-            // Islands the declaration names must be installed before anything
-            // reads the table; `capabilities.islands` is the host's channel, and
-            // a module it does not carry is refused like any other capability.
-            if (capabilities.islands !== undefined) {
-                installIslands(capabilities.islands);
-            }
             const declaredInterfaces = new Set(
                 (capabilities.interfaces || []).map(normalizeInterface),
             );
