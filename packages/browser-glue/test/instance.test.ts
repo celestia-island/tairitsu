@@ -243,6 +243,7 @@ test("every delegate name maps to a real table (the scroll regression)", async (
       "__tairitsuResizeListeners",
       "__tairitsuWsCallbacks",
       "__subEventHandles",
+      "__nodeIdentity",
     ];
     // `__elementReverseMap` is deliberately absent until the reverse index is
     // built (an eager empty Map would make its builder early-return), so it is

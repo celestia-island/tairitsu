@@ -4,26 +4,128 @@ installGlobalDelegates();
 
 // Initialize global handle tables
 
+/**
+ * Whether `value` may key the reverse identity table.
+ *
+ * A WeakMap key has to be an object. Every real DOM node is one, but this
+ * runtime's `__storeText` is ALSO called with primitives: the CSS declaration
+ * adapter forwards `item()` / `removeProperty()` results (property NAMES and
+ * old VALUES — strings) into it (`cssStyleDeclaration.ts`). Those keep today's
+ * behaviour exactly — a fresh handle in `__textHandles` — instead of throwing
+ * "Invalid value used as weak map key" from inside a CSS read.
+ */
+function isIdentityKey(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
 // Set globalThis helper functions (for use in generated blob URL modules)
 // IMPORTANT: Always access globalThis directly, never cache in local variables
+//
+// ── Node identity (D4 / #214, D5 / #215) ──────────────────────────────────
+//
+// `__storeNode` used to be a pure forward table: `__nodeHandles.set(
+// __nextHandle++, node)`. Nothing mapped a node BACK to the handle it already
+// had, so every walk that reached the same DOM node minted a fresh number for
+// it — and `tairitsu-web` walks child lists on every patch:
+// `apply_patch` -> `get_child_at` -> `node.getChildNodes` ->
+// `node-list.item` (`wit_platform.rs`), `node.get-first-child`, plus the
+// mutation/resize callback bridges. Two consequences, both measured by the A1
+// probe (report `ui-stack-restructure-20261211/A1-PROBE.md` §3):
+//
+//   * D4 (#214): a 1000-row text update costs 8104 glue calls and mints ~2000
+//     dead handles per render, so neither side can cache by handle;
+//   * D5 (#215): the guest's listener de-dup (`wit_platform.rs`'s
+//     `ELEMENT_LISTENERS`, keyed by the RAW handle) never matched a key across
+//     renders, so `remove_event_listener` never ran, every re-render stacked
+//     another DOM listener, and the main thread livelocked.
+//
+// `__nodeIdentity` is the reverse table that ends that: per instance, keyed by
+// the DOM node OBJECT (never by tag, `nodeName`, or any value — two siblings
+// with the same tag are two nodes and keep two handles), holding the ONE handle
+// that object has for the lifetime of this instance's tables.
+//
+// Why a WeakMap, and what happens when the forward table names a node the
+// reverse table has forgotten: it cannot happen. The forward table that minted
+// the handle (`__nodeHandles` / `__textHandles` / `__elementHandles`) holds the
+// value STRONGLY, so for as long as a handle resolves, its key is reachable and
+// the WeakMap entry is alive. A miss is therefore only possible for a node that
+// has no handle yet — i.e. one no lookup could have resolved — and that miss
+// mints, exactly like the pre-change path. The reverse direction
+// (a WeakMap entry whose forward entry is gone) is what the per-instance
+// identity table rules out: both are dropped together when the instance is
+// disposed, and `dispose` replaces the WeakMap because it cannot be cleared.
+//
+// Two node DOMAINS, one identity: `__storeNode` and `__storeText` share this
+// table, so a Text node answers with the same handle whether it arrived through
+// `create-text-node` or through the first walk that reached it. That is what
+// makes a text node's identity total instead of per-op.
+//
+// The ELEMENT table is in it too, for the same reason one level up: an Element
+// is a Node, and two adapters reach one element from different directions
+// (`document.create-element` at mount, `node-list.item` in every patch), so a
+// per-op identity would keep the mount-time handle and the patch-time handle
+// apart. The domain tables keep recording WHICH op minted a handle
+// (`__storeNode` writes `__nodeHandles`, `__storeElement` writes
+// `__elementHandles`, `callbackValues.ts` owns that contract), but the NUMBER a
+// DOM object answers with is one number — and an element handle is registered in
+// BOTH tables, because the lookups fall back across domains while the 27 direct
+// `__elementHandles.get` readers do not.
 globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L40
   if (!el) return undefined;
+  // Same reverse table as `__storeNode`: an Element IS a Node, and the guest
+  // keys "which listener does this element already have" by the raw number
+  // (`ELEMENT_LISTENERS` in `wit_platform.rs`), so a mount-time handle from
+  // `create-element` and a patch-time handle from `node-list.item` must be the
+  // SAME number or the de-dup can never remove what the first render attached.
+  // Measured: without this, a re-rendered element keeps exactly one listener
+  // nobody can remove (live count 1 -> 2 -> flat at 2, and one click then fires
+  // the handler twice); with it the count stays at 1.
+  const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
+  if (known !== undefined) {
+    // One object, one NUMBER — and both tables name it. The number may have
+    // been minted by the node/text adapter (an element first reached through
+    // `node-list.item`), and 27 readers outside this file read
+    // `__elementHandles` DIRECTLY with no cross-domain fallback
+    // (`element.ts:17`, `observers.ts:4`, 25 in `platformHelpers.ts`, e.g.
+    // `platformHelpers.ts:106`): they
+    // would answer `undefined` — `getBoundingClientRect` → {0,0,0,0},
+    // contenteditable ops → a no-op, `node.getParentElement`'s scan →
+    // undefined. Registering the hit keeps them correct without touching a
+    // single one of those readers. (Round-2 review, S1: returning the hit
+    // WITHOUT this registration was the regression.)
+    globalThis.__elementHandles.set(known, el);
+    return known;
+  }
   const handle = globalThis.__nextHandle++;
   globalThis.__elementHandles.set(handle, el);
+  if (isIdentityKey(el)) globalThis.__nodeIdentity.set(el, handle);
   return handle;
 };
 
 globalThis.__storeNode = function (node: Node | null) {
+  // `null` is not a node: it has no identity to preserve and no handle to
+  // reuse, so this stays exactly what it was — no handle at all. Callers depend
+  // on it: WIT `get-previous-sibling` / `get-first-child` are `option<u64>`,
+  // and `undefined` is how this runtime spells `none`. Minting a handle here
+  // would hand the guest a number that resolves to nothing.
   if (!node) return undefined;
+  const known = isIdentityKey(node) ? globalThis.__nodeIdentity.get(node) : undefined;
+  if (known !== undefined) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__nodeHandles.set(handle, node);
+  if (isIdentityKey(node)) globalThis.__nodeIdentity.set(node, handle);
   return handle;
 };
 
 globalThis.__storeText = function (text: Text | null) {
   if (!text) return undefined;
+  // Same reverse table as `__storeNode`: a Text is a Node, so one object must
+  // never answer with two handles just because a different op reached it first.
+  const known = isIdentityKey(text) ? globalThis.__nodeIdentity.get(text) : undefined;
+  if (known !== undefined) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__textHandles.set(handle, text);
+  if (isIdentityKey(text)) globalThis.__nodeIdentity.set(text, handle);
   return handle;
 };
 
@@ -58,25 +160,55 @@ globalThis.__lookupNode = function (handle: bigint) {
   return node;
 };
 
-// Local function exports for use within runtime modules
+// ── The module-export twins of the same four ops ──────────────────────────
+//
+// These exports are SOURCE-LEVEL symmetry, not an artifact contract. The
+// shipped `dist/runtime.js` calls only the `globalThis` copies above, and
+// esbuild tree-shakes these four exports out of it: no `src/` module imports
+// `./helpers` (the emitted glue delegates through `globalThis.__TAIRITSU_GLUE__`
+// and the runtime entry imports this file for side effects only), so the bundle
+// carries `globalThis.__storeElement = function` once and
+// `function storeElement(` zero times. They exist for tests that import this
+// module directly, and for a future bundler or realm that keeps them. Both
+// copies carry the reverse identity table through the same per-instance
+// delegates; `test/node-identity.test.ts` pins that symmetry copy by copy
+// (`MUT:identity-both-copies-agree`, `MUT:identity-text-store-reuses`), while
+// the artifact's own behaviour is pinned through the `globalThis` copies.
+
 export function storeElement(el: any) { // ts-escape-ok: retires with L40
+  // Twin of `globalThis.__storeElement` above, identity table and the
+  // hit registration included.
   if (!el) return undefined;
+  const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
+  if (known !== undefined) {
+    globalThis.__elementHandles.set(known, el);
+    return known;
+  }
   const handle = globalThis.__nextHandle++;
   globalThis.__elementHandles.set(handle, el);
+  if (isIdentityKey(el)) globalThis.__nodeIdentity.set(el, handle);
   return handle;
 }
 
 export function storeNode(node: Node | null) {
+  // Twin of `globalThis.__storeNode` above, including the `null` contract and
+  // the WeakMap key guard.
   if (!node) return undefined;
+  const known = isIdentityKey(node) ? globalThis.__nodeIdentity.get(node) : undefined;
+  if (known !== undefined) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__nodeHandles.set(handle, node);
+  if (isIdentityKey(node)) globalThis.__nodeIdentity.set(node, handle);
   return handle;
 }
 
 export function storeText(text: Text | null) {
   if (!text) return undefined;
+  const known = isIdentityKey(text) ? globalThis.__nodeIdentity.get(text) : undefined;
+  if (known !== undefined) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__textHandles.set(handle, text);
+  if (isIdentityKey(text)) globalThis.__nodeIdentity.set(text, handle);
   return handle;
 }
 

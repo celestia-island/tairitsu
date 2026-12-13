@@ -44,6 +44,12 @@ export interface InstanceTables {
   tairitsuResizeListeners: Map<bigint, unknown>;
   tairitsuWsCallbacks: Map<bigint, unknown>;
   subEventHandles: WeakMap<object, bigint>;
+  // Reverse identity for the node/text DOMAINS: one DOM node OBJECT -> the one
+  // handle it has for this instance's lifetime (`helpers.ts`). Keyed by the
+  // object, never by tag/nodeName, so two same-tag siblings stay two handles.
+  // The forward tables hold the node strongly, so an entry lives exactly as long
+  // as a handle that names it.
+  nodeIdentity: WeakMap<object, bigint>;
   // Timer / animation / websocket state bags: their ids are handed to the guest,
   // so a shared bag lets one instance cancel another's timer.
   timerState: { timeoutCallbacks: Map<number, number>; intervalCallbacks: Map<number, number>; nextTimeoutId: number };
@@ -93,6 +99,7 @@ export class TairitsuInstance {
     tairitsuResizeListeners: new Map(),
     tairitsuWsCallbacks: new Map(),
     subEventHandles: new WeakMap(),
+    nodeIdentity: new WeakMap(),
     timerState: { timeoutCallbacks: new Map(), intervalCallbacks: new Map(), nextTimeoutId: 1 },
     animState: { animationCallbacks: new Map(), nextAnimationId: 1 },
     wsState: { nextCallbackId: 1 },
@@ -182,6 +189,13 @@ export class TairitsuInstance {
     for (const key of Object.keys(this.counters) as (keyof typeof this.counters)[]) {
       this.counters[key] = this.seed;
     }
+
+    // WeakMaps cannot be cleared, so the loop above skips them. The reverse
+    // identity table is the one WeakMap whose STALENESS would be observable: a
+    // hit would answer with a handle whose forward entry was just dropped above.
+    // Replacing it means a disposed instance mints (and then fails as "not
+    // found" through the forward tables) instead of reusing a dead number.
+    this.tables.nodeIdentity = new WeakMap();
 
     // The state bags hold ids and callbacks too; clear them with the tables.
     this.tables.timerState.timeoutCallbacks.clear();
@@ -307,6 +321,7 @@ const TABLE_NAMES = [
   "__tairitsuResizeListeners",
   "__tairitsuWsCallbacks",
   "__subEventHandles",
+  "__nodeIdentity",
   "__eventHandles",
   "__dispatchingEvents",
 ] as const;
