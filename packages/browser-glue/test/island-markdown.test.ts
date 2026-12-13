@@ -393,6 +393,50 @@ test("the boot's installer and the adapter agree: installed renders, absent errs
   }
 });
 
+test("the install door's installed() reads BOTH table shapes, and is never the thing that breaks", () => {
+  // `installed()` is a DIAGNOSTIC: it is what a host calls when it wants to know
+  // whether its islands landed. A page script may assign a plain object before
+  // boot (the boot's `if (!__TAIRITSU_ISLAND_MODULES__)` guard exists to keep that
+  // assignment, and `__wasiShimModules` is an object too), so `table.keys()` on
+  // that shape threw `keys is not a function` — out of the one call that must
+  // never be the thing that fails. Both shapes, plus the direct-assignment path.
+  // MUT:island-installed-map-only
+  const boot = readFileSync(BOOT, "utf8");
+  const start = boot.indexOf("globalThis.__TAIRITSU_ISLANDS__ = {");
+  assert.ok(start > 0, "the install door is gone");
+  const end = boot.indexOf("\n        };", start);
+  const body = boot.slice(start, end + "\n        };".length);
+  const prior = boot.indexOf("const installIslands = (islands) => {");
+  const priorEnd = boot.indexOf("\n        };", prior);
+  const installFn = boot.slice(prior, priorEnd + "\n        };".length);
+  const factory = new Function("globalThis", installFn + "\n" + body + "\nreturn globalThis.__TAIRITSU_ISLANDS__;");
+  const door = factory(globalThis);
+
+  const previous = globalThis.__TAIRITSU_ISLAND_MODULES__;
+  try {
+    // A Map, through the door's own install.
+    door.install(new Map([[ISLAND, { render: () => "<p>x</p>" }]]));
+    assert.deepEqual(door.installed(), [ISLAND], "a Map's keys must be listed");
+    assert.equal(render("x").tag, "ok", "the adapter must still resolve the Map-installed island");
+
+    // A plain object, through the door's own install.
+    door.install({ [ISLAND]: { render: () => "<p>x</p>" } });
+    assert.deepEqual(door.installed(), [ISLAND], "an object's keys must be listed");
+
+    // The path the boot's guard exists for: a page script assigned an object
+    // BEFORE boot. installed() must read it, not throw.
+    globalThis.__TAIRITSU_ISLAND_MODULES__ = { [ISLAND]: { render: () => "<p>x</p>" } };
+    assert.deepEqual(door.installed(), [ISLAND], "a pre-boot object assignment must be readable");
+    assert.equal(render("x").tag, "ok", "the adapter must resolve a pre-boot object assignment");
+
+    // And nothing installed is an empty list, not a throw.
+    globalThis.__TAIRITSU_ISLAND_MODULES__ = undefined;
+    assert.deepEqual(door.installed(), []);
+  } finally {
+    globalThis.__TAIRITSU_ISLAND_MODULES__ = previous;
+  }
+});
+
 test("the boot publishes an install door for a host that resolves an island later", () => {
   // A dynamic import of an optional package resolves AFTER boot, so the table
   // needs a door that is not the static declaration path.
@@ -454,6 +498,34 @@ test("BOTH writer doors produce the same table (differential), Map and object al
       `the two install doors disagree for ${label}`,
     );
   }
+
+  // The DOCUMENTED relation between the two copies is "the same statements once
+  // whitespace is normalized" — so that is measured here, not taken on trust. If
+  // one door gains a guard the other lacks, the claim in three file headers goes
+  // false and this assertion is what notices.
+  // MUT:island-doors-statements-diverge
+  const statements = (text) => {
+    const body = text.slice(text.indexOf("{") + 1, text.lastIndexOf("}"));
+    return body
+      .replace(/\/\/[^\n]*/g, "")
+      .split(";")
+      .map((part) => part.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+  };
+  const bootSource = readFileSync(BOOT, "utf8");
+  const bootStart = bootSource.indexOf("const installIslands = (islands) => {");
+  const bootEnd = bootSource.indexOf("\n        };", bootStart) + "\n        };".length;
+  const hostSource = readFileSync(HOST_CLIENT_SRC, "utf8");
+  const hostStart = hostSource.indexOf("export function installIslands(");
+  const hostEnd = hostSource.indexOf("\n}", hostStart) + 2;
+  const bootStatements = statements(bootSource.slice(bootStart, bootEnd));
+  const hostStatements = statements(hostSource.slice(hostStart, hostEnd));
+  assert.equal(bootStatements.length, 5, "the boot door should carry five statements");
+  assert.deepEqual(
+    hostStatements,
+    bootStatements,
+    "the two install doors must carry the same statements modulo whitespace",
+  );
 
   // The falsy-drop rule is observable, so it is pinned: a hole must not sit in
   // the table as an entry, or `__TAIRITSU_ISLANDS__.installed()` would advertise a

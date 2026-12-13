@@ -120,12 +120,15 @@ declare global {
  * is `[]` — which silently wiped the islands and read afterwards as "not
  * installed", a diagnosis pointing at the wrong system entirely.
  *
- * This function is BYTE-IDENTICAL to the boot template's copy. It cannot be the
- * same *code unit*: `boot.template.js` is a page template inlined into the dist,
- * not a module, so the host client cannot import it and the page cannot import
- * this. A differential test in `packages/browser-glue/test/island-markdown.test.ts`
- * drives BOTH copies through the same matrix (Map / object / holes / absent) and
- * requires the same table out of each, which is what keeps them from drifting.
+ * This function carries the SAME FIVE STATEMENTS as the boot template's copy once
+ * whitespace is normalized — measured by a test that extracts both function bodies
+ * and compares them, never "byte-identical": the boot's is an untyped arrow and
+ * this is an exported, typed function. It cannot be the same *code unit* either:
+ * `boot.template.js` is a page template inlined into the dist, not a module, so the
+ * host client cannot import it and the page cannot import this. A differential test
+ * in `packages/browser-glue/test/island-markdown.test.ts` drives BOTH copies through
+ * the same matrix (Map / object / holes / absent) and requires the same table out of
+ * each — that is what actually keeps them from drifting.
  *
  * Returns the table that was in place before, so a caller can put the old world
  * back; `loadComponent` ignores the return (host furniture, not per-import state)

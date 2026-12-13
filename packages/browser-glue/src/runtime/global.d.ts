@@ -132,8 +132,10 @@ declare global {
    * too — unlike `__wasiShimModules` above, which is a plain object only. Use one
    * of the two install doors (`__TAIRITSU_ISLANDS__.install` in the page lane,
    * `tairitsu-host-client`'s `installIslands` / `loadComponent({ islands })`) rather
-   * than assigning this global yourself: those are byte-identical implementations
-   * driven against each other by a differential test. Assigning it directly still
+   * than assigning this global yourself: those carry the same logic (the same five
+   * statements once whitespace is normalized — they cannot share a code unit) and a
+   * differential test drives them against each other; it also compares the two
+   * bodies statement by statement. Assigning it directly still
    * works (the adapter reads both shapes), it just skips the normalization.
    *
    * A host with no island installed answers `err` from the adapter rather than

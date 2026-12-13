@@ -282,13 +282,18 @@
         // is installed PROGRAMMATICALLY only: `__TAIRITSU_ISLANDS__.install()`
         // below, or `tairitsu-host-client`'s `loadComponent({ islands })`.
         // Those are the doors that can actually carry code.
-        // The canonical normalization. `tairitsu-host-client` ships a BYTE-IDENTICAL
-        // copy (it cannot import this file: this is a page template, not a module),
-        // and `packages/browser-glue/test/island-markdown.test.ts` drives both
-        // copies through the same matrix — Map, plain object, holes, absent — and
-        // requires the same table from each. That differential test is what keeps
-        // the two doors from drifting apart, which is exactly how the first cut
-        // shipped a Map-rejecting host-client door beside a Map-accepting boot.
+        // The canonical normalization. `tairitsu-host-client` carries the SAME
+        // FIVE STATEMENTS once whitespace is normalized — measured, not asserted:
+        // the test extracts both function bodies and compares them statement by
+        // statement. It cannot share a code unit either (this is a page template
+        // inlined into the dist, that is a published module; neither can import the
+        // other), and the signature and type annotations differ, which is why the
+        // claim is "same statements modulo whitespace", never "byte-identical".
+        // `packages/browser-glue/test/island-markdown.test.ts`
+        // drives both real copies through one matrix — Map, plain object, holes,
+        // absent — and requires the same table from each. That differential test is
+        // what keeps the two doors from drifting, which is exactly how the first
+        // cut shipped a Map-rejecting host-client door beside a Map-accepting boot.
         const installIslands = (islands) => {
             const previous = globalThis.__TAIRITSU_ISLAND_MODULES__;
             const table = islands instanceof Map
@@ -309,7 +314,16 @@
         // exactly one writer per realm and the adapter's read has one contract.
         globalThis.__TAIRITSU_ISLANDS__ = {
             install: installIslands,
-            installed: () => [...(globalThis.__TAIRITSU_ISLAND_MODULES__ || new Map()).keys()],
+            // Read the table through BOTH shapes, like every other reader here.
+            // A page script may assign a plain object before boot (the boot's own
+            // `if (!globalThis.__TAIRITSU_ISLAND_MODULES__)` guard exists to keep
+            // that assignment, and `__wasiShimModules` is an object too), so
+            // `table.keys()` would throw `keys is not a function` from a DIAGNOSTIC
+            // call — the one place that must never be the thing that breaks.
+            installed: () => {
+                const table = globalThis.__TAIRITSU_ISLAND_MODULES__;
+                return table instanceof Map ? [...table.keys()] : Object.keys(table || {});
+            },
         };
 
         // Build imports object from the DECLARED capabilities only.
