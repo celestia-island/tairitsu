@@ -55,12 +55,14 @@ const WIT_SYNC_DIR = join(REPO, "packages", "browser-worlds", "wit", "composed")
 const REGISTRY_SRC = readFileSync(join(PKG, "src", "runtime", "registry.ts"), "utf8");
 
 // ---------------------------------------------------------------------------
-// The five load-bearing interfaces this module set wires, with the WIT file that
+// The six load-bearing interfaces this module set wires, with the WIT file that
 // declares them (the composed world a component is actually built against).
 // `document` and the rest of the registry are pinned by
-// `scripts/check_wit_ops.py` instead; these five are the ones a component built
+// `scripts/check_wit_ops.py` instead; these six are the ones a component built
 // against `tairitsu-web` cannot instantiate without, so they get the stricter
-// per-function pin as well.
+// per-function pin as well. (`island-markdown` is the sixth: it is reached through
+// the same registry, and a guest that calls it cannot instantiate without the
+// host export either.)
 // ---------------------------------------------------------------------------
 const WIRED = {
   "html-input-element": {
@@ -103,7 +105,7 @@ const WIRED = {
     module: "wheelEvent",
     unwired: [],
   },
-  // The first third-party JS island. Listed here for the same reason as the five
+  // The first third-party JS island. Listed here for the same reason as the six
   // above: a `tairitsu-web` guest that calls it cannot instantiate without the
   // host export, and the per-function pin is the stricter half of the coverage
   // (the interface-level half is `scripts/check_wit_ops.py`). It has ONE op and

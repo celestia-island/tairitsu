@@ -1,7 +1,7 @@
 /**
  * `island-markdown`: the first third-party JS island, host-side half.
  *
- * Three things are being pinned here, and each one is a place this wiring can
+ * Four things are being pinned here, and each one is a place this wiring can
  * fail silently:
  *
  *   1. ARITY. jco calls a WIT import with exactly the declared parameter count,
@@ -16,11 +16,16 @@
  *      must add NOTHING to the island's output when it is present — the whole
  *      point of the island is one implementation, so an adapter that post-
  *      processed the HTML would be the second one.
- *   3. FAIL-CLOSED CAPABILITY. A guest that DECLARES the island gets a named
- *      refusal from the boot before instantiate when the host does not provide
- *      it; it must never be a blank card. That refusal lives in
+ *   3. FAIL-CLOSED CAPABILITY (MUT:island-capability-refusal-removed). A guest
+ *      that DECLARES the island gets a named refusal from the boot before
+ *      instantiate when the host does not provide it; it must never be a blank
+ *      card. That refusal lives in
  *      `packages/packager/src/wasm/boot.template.js::buildImports`, so this file
  *      extracts that real function and drives it.
+ *   4. THE WRITER (MUT:island-installer-vs-adapter-disagree). The adapter reads a
+ *      table, so SOMETHING has to write it: the boot's installer and the host
+ *      client's `islands` option are driven against the real adapter here,
+ *      because a read with no writer is a feature that silently never works.
  *
  * Run with: npm run test
  *       or: node --experimental-strip-types --test test/island-markdown.test.ts
@@ -197,6 +202,74 @@ test("island-markdown.render: a throwing island becomes err with its own message
   assert.equal(result.val, "parse failed at line 2");
 });
 
+test("island-markdown.render: a non-string return is err, never a coerced ok", () => {
+  // `String(undefined)` is "undefined" and `String(42)` is "42" — both would cross
+  // the WIT `result<string, string>` boundary as a SUCCESSFUL render of the
+  // literal text, which is the "ok arm disguises a failure" shape this adapter
+  // exists to prevent. The WIT return type is the contract; a violation is err.
+  // MUT:island-nonstring-coerced
+  for (const [value, type] of [
+    [undefined, "undefined"],
+    [42, "number"],
+    [null, "object"],
+    [{ html: "<p>x</p>" }, "object"],
+  ]) {
+    installIsland({ render: () => value });
+    const result = render("**x**");
+    assert.equal(result.tag, "err", `a ${type} return must not report success`);
+    assert.match(String(result.val), new RegExp(`returned ${type}, not a string`));
+  }
+});
+
+test("island-markdown.render: an EMPTY string is a legitimate render, not a failure", () => {
+  // The contract says so explicitly: an empty document is HTML the island really
+  // produced. The failure cases are all err, so an ok("") can only mean "nothing
+  // to render" — and a guest that treats it as an error would be wrong.
+  // MUT:island-empty-render-rejected
+  installIsland({ render: () => "" });
+  const result = render("");
+  assert.equal(result.tag, "ok");
+  assert.equal(result.val, "");
+});
+
+test("island-markdown.render: a host table that is not a Map is a named err, not a trap", () => {
+  // The host owns that global, and a typo in an install path (`{}` instead of a
+  // Map) would otherwise throw `modules.get is not a function` straight out of a
+  // wasm import — a trap, which loses the reason the guest most needs.
+  // MUT:island-nonmap-table-traps
+  for (const bad of [{}, [], "not a table", 7]) {
+    globalThis.__TAIRITSU_ISLAND_MODULES__ = bad;
+    const result = render("**x**");
+    assert.equal(result.tag, "err", `a ${typeof bad} table must not trap or succeed`);
+    assert.match(String(result.val), /is not installed/);
+  }
+});
+
+test("island-markdown.render: an OBJECT-LITERAL table is read, not trapped", () => {
+  // A host that models its install on `globalThis.__wasiShimModules` (a plain
+  // object literal in `boot.template.js`) will write an object, not a Map. Reading
+  // only `Map` would turn that into `modules.get is not a function` escaping a
+  // wasm import — a trap, and one the host would have a very hard time reading.
+  // MUT:island-object-table-unread
+  globalThis.__TAIRITSU_ISLAND_MODULES__ = {
+    [ISLAND]: { render: (src) => `<p>${src}</p>` },
+  };
+  const result = render("x");
+  assert.equal(result.tag, "ok");
+  assert.equal(result.val, "<p>x</p>");
+});
+
+test("island-markdown.render: a Promise return is err — no awaited island in a sync op", () => {
+  // `typeof promise !== "string"` already rejects it, and this pins WHY that
+  // matters: an async island would otherwise cross the boundary as
+  // `ok("[object Promise]")` — a successful render of the literal text.
+  // MUT:island-promise-coerced
+  installIsland({ render: () => Promise.resolve("<p>x</p>") });
+  const result = render("x");
+  assert.equal(result.tag, "err");
+  assert.match(String(result.val), /returned object, not a string/);
+});
+
 test("island-markdown.render: an installed module without render() is err, not a trap", () => {
   // A resolution that "succeeded" is not the same as a usable island.
   // MUT:island-installed-without-render
@@ -247,6 +320,71 @@ function buildImportsFromBoot(glue) {
   const factory = new Function("globalThis", body + "\nreturn buildImports;");
   return factory(realm);
 }
+
+// ---------------------------------------------------------------------------
+// 5. The WRITER half: a read interface with no writer never works, so the boot's
+//    installer is driven against the adapter — injected returns the island's
+//    output, not injected returns err.
+// ---------------------------------------------------------------------------
+
+test("the boot's installer and the adapter agree: installed renders, absent errs", () => {
+  // The round trip that was missing from the first cut: the adapter read a table
+  // NO piece of production code ever wrote, so every host would have answered
+  // "not installed" forever. This drives the boot template's real
+  // `installIslands` and then calls the real adapter.
+  // MUT:island-installer-vs-adapter-disagree
+  const boot = readFileSync(BOOT, "utf8");
+  const start = boot.indexOf("const installIslands = (islands) => {");
+  assert.ok(start > 0, "the boot template no longer installs islands");
+  const end = boot.indexOf("\n        };", start);
+  assert.ok(end > start, "installIslands does not end where expected");
+  const body = boot.slice(start, end + "\n        };".length);
+  // The real `globalThis`, because the adapter reads that same one: an injected
+  // realm would prove the two agree about a table neither of them uses.
+  const factory = new Function("globalThis", body + "\nreturn installIslands;");
+  const installIslands = factory(globalThis);
+
+  try {
+    // Absent: the boot still boots, and the adapter says why it cannot render.
+    installIslands(undefined);
+    assert.equal(render("**x**").tag, "err");
+
+    // Installed: the module the host shipped is what the guest gets back.
+    installIslands({ [ISLAND]: { render: (src) => `<p>${src}</p>` } });
+    const rendered = render("**x**");
+    assert.equal(rendered.tag, "ok");
+    assert.equal(rendered.val, "<p>**x**</p>", "the installed module's output must reach the guest");
+
+    // A Map works too (both installers normalize to one), and a hole is dropped
+    // so "not installed" keeps meaning "really absent".
+    installIslands(new Map([[ISLAND, { render: () => "<i>x</i>" }]]));
+    assert.equal(render("x").val, "<i>x</i>");
+    installIslands({ [ISLAND]: undefined });
+    assert.equal(render("x").tag, "err");
+  } finally {
+    installIsland(undefined);
+  }
+});
+
+test("the boot publishes an install door for a host that resolves an island later", () => {
+  // A dynamic import of an optional package resolves AFTER boot, so the table
+  // needs a door that is not the static declaration path.
+  // MUT:island-install-door-removed
+  const boot = readFileSync(BOOT, "utf8");
+  assert.match(boot, /globalThis\.__TAIRITSU_ISLANDS__ = \{/);
+  assert.match(boot, /install: installIslands,/);
+  assert.match(boot, /if \(capabilities\.islands !== undefined\)/, "the declaration channel must install too");
+});
+
+test("the host client exports the same writer", () => {
+  // Point ② of the four is the registry; this is the CLIENT side of the writer, so
+  // a host that loads the component itself (no page boot) can install an island.
+  // MUT:island-host-client-writer-missing
+  const source = readFileSync(join(REPO, "packages", "npm", "tairitsu-host-client", "src", "index.ts"), "utf8");
+  assert.match(source, /export function installIslands\(/);
+  assert.match(source, /islands\?: Record<string, unknown>;/);
+  assert.match(source, /installIslands\(islands\);/, "loadComponent must install what it is given");
+});
 
 test("a guest declaring island-markdown on a host without the adapter is REFUSED by name", () => {
   // Point ④: the capability is what a guest declares, and the boot refuses a

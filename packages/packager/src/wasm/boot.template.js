@@ -242,6 +242,7 @@
             active: () => workerHost !== null,
         };
 
+
         // W6: the component's capability declaration decides what is injected.
         // No declaration → the conservative default set the build emitted; a
         // declaration → exactly that. Nothing else is provided.
@@ -266,9 +267,48 @@
                 .replace(/^tairitsu-browser:full\//, '')
                 .replace(/@\d+\.\d+\.\d+$/, '');
 
+        // Third-party JS islands. A WIT island op is SYNCHRONOUS, so its module
+        // cannot be reached with an awaited import() — the host installs the
+        // modules it ships under their package specifiers and the glue adapter
+        // reads this table. Same shape as __wasiShimModules below: the host
+        // writes it, the runtime reads it, and an empty/absent table means "this
+        // host ships no island", which the adapter reports as a named err.
+        //
+        // It is published BEFORE the wrapper is imported: the adapter resolves
+        // the module at CALL time, but a page that installs it later would
+        // otherwise render one frame of "not installed" from a module that was
+        // always there. A host that wants an island provides it here — through
+        // tairitsu-host-client's `islands` option, or by assigning this global
+        // before boot.
+        const installIslands = (islands) => {
+            const table = islands instanceof Map
+                ? new Map(islands)
+                : new Map(Object.entries(islands || {}));
+            for (const [specifier, module] of table) {
+                if (!module) table.delete(specifier);
+            }
+            globalThis.__TAIRITSU_ISLAND_MODULES__ = table;
+            return table;
+        };
+        if (!globalThis.__TAIRITSU_ISLAND_MODULES__) installIslands(undefined);
+
+        // The programmatic install door for a host that resolves an island AFTER
+        // boot (a dynamic import of an optional package). Same function, so the
+        // table has exactly one writer and the adapter's read has one contract.
+        globalThis.__TAIRITSU_ISLANDS__ = {
+            install: installIslands,
+            installed: () => [...(globalThis.__TAIRITSU_ISLAND_MODULES__ || new Map()).keys()],
+        };
+
         // Build imports object from the DECLARED capabilities only.
         const buildImports = async (capabilities) => {
             const imports = {};
+            // Islands the declaration names must be installed before anything
+            // reads the table; `capabilities.islands` is the host's channel, and
+            // a module it does not carry is refused like any other capability.
+            if (capabilities.islands !== undefined) {
+                installIslands(capabilities.islands);
+            }
             const declaredInterfaces = new Set(
                 (capabilities.interfaces || []).map(normalizeInterface),
             );

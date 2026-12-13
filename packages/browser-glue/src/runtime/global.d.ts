@@ -124,11 +124,22 @@ declare global {
 
   /**
    * Installed third-party JS islands, keyed by package specifier
-   * (`@tairitsu-island/<name>`). WIT island ops are SYNCHRONOUS, so an island
-   * has to be resolvable without awaiting an `import()`: the host resolves it
-   * once and installs it here, exactly like `__wasiShimModules` above. A host
-   * with no island installed answers `err` from the adapter rather than failing
-   * to load the glue runtime. NOT a sandbox — see `islandMarkdown.ts`.
+   * (`@tairitsu-island/<name>`). WIT island ops are SYNCHRONOUS, so an island has
+   * to be resolvable without awaiting an `import()`: the host resolves it once
+   * and installs it here.
+   *
+   * A `Map`, NOT an object literal — unlike `__wasiShimModules` above, which is a
+   * plain object the boot assigns. The boot's `installIslands` and
+   * `tairitsu-host-client`'s `installIslands` both normalize to this shape, so use
+   * one of those doors rather than assigning this global yourself. The adapter
+   * also READS an object literal, so a host that modelled its own install on
+   * `__wasiShimModules` still works — but the declared shape here is the one the
+   * installers produce.
+   *
+   * A host with no island installed answers `err` from the adapter rather than
+   * failing to load the glue runtime. NOT a sandbox: an island is host-side JS
+   * and runs with the page's full rights once its interface is granted — see
+   * `islandMarkdown.ts`.
    */
   var __TAIRITSU_ISLAND_MODULES__: Map<string, AnyValue> | undefined;
 
