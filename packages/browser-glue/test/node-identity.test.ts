@@ -314,7 +314,7 @@ test("MUT:identity-element-domain-shares-table — an element has ONE number, wh
     nodeFirst,
     "MUT:identity-element-domain-shares-table — element adapter must reuse a node-first handle",
   );
-  // Round-2 S1: the element table must ALSO name that number. ~20 readers
+  // Round-2 S1: the element table must ALSO name that number. 27 readers
   // outside helpers.ts read `__elementHandles` directly and have no
   // cross-domain fallback, so an unregistered hit made them answer `undefined`.
   assert.equal(
