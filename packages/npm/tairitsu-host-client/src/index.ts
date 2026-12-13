@@ -38,6 +38,23 @@ export interface LoadComponentOptions {
   glue?: Record<string, unknown>;
   /** WASI shim modules, keyed by bare module name (`io`, `clocks`, …). */
   wasi?: Record<string, unknown>;
+  /**
+   * Third-party JS islands, keyed by their package specifier
+   * (`@tairitsu-island/markdown`). Installed into
+   * `globalThis.__TAIRITSU_ISLAND_MODULES__` before the wrapper is imported:
+   * a WIT island op is SYNCHRONOUS, so the module has to be reachable without
+   * awaiting an `import()`, and the glue adapter resolves it from that table at
+   * CALL time. An island this option omits is reported by the adapter as a named
+   * `err` ("… is not installed") — never a silent empty render.
+   *
+   * A `Map` and a plain object are both accepted (the same normalization the
+   * boot's door applies), and a `undefined`/`null` entry is dropped rather than
+   * stored, so "not installed" always means the module is really absent.
+   *
+   * NOT A SANDBOX: an island is host-side JavaScript. Once its interface is
+   * declared, the module runs with the page's full rights.
+   */
+  islands?: Record<string, unknown> | Map<string, unknown>;
   /** A wrapper the consumer imported itself (bundler-safe route). */
   module?: Record<string, unknown>;
   /** Override `fetch`/`import` for tests and non-browser hosts. */
@@ -88,6 +105,50 @@ declare global {
   var __TAIRITSU_CAPABILITIES__: CapabilityDeclaration | undefined;
   // eslint-disable-next-line no-var
   var __TAIRITSU_GLUE__: { INTERFACES: Record<string, unknown> } | undefined;
+  // eslint-disable-next-line no-var
+  var __TAIRITSU_ISLAND_MODULES__: Map<string, unknown> | undefined;
+}
+
+/**
+ * Install the islands a host ships, keyed by package specifier.
+ *
+ * Accepts a `Map` OR a plain object, because both are things a host really
+ * reaches for: a `Map` is what `globalThis.__TAIRITSU_ISLAND_MODULES__` is
+ * declared as, and a plain object is what the boot's own `__wasiShimModules`
+ * looks like. Accepting only the object shape (as this door did at first) meant
+ * that handing it a `Map` produced an EMPTY table — `Object.entries(new Map())`
+ * is `[]` — which silently wiped the islands and read afterwards as "not
+ * installed", a diagnosis pointing at the wrong system entirely.
+ *
+ * This function carries the SAME FIVE STATEMENTS as the boot template's copy once
+ * whitespace is normalized — measured by a test that extracts both function bodies
+ * and compares them, never "byte-identical": the boot's is an untyped arrow and
+ * this is an exported, typed function. It cannot be the same *code unit* either:
+ * `boot.template.js` is a page template inlined into the dist, not a module, so the
+ * host client cannot import it and the page cannot import this. A differential test
+ * in `packages/browser-glue/test/island-markdown.test.ts` drives BOTH copies through
+ * the same matrix (Map / object / holes / absent) and requires the same table out of
+ * each — that is what actually keeps them from drifting.
+ *
+ * Returns the table that was in place before, so a caller can put the old world
+ * back; `loadComponent` ignores the return (host furniture, not per-import state)
+ * and the differential test in `test/island-markdown.test.ts` uses it to restore.
+ * Absent / `undefined` entries are dropped rather than stored: the
+ * adapter's "not installed" answer must mean the module is really absent, not
+ * that a host wrote a hole.
+ */
+export function installIslands(
+  islands: Record<string, unknown> | Map<string, unknown> | undefined,
+): Map<string, unknown> | undefined {
+  const previous = globalThis.__TAIRITSU_ISLAND_MODULES__;
+  const table = islands instanceof Map
+    ? new Map(islands)
+    : new Map(Object.entries(islands || {}));
+  for (const [specifier, module] of table) {
+    if (!module) table.delete(specifier);
+  }
+  globalThis.__TAIRITSU_ISLAND_MODULES__ = table;
+  return previous;
 }
 
 export class HostClientError extends Error {
@@ -398,6 +459,24 @@ function makeSurface(instance: Record<string, unknown>): HostComponent {
 export async function loadComponent(options: LoadComponentOptions): Promise<HostComponent> {
   const { wrapper, capabilities = {}, glue = {}, wasi = {}, loaders } = options;
   const imports = buildImports(capabilities, glue, wasi);
+  // The island table the glue adapters read. Installed BEFORE the wrapper is
+  // imported for the same reason the declaration is: the emitted modules and the
+  // adapters behind them resolve against this realm, and a module the host ships
+  // must never render one frame of "not installed".
+  //
+  // ONLY WHEN THE CALLER NAMED IT. An absent `islands` option means "load this
+  // component and leave the island table alone", NOT "clear it" — the same guard
+  // `boot.template.js` uses for the boot-installed table. Installing an empty
+  // table here would wipe what a previous `installIslands` (or a boot) put
+  // there, and the next `render` would report "not installed" for a module the
+  // process is holding.
+  //
+  // Unlike the declaration this table is NOT restored on the way out: an island
+  // module is a long-lived object the page keeps, and swapping it out from under
+  // a live component would change what `render` returns mid-life. The
+  // declaration is restored because it is a per-import authorization; the island
+  // table is host furniture.
+  if (options.islands !== undefined) installIslands(options.islands);
   // W6's guard inside the emitted glue modules reads the declaration from the
   // realm that imports them — that is this one. A consumer that imports the
   // wrapper statically must call `declareCapabilities` BEFORE that import; a

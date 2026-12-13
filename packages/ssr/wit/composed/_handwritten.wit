@@ -154,6 +154,20 @@ interface event-target {
     stop-propagation: func(event: u64);
 }
 
+interface island-markdown {
+    /// Render markdown to sanitised HTML and hand back the HTML string.
+    ///
+    /// The error string carries the failure as text (a parse error, or the island
+    /// not being installed on this host), so a guest can surface it instead of
+    /// mounting a blank card — an ok arm carrying an empty string is never a
+    /// stand-in for a failure.
+    ///
+    /// One parameter on purpose: no options surface in this cut. The sanitising
+    /// policy belongs to the island module and is reviewed there, not a knob a
+    /// guest can widen across the boundary.
+    render: func(src: string) -> result<string, string>;
+}
+
 interface platform-helpers {
     use component-types.{content-editable-state};
     use types.{dom-rect};

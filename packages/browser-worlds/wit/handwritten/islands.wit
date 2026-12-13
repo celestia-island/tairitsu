@@ -1,0 +1,26 @@
+/// Third-party JS island interfaces — framework level, like platform-helpers.
+///
+/// An ISLAND is a framework-agnostic JavaScript module the host runs beside the
+/// page: the library builds its own DOM / canvas / WebGL inside that realm, and
+/// the WIT interface here is only the face a guest calls. The adapter that
+/// implements each interface lives in browser-glue's runtime registry, so the
+/// library stays one auditable module instead of one per renderer.
+///
+/// HONEST BOUNDARY: an island is HOST-SIDE JavaScript, not a wasm component. It
+/// is not capability-sandboxed — once an island interface is granted, the code
+/// behind it runs with the page's full rights (network, storage, DOM). What the
+/// grant buys is a single implementation plus a dependency gate, never isolation.
+/// Do not describe this as a sandbox anywhere.
+interface island-markdown {
+    /// Render markdown to sanitised HTML and hand back the HTML string.
+    ///
+    /// The error string carries the failure as text (a parse error, or the island
+    /// not being installed on this host), so a guest can surface it instead of
+    /// mounting a blank card — an ok arm carrying an empty string is never a
+    /// stand-in for a failure.
+    ///
+    /// One parameter on purpose: no options surface in this cut. The sanitising
+    /// policy belongs to the island module and is reviewed there, not a knob a
+    /// guest can widen across the boundary.
+    render: func(src: string) -> result<string, string>;
+}

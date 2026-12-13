@@ -242,6 +242,7 @@
             active: () => workerHost !== null,
         };
 
+
         // W6: the component's capability declaration decides what is injected.
         // No declaration → the conservative default set the build emitted; a
         // declaration → exactly that. Nothing else is provided.
@@ -265,6 +266,65 @@
                 .replace(/^@tairitsu-glue\//, '')
                 .replace(/^tairitsu-browser:full\//, '')
                 .replace(/@\d+\.\d+\.\d+$/, '');
+
+        // Third-party JS islands. A WIT island op is SYNCHRONOUS, so its module
+        // cannot be reached with an awaited import() — the host installs the
+        // modules it ships under their package specifiers and the glue adapter
+        // reads this table. The runtime reads it; an empty/absent table means
+        // "this host ships no island", which the adapter reports as a named err.
+        //
+        // WHY THERE IS NO DECLARATION CHANNEL (no `capabilities.islands`): the
+        // capability declaration reaches this file as JSON from
+        // `/tairitsu-capabilities.json`, and JSON cannot carry a function. A
+        // module routed through it would arrive as `{}` and the adapter would
+        // answer "is installed but exports no render()" — a PERMANENT err that
+        // names the wrong cause, on a channel that can never work. So an island
+        // is installed PROGRAMMATICALLY only: `__TAIRITSU_ISLANDS__.install()`
+        // below, or `tairitsu-host-client`'s `loadComponent({ islands })`.
+        // Those are the doors that can actually carry code.
+        // The canonical normalization. `tairitsu-host-client` carries the SAME
+        // FIVE STATEMENTS once whitespace is normalized — measured, not asserted:
+        // the test extracts both function bodies and compares them statement by
+        // statement. It cannot share a code unit either (this is a page template
+        // inlined into the dist, that is a published module; neither can import the
+        // other), and the signature and type annotations differ, which is why the
+        // claim is "same statements modulo whitespace", never "byte-identical".
+        // `packages/browser-glue/test/island-markdown.test.ts`
+        // drives both real copies through one matrix — Map, plain object, holes,
+        // absent — and requires the same table from each. That differential test is
+        // what keeps the two doors from drifting, which is exactly how the first
+        // cut shipped a Map-rejecting host-client door beside a Map-accepting boot.
+        const installIslands = (islands) => {
+            const previous = globalThis.__TAIRITSU_ISLAND_MODULES__;
+            const table = islands instanceof Map
+                ? new Map(islands)
+                : new Map(Object.entries(islands || {}));
+            for (const [specifier, module] of table) {
+                if (!module) table.delete(specifier);
+            }
+            globalThis.__TAIRITSU_ISLAND_MODULES__ = table;
+            return previous;
+        };
+        // Only when nothing is installed yet: `loadComponent` and a later
+        // `__TAIRITSU_ISLANDS__.install()` must not be undone by a second boot.
+        if (!globalThis.__TAIRITSU_ISLAND_MODULES__) installIslands(undefined);
+
+        // The programmatic install door for a host that resolves an island (a
+        // dynamic import of an optional package). Same function, so the table has
+        // exactly one writer per realm and the adapter's read has one contract.
+        globalThis.__TAIRITSU_ISLANDS__ = {
+            install: installIslands,
+            // Read the table through BOTH shapes, like every other reader here.
+            // A page script may assign a plain object before boot (the boot's own
+            // `if (!globalThis.__TAIRITSU_ISLAND_MODULES__)` guard exists to keep
+            // that assignment, and `__wasiShimModules` is an object too), so
+            // `table.keys()` would throw `keys is not a function` from a DIAGNOSTIC
+            // call — the one place that must never be the thing that breaks.
+            installed: () => {
+                const table = globalThis.__TAIRITSU_ISLAND_MODULES__;
+                return table instanceof Map ? [...table.keys()] : Object.keys(table || {});
+            },
+        };
 
         // Build imports object from the DECLARED capabilities only.
         const buildImports = async (capabilities) => {

@@ -32,11 +32,24 @@ lives in three places:
   separate, build-side job — see "Not in this cut" below.)
 
 A component without a declaration gets the default set: every interface the glue
-registry provides (27 today) plus all six shim modules. The default is **emitted
+registry provides (28 today) plus all six shim modules. That set now includes
+`island-markdown`, and the default grant is where the island boundary has to be said
+out loud: **`island-markdown` is host-side JS and is NOT capability-sandboxed** — once a
+component declares it and the host provides it, the island runs with full page rights
+(network, storage, DOM; recon `A3-RECON.md` §5). What the grant buys is one auditable
+implementation plus a dependency gate, never isolation.
+
+Islands are installed **programmatically only** — `globalThis.__TAIRITSU_ISLANDS__.install(…)`
+in the page lane, or `tairitsu-host-client`'s `loadComponent({ islands })` in the library
+lane. There is deliberately no `islands` key in `tairitsu-capabilities.json`: that file is
+JSON, JSON cannot carry a function, so a module routed through it would install as `{}` and
+the adapter would answer *"is installed but exports no render()"* forever — a permanent
+error naming the wrong cause. An island the host does not install answers a named `err`,
+never an empty render. The default is **emitted
 from the registry** (`registryInterfaceNames()`), and the test in
 `packages/browser-glue/test/instance.test.ts` re-emits into a fresh directory
 and compares the emitted list with the registry's keys, the shim list with the
-six modules, and the count with 27 — so a hand edit of the emitter's map, a
+six modules, and the count with 28 — so a hand edit of the emitter's map, a
 dropped interface or a new one without a matching registry entry all fail. The
 data file itself is a build artifact; it is not shipped as a source of truth.
 
