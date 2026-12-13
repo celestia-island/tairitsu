@@ -132,14 +132,18 @@ NODE_TIMEOUT_SECONDS = 180
 #
 # HOW TO UPDATE (a deliberate edit, never a blind bump):
 #   1. EXPECTED_ARITY_COMPARED = `python3 scripts/check_wit_arity.py --list-compared | wc -l`
-#      (309 today). NOT `--list`: that prints every declared op including the ~280 nobody
+#      (310 today). NOT `--list`: that prints every declared op including the ~280 nobody
 #      implements, and its count is not the number this pin holds.
 #      EXPECTED_ARITY_ALLOWED  = `grep -cv '^#' packages/browser-glue/wit-arity-allow.tsv`.
 #      The failing finding prints both numbers too, so a mismatch is self-describing;
 #   2. account for EVERY digit of the difference in the PR body: a new op implemented, an
 #      allowance added, an interface wired — or a scan that broke;
 #   3. only then change the constant.
-EXPECTED_ARITY_COMPARED = 309
+# 309 -> 310 when `island-markdown` was declared and wired: the interface has exactly
+# one op (`render`), the adapter exports it, and the two counts move together — a
+# declared op nobody implements would have moved `--list` (589 -> 590) without moving
+# this pin, which is the distinction the two numbers exist to make.
+EXPECTED_ARITY_COMPARED = 310
 EXPECTED_ARITY_ALLOWED = 3
 
 # A reason shorter than this is a placeholder, and a placeholder is how an allowance list
@@ -156,7 +160,7 @@ WIT_INTERFACE_RE = re.compile(r"^interface\s+([a-z0-9-]+)\s*\{", re.MULTILINE)
 # A blind spot, stated rather than assumed away: a func head at COLUMN 0 (no indentation)
 # is invisible to this pattern, and the ops gate line-anchored reader does not see it
 # either - so declaration-disagreement cannot fire for that shape, because both readers
-# miss the same func. What covers it is the pair of exact count pins (589 declared, 309
+# miss the same func. What covers it is the pair of exact count pins (590 declared, 310
 # compared): a func that silently leaves the world moves a number and reds. That is a
 # backstop, not a detection of the shape.
 WIT_FUNC_HEAD_RE = re.compile(r"^[ \t]+([a-z0-9][a-z0-9-]*)\s*:\s*func\b", re.MULTILINE)

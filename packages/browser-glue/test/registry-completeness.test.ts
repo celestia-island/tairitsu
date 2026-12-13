@@ -18,7 +18,7 @@
  * `scripts/check_wit_surface.py`, which also carries the honest inventory of
  * interfaces that are still unwired):
  *
- *   1. every declared function of the five load-bearing wired interfaces is
+ *   1. every declared function of the six load-bearing wired interfaces is
  *      either exported by the glue or listed as a known-unwired gap (adding one
  *      without wiring it, or removing a wired one, fails),
  *   2. the registry source registers each of them under the exact
@@ -101,6 +101,17 @@ const WIRED = {
   "wheel-event": {
     wit: "_domain-events.wit",
     module: "wheelEvent",
+    unwired: [],
+  },
+  // The first third-party JS island. Listed here for the same reason as the five
+  // above: a `tairitsu-web` guest that calls it cannot instantiate without the
+  // host export, and the per-function pin is the stricter half of the coverage
+  // (the interface-level half is `scripts/check_wit_ops.py`). It has ONE op and
+  // the adapter is a shim, so `unwired` is empty by construction — the island
+  // module behind it is a separate package, not a second implementation here.
+  "island-markdown": {
+    wit: "_handwritten.wit",
+    module: "islandMarkdown",
     unwired: [],
   },
 };

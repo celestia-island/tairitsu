@@ -81,6 +81,7 @@ const EXPORT_SOURCES: Record<string, string> = {
   "mouse-event": "mouseEvent",
   "pointer-event": "pointerEvent",
   "wheel-event": "wheelEvent",
+  "island-markdown": "islandMarkdown",
 };
 
 /** The exported object name inside a runtime module (`<x>_exports`). */

@@ -557,7 +557,7 @@ test("the build-time glue modules are real ESM with named exports (W5)", async (
     );
   }
   // The export count is the interface surface, not a byproduct of the scanner:
-  // 322 named functions across the 27 interfaces (a paren-scanning relapse once
+  // 323 named functions across the 28 interfaces (a paren-scanning relapse once
   // inflated this to 364 by recording parameter names). The count moved
   // 299 -> 306 when `media-query-list` (6 ops) and `window.match-media` (1) were
   // wired: an interface-level gate could not see that either was missing — and
@@ -566,12 +566,14 @@ test("the build-time glue modules are real ESM with named exports (W5)", async (
   // unwired `glue/dom.ts`, so a guest calling them trapped). 308 -> 322 when the
   // page lane got `html-option-element` (13 ops) and `document.create-element-ns`
   // (1): both were imported by every component built against `tairitsu-web` and
-  // neither had a host implementation, so no page could boot at all.
+  // neither had a host implementation, so no page could boot at all. 322 -> 323
+  // when `island-markdown` was wired: one interface, one op (`render`), and the
+  // default capability set below moved 27 -> 28 with it.
   const total = files.reduce(async (sumPromise, name) => {
     const source = await readFile(join(glueDir, name), "utf8");
     return (await sumPromise) + (source.match(/^export const /gm) || []).length;
   }, Promise.resolve(0));
-  assert.equal(await total, 322, "the emitted export surface changed");
+  assert.equal(await total, 323, "the emitted export surface changed");
 
   const manifest = JSON.parse(await readFile(join(glueDir, "manifest.json"), "utf8"));
   assert.ok(manifest.interfaces.length >= 20);
@@ -612,10 +614,10 @@ test("the default capability set is data, and it matches the registry (W6)", asy
     "the default WASI set changed",
   );
   // 25 -> 26 when `media-query-list` was wired (see media-query.test.ts), 26 -> 27
-  // when `html-option-element` was: the default capability set is derived from
-  // the registry, so a new interface MUST move this number rather than slip into
-  // every component silently.
-  assert.equal(defaults.interfaces.length, 27, "the default interface count changed");
+  // when `html-option-element` was, 27 -> 28 when `island-markdown` was: the default
+  // capability set is derived from the registry, so a new interface MUST move this
+  // number rather than slip into every component silently.
+  assert.equal(defaults.interfaces.length, 28, "the default interface count changed");
   await rm(glueDir, { recursive: true, force: true });
 });
 
@@ -654,7 +656,7 @@ test("the boot filters imports by the declaration (W6 source pin)", async () => 
   assert.match(emitted, /capability denied/, "the emitted module does not check the declaration");
   const defaults = JSON.parse(await readFile(join(emitterOut, "default-capabilities.json"), "utf8"));
   assert.ok(
-    Array.isArray(defaults.interfaces) && defaults.interfaces.length === 27,
+    Array.isArray(defaults.interfaces) && defaults.interfaces.length === 28,
     "the emitted default set is not usable as data",
   );
   await rm(emitterOut, { recursive: true, force: true });

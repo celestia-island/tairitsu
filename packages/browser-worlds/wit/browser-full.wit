@@ -158,6 +158,20 @@ interface event-target {
     stop-propagation: func(event: u64);
 }
 
+interface island-markdown {
+    /// Render markdown to sanitised HTML and hand back the HTML string.
+    ///
+    /// The error string carries the failure as text (a parse error, or the island
+    /// not being installed on this host), so a guest can surface it instead of
+    /// mounting a blank card — an ok arm carrying an empty string is never a
+    /// stand-in for a failure.
+    ///
+    /// One parameter on purpose: no options surface in this cut. The sanitising
+    /// policy belongs to the island module and is reviewed there, not a knob a
+    /// guest can widen across the boundary.
+    render: func(src: string) -> result<string, string>;
+}
+
 interface platform-helpers {
     use component-types.{content-editable-state};
     use types.{dom-rect};
@@ -15865,8 +15879,8 @@ interface cache-storage {
     /// `keys()` operation.
     keys: func(self: cache-storage-handle) -> u64;
 }
-/// Full browser world — 576 interfaces total
-/// (19 handwritten + 557 W3C auto-generated).
+/// Full browser world — 577 interfaces total
+/// (20 handwritten + 557 W3C auto-generated).
 world browser-full {
     import event-callbacks;
     import timer-callbacks;
@@ -15884,6 +15898,7 @@ world browser-full {
     import lifecycle;
     import console;
     import event-target;
+    import island-markdown;
     import platform-helpers;
     import component-types;
     import credential;

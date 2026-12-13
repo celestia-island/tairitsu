@@ -30,6 +30,10 @@ import { htmlOptionElement_exports } from "./htmlOptionElement";
 import { mouseEvent_exports } from "./mouseEvent";
 import { pointerEvent_exports } from "./pointerEvent";
 import { wheelEvent_exports } from "./wheelEvent";
+// Third-party JS islands (WIT `island-*`): the host-side adapter for each one.
+// See `islandMarkdown.ts` for the boundary — an island is host JS, not a wasm
+// component, and granting its interface is NOT a sandbox.
+import { islandMarkdown_exports } from "./islandMarkdown";
 
 export const INTERFACES = {
   "@tairitsu-glue/document": document_exports,
@@ -59,6 +63,7 @@ export const INTERFACES = {
   "@tairitsu-glue/mouse-event": mouseEvent_exports,
   "@tairitsu-glue/pointer-event": pointerEvent_exports,
   "@tairitsu-glue/wheel-event": wheelEvent_exports,
+  "@tairitsu-glue/island-markdown": islandMarkdown_exports,
 };
 
 // W5: the import map and the stringified module code are gone. The interfaces

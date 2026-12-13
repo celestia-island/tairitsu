@@ -122,6 +122,16 @@ declare global {
   var __wasmExports: Record<string, AnyValue> | null;
   var __setWasmExports: (exports: Record<string, AnyValue>) => void;
 
+  /**
+   * Installed third-party JS islands, keyed by package specifier
+   * (`@tairitsu-island/<name>`). WIT island ops are SYNCHRONOUS, so an island
+   * has to be resolvable without awaiting an `import()`: the host resolves it
+   * once and installs it here, exactly like `__wasiShimModules` above. A host
+   * with no island installed answers `err` from the adapter rather than failing
+   * to load the glue runtime. NOT a sandbox — see `islandMarkdown.ts`.
+   */
+  var __TAIRITSU_ISLAND_MODULES__: Map<string, AnyValue> | undefined;
+
   var __TAIRITSU_GLUE__: {
     INTERFACES: Record<string, Record<string, (...args: AnyValue[]) => AnyValue>>;
     handles: {
