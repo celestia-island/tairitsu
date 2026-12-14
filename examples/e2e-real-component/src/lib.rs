@@ -27,11 +27,13 @@
 //!   4. store the frame as the component's baseline vnode, so the next render
 //!     diffs against what is actually in the DOM.
 //!
-//! Measured, not assumed: rendering the first frame outside the component (mount
-//! first, register after) produces a page whose click handler runs and whose DOM
-//! never changes — that is exactly what the scenario's round-trip assertion
-//! catches, and it is why this fixture does not use the shape shown in
-//! `docs/en/guides/migration/dioxus-to-tairitsu.md`'s minimal example.
+//! Measured, not assumed: the first version of this fixture used the shape
+//! `docs/en/guides/migration/dioxus-to-tairitsu.md` shows in its minimal example
+//! (a plain `Signal` in an `App` struct, mount first and register the component
+//! after) and the scenario measured `#real-count` staying at 0 after a click —
+//! whether the handler ran or the re-render never happened is not distinguishable
+//! from outside, and the fix (hook signal + render inside the component) is what
+//! this file does.
 
 use tairitsu_hooks::use_signal;
 use tairitsu_macros::rsx;
