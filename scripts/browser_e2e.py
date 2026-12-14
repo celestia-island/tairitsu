@@ -1799,8 +1799,11 @@ def self_check():
     if "real-component" not in SCENARIOS:
         failures.append("the real-component scenario is missing")
     else:
-        failures.extend(real_fixture_failures())
-        if not real_fixture_failures():
+        fixture_failures = real_fixture_failures()
+        failures.extend(fixture_failures)
+        # Only judge the assertions once there IS a fixture: a deleted fixture
+        # would otherwise report every probe as a phantom failure.
+        if not fixture_failures:
             failures.extend(real_component_self_check())
 
     # W4: the dual-instance isolation control must exist and its checks must be
