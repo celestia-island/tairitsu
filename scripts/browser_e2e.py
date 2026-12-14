@@ -64,6 +64,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -730,9 +731,13 @@ def build_dist(scenario, dest):
 # What makes the lane real is the BUILD, not the assertions: measured, a
 # ~30-line hand-written stub that renders the same DOM (and patches the
 # counter on click) satisfies every DOM assertion here. So the lane also
-# asserts PROVENANCE: the page must have fetched the component's core wasm
-# (`<stem>.core.wasm`, which only the jco wrapper requests). A stub has to go
-# out of its way to fetch it; before that check existed it passed.
+# asserts PROVENANCE: the page must have fetched the component's core module,
+# same-origin, at `<stem>.core.wasm` (which only the jco wrapper requests). A
+# stub has to go out of its way to fetch it; before that check existed it passed.
+#
+# What that proves is the FETCH, not instantiation: instantiation is only
+# demonstrable from behaviour, and the update round-trip — a real instance
+# re-renders and patches — is that demonstration.
 REAL_FIXTURE_DIR = os.path.join(REPO_ROOT, "examples", "e2e-real-component")
 REAL_PACKAGE = "tairitsu-e2e-real-component"
 # The dist names the wasm — and therefore the jco wrapper directory entry —
@@ -1369,7 +1374,9 @@ def assert_boot_contract(base, scenario, *, real_dist=False):
 #   packager wrote `component-wrapper/<stem>.js`. This one renders nothing, so
 #   `check_real_component` reds on "the first render never landed". A stub that
 #   DOES render the same DOM reds on the provenance check instead (no
-#   `<stem>.core.wasm` fetch); both were measured.
+#   same-origin `<stem>.core.wasm` fetch); both were measured, and a stub that
+#   fetches the root `<stem>.wasm` once still reds — the predicate compares the
+#   parsed origin and the last path segment, not a substring.
 #
 #   MUT:e2e-real-component-no-round-trip — delete the round-trip branch from
 #   `check_real_component`. The self-check probes that pin it ("never driven" /
@@ -1390,6 +1397,9 @@ REAL_PROBE_STATE = """(() => {
         return node ? node.textContent : null;
     };
     return {
+        // The origin the provenance check compares against: a resource entry
+        // from another origin proves nothing about THIS page's component.
+        origin: location.origin,
         ready: document.documentElement.dataset.tairitsuReady || null,
         error: document.documentElement.dataset.tairitsuError || null,
         root: !!document.getElementById('real-component'),
@@ -1470,8 +1480,10 @@ def real_component_page_errors(base):
 
     `/console` only carries what the page logged; the lead's probe (a throw
     inside a `setTimeout`, with the counter still updating) passed every other
-    assertion in this lane. shirabe reports the two uncaught channels
-    separately, so both are read here and both must be empty.
+    assertion in this lane. On shirabe 0.2.2 the unhandled rejections arrive in
+    the `errors` list too — its `unhandled_rejections` field has no writer yet
+    (shirabe #84) — so the second field is read defensively: if a future shirabe
+    starts filling it, it is judged, and today it is simply empty.
     """
     data = call(base, "/errors")
     if not isinstance(data, dict):
@@ -1522,7 +1534,10 @@ def drive_real_update_round_trip(base, expected="1", timeout=20.0):
 
 
 REAL_HEALTHY_OBSERVED = {
+    # The page's own origin, as the probe reads it back off the page.
+    "page_origin": "http://127.0.0.1:1",
     "state": {
+        "origin": "http://127.0.0.1:1",
         "ready": "hydrated",
         "error": None,
         "root": True,
@@ -1533,17 +1548,56 @@ REAL_HEALTHY_OBSERVED = {
     "round_trip": "1",
     "in_place": True,
     "after": {"ready": "hydrated", "error": None},
-    # The jco wrapper fetches the component's core module; a stub that copies the
-    # markup does not (that is the whole point of this entry).
+    # The jco wrapper fetches the component's core module from the page's own
+    # origin; a stub that copies the markup does not (that is the whole point of
+    # this entry). The probe also records each entry's transfer size for
+    # diagnostics; nothing asserts it, so no byte count is pinned here.
     "wasm": [
         {
-            "name": "http://127.0.0.1:1/component-wrapper/" + REAL_WASM_STEM + ".core.wasm",
-            "bytes": 408766,
+            "name": "http://127.0.0.1:1/component-wrapper/"
+            + REAL_WASM_STEM
+            + ".core.wasm"
         }
     ],
     "console_errors": [],
     "page_errors": [],
 }
+
+def real_core_wasm_verdict(observed):
+    """Did the page fetch ITS OWN component core module? `fetched` / `missing` / `unreadable`.
+
+    Parsed, not substring-matched, and same-origin: a looser test is satisfied by
+    things that prove nothing. The dist ships a root-level `<stem>.wasm` (and
+    `REAL_DIST_FILES` requires it), a name can carry the stem in a query string,
+    and any cross-origin URL can end in the right file name — measured, all three
+    passed the substring form, including a 21-line stub that fetched the root wasm
+    once and instantiated nothing.
+
+    What `fetched` proves is the FETCH of the core module, not instantiation:
+    instantiating is only demonstrable from behaviour, and the update round-trip
+    (a real instance re-renders and patches) is that demonstration.
+    """
+    wasm = observed.get("wasm")
+    origin = observed.get("page_origin")
+    if not isinstance(wasm, list) or not isinstance(origin, str) or not origin:
+        return "unreadable"
+    wanted = REAL_WASM_STEM + ".core.wasm"
+    for entry in wasm:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "")
+        try:
+            parsed = urllib.parse.urlsplit(name)
+        except ValueError:
+            continue
+        if parsed.scheme not in ("http", "https"):
+            continue
+        if f"{parsed.scheme}://{parsed.netloc}" != origin.rstrip("/"):
+            continue
+        if parsed.path.rsplit("/", 1)[-1] != wanted:
+            continue
+        return "fetched"
+    return "missing"
 
 
 def check_real_component(observed):
@@ -1606,18 +1660,17 @@ def check_real_component(observed):
             )
         if after.get("error"):
             failures.append(f"the update put the page in an error state ({after['error']!r})")
-    wasm = observed.get("wasm")
-    if not isinstance(wasm, list):
-        failures.append("the component's wasm fetch was never read")
-    elif not [
-        entry
-        for entry in wasm
-        if isinstance(entry, dict) and REAL_WASM_STEM in str(entry.get("name", ""))
-    ]:
+    wasm_verdict = real_core_wasm_verdict(observed)
+    if wasm_verdict == "unreadable":
         failures.append(
-            "no fetch of the component's core wasm ("
+            "the component's core-module fetch could not be judged "
+            "(no wasm resource entries or no page origin)"
+        )
+    elif wasm_verdict == "missing":
+        failures.append(
+            "the page never fetched the component's core module (same-origin "
             + REAL_WASM_STEM
-            + ".core.wasm): the page rendered without instantiating a component"
+            + ".core.wasm)"
         )
     console_errors = observed.get("console_errors")
     if not isinstance(console_errors, list):
@@ -1638,9 +1691,12 @@ def check_real_component(observed):
 
 def assert_real_component(base):
     """Observe the live real-component page, drive the update, apply the checks."""
-    observed = {"state": evaluate(base, REAL_PROBE_STATE)}
+    state = evaluate(base, REAL_PROBE_STATE)
+    observed = {"state": state}
     observed.update({"round_trip": None, "in_place": None, "after": None})
-    state = observed["state"]
+    # The origin the provenance check compares against comes from the PAGE, not
+    # from the URL this harness asked for: a redirect would make those differ.
+    observed["page_origin"] = state.get("origin") if isinstance(state, dict) else None
     if isinstance(state, dict) and state.get("ready") == "hydrated" and not state.get("error"):
         observed.update(drive_real_update_round_trip(base))
     observed["wasm"] = evaluate(base, REAL_READ_WASM)
@@ -1725,8 +1781,12 @@ REQUIRED_PROBES = (
     "a page in an error state after the update",
     "a page that logged errors",
     "a page whose console was never read",
-    "a page whose wasm fetch was never read",
-    "a page that fetched no component wasm",
+    "a page whose core-module fetch could not be judged",
+    "a page whose origin was never read",
+    "a page that fetched only the root wasm",
+    "a page whose core module came from another origin",
+    "a page whose core module is only in a query string",
+    "a page whose core-module name only starts the path",
     "a page that raised an uncaught error",
     "a page whose uncaught surface was never read",
     "a page whose observations were unreadable",
@@ -1861,14 +1921,34 @@ def real_component_self_check():
             "never read",
         ),
         (
-            "a page whose wasm fetch was never read",
+            "a page whose core-module fetch could not be judged",
             {"wasm": None},
-            "wasm fetch was never read",
+            "could not be judged",
         ),
         (
-            "a page that fetched no component wasm",
-            {"wasm": [{"name": "http://127.0.0.1:1/boot.js", "bytes": 1024}]},
-            "no fetch of the component's core wasm",
+            "a page whose origin was never read",
+            {"page_origin": None},
+            "could not be judged",
+        ),
+        (
+            "a page that fetched only the root wasm",
+            {"wasm": [{"name": "http://127.0.0.1:1/" + REAL_WASM_STEM + ".wasm"}]},
+            "never fetched the component's core module",
+        ),
+        (
+            "a page whose core module came from another origin",
+            {"wasm": [{"name": "http://evil.example/x/" + REAL_WASM_STEM + ".core.wasm"}]},
+            "never fetched the component's core module",
+        ),
+        (
+            "a page whose core module is only in a query string",
+            {"wasm": [{"name": "http://127.0.0.1:1/x.wasm?" + REAL_WASM_STEM + ".core.wasm"}]},
+            "never fetched the component's core module",
+        ),
+        (
+            "a page whose core-module name only starts the path",
+            {"wasm": [{"name": "http://127.0.0.1:1/x/" + REAL_WASM_STEM + ".core.wasm.map"}]},
+            "never fetched the component's core module",
         ),
         (
             "a page that raised an uncaught error",

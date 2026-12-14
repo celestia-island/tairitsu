@@ -28,12 +28,13 @@
 //!     diffs against what is actually in the DOM.
 //!
 //! Measured, not assumed: the first version of this fixture used the shape
-//! `docs/en/guides/migration/dioxus-to-tairitsu.md` shows in its minimal example
-//! (a plain `Signal` in an `App` struct, mount first and register the component
-//! after) and the scenario measured `#real-count` staying at 0 after a click —
-//! whether the handler ran or the re-render never happened is not distinguishable
-//! from outside, and the fix (hook signal + render inside the component) is what
-//! this file does.
+//! `docs/en/guides/migration/dioxus-to-tairitsu.md` shows in its minimal example —
+//! a plain `Signal` in an `App` struct, mounted as-is. That example never
+//! registers a component at all (no `use_component`), so it is a third shape, not
+//! the old order of this one. The scenario measured `#real-count` staying at 0
+//! after a click; whether the handler ran or the re-render never happened is not
+//! distinguishable from outside, and the fix (hook signal + render inside the
+//! component) is what this file does.
 
 use tairitsu_hooks::use_signal;
 use tairitsu_macros::rsx;

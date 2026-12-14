@@ -18,8 +18,10 @@ These are DOM assertions, and a hand-written stub can satisfy them (measured:
 a ~30-line stub that renders the same markup and patches the counter on click
 passes all of them). What makes the lane real is the build: the dist comes from
 the packager. The scenario pins that too — it asserts the page **fetched the
-component's core wasm** (`<stem>.core.wasm`, which only the jco wrapper
-requests), so a stub has to go out of its way to fake provenance as well.
+component's core module**, same-origin, at `<stem>.core.wasm` (only the jco
+wrapper requests it), so a stub has to go out of its way to fake provenance as
+well. That pins the *fetch*, not instantiation: instantiation is only
+demonstrable from behaviour, and the update round-trip is that demonstration.
 
 ## Build and run
 
@@ -65,9 +67,10 @@ it, and only then mounts:
    the next render diffs against.
 
 This is the order issue #234 corrects `docs/en/guides/migration/dioxus-to-tairitsu.md`
-to. That document's minimal example on `master` still shows the shape this
-fixture used first — mount the first render, *then* register the component — and
-that shape is wrong: the first frame's signal belongs to no component, so a click
-updates state nothing re-renders. The scenario measured it: `#real-count` stayed
-at `0` after a click until the order above was adopted. Since issue #234 is still
-open, the doc is the thing that needs the fix, not this fixture.
+to. That document's minimal example on `master` is a third shape, not this one:
+it mounts a bare `Signal`-in-`App` frame and **never registers a component at all**
+(zero `use_component` calls), so the frame's signal belongs to no component and a
+click updates state nothing re-renders. This fixture used that shape first; the
+scenario measured `#real-count` staying at `0` after a click, and the order above
+is what fixed it. Since issue #234 is still open, the doc is the thing that needs
+the fix, not this fixture.
