@@ -829,8 +829,25 @@ def ensure_glue_runtime_bundle():
         shutil.move(built, dest)
 
 
+# What the fallback build of the packager CLI asks for, and why it is NOT the
+# default feature set: `default` pulls `dev-server` -> `ssr` -> `tairitsu-ssr`,
+# and that crate does not compile against the wasmtime 48 line (its build-script
+# stubs return `anyhow::Error` where wasmtime 48 has its own `Error` type), so a
+# default-features build of the CLI dies before it ever touches a component.
+# `cli` carries the whole `build --target component` path (clap + tokio + reqwest
+# + the wasm/jco pipeline); it only drops dev-server, debug-browser, vtty,
+# visual-diff and SSR pre-rendering, none of which this lane uses.
+PACKAGER_FEATURES = ("--no-default-features", "--features", "cli")
+
+
 def packager_binary():
-    """The packager CLI that builds the real dist, building it if needed."""
+    """The packager CLI that builds the real dist, building it if needed.
+
+    Resolution order: `TAIRITSU_PACKAGER_BIN`, then the checkout's own
+    `target/{release,debug}/tairitsu`, then `tairitsu` on PATH, and only then a
+    local build (see `PACKAGER_FEATURES` for why that build is not the default
+    feature set).
+    """
     override = os.environ.get("TAIRITSU_PACKAGER_BIN")
     if override:
         if not os.path.isfile(override):
@@ -844,21 +861,18 @@ def packager_binary():
     installed = shutil.which("tairitsu")
     if installed:
         return installed
+    command = ["cargo", "build", "--package", "tairitsu-packager", *PACKAGER_FEATURES]
     print(
-        "real-component: no tairitsu CLI found, building `tairitsu-packager` first "
-        "(set TAIRITSU_PACKAGER_BIN to reuse one)",
+        "real-component: no tairitsu CLI found, building it first: "
+        + " ".join(command)
+        + " (set TAIRITSU_PACKAGER_BIN to reuse one)",
         file=sys.stderr,
     )
-    proc = subprocess.run(
-        ["cargo", "build", "--package", "tairitsu-packager"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
+    proc = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True)
     built = os.path.join(target_dir, "debug", "tairitsu")
     if proc.returncode != 0 or not os.path.isfile(built):
         raise RuntimeError(
-            "`cargo build --package tairitsu-packager` failed:\n" + _tail(proc.stderr)
+            "`" + " ".join(command) + "` failed:\n" + _tail(proc.stderr)
         )
     return built
 
@@ -1505,11 +1519,17 @@ def check_real_component(observed):
             "the update round-trip did not land: #real-count is "
             f"{round_trip!r} after the click, expected '1'"
         )
-    if observed.get("in_place") is False:
-        failures.append(
-            "the update re-mounted the component instead of patching it "
-            "(the marked root is gone)"
-        )
+    if round_trip is not None:
+        # Only meaningful once the update was driven: after a driven update a
+        # missing read is a driver bug, never a quiet pass.
+        in_place = observed.get("in_place")
+        if in_place is None:
+            failures.append("whether the update patched in place was never read")
+        elif in_place is False:
+            failures.append(
+                "the update re-mounted the component instead of patching it "
+                "(the marked root is gone)"
+            )
     after = observed.get("after")
     if not isinstance(after, dict):
         failures.append("the page's state after the update was never read")
@@ -1669,6 +1689,11 @@ def real_component_self_check():
             "a page the update re-mounted instead of patching",
             {"in_place": False},
             "re-mounted",
+        ),
+        (
+            "a page whose in-place result was never read",
+            {"in_place": None},
+            "never read",
         ),
         (
             "a page that lost ready after the update",

@@ -23,17 +23,44 @@ just browser-e2e-real           # from the repo root: builds the dist, runs the 
 The scenario builds this crate through the packager CLI itself, so it needs the
 full toolchain: cargo plus the `wasm32-wasip2` target, `jco` (pinned `^1.42`),
 the emitted glue modules (`just glue-esm`) and the pinned WASI preview2-shim
-(`@bytecodealliance/preview2-shim`, `^0.31`). A manual build is just
+(`@bytecodealliance/preview2-shim`, `^0.31`).
+
+When no packager binary is found, the scenario builds one with
+`cargo build -p tairitsu-packager --no-default-features --features cli` —
+deliberately **not** the default feature set. `default` pulls `dev-server` ->
+`ssr` -> `tairitsu-ssr`, which does not compile against the wasmtime 48 line
+(its build-script stubs return `anyhow::Error` where wasmtime 48 has its own
+`Error` type), so a default-features CLI build fails before it reaches any
+component. `cli` alone carries the whole `build --target component` path; it
+only drops dev-server, debug-browser, vtty, visual-diff and SSR pre-rendering,
+none of which this fixture needs. Set `TAIRITSU_PACKAGER_BIN` to reuse an
+existing binary instead. A manual build is just
 
 ```bash
-cargo run -p tairitsu-packager -- build --target component --debug
+cargo run -p tairitsu-packager --no-default-features --features cli -- \
+    build --target component --debug
 # -> ./dist (gitignored), a loadable page: index.html + boot.js + component-wrapper/
 ```
 
 ## Bootstrap order
 
-`src/lib.rs` follows `docs/en/guides/migration/dioxus-to-tairitsu.md`: mount the
-first render, hand that same root to `init_runtime`, then register the component
-and seed it with the first vnode. The registration is what makes the signal read
-inside a re-render a tracked dependency — reverse the order and the first frame's
-signal belongs to a component that never renders again.
+`src/lib.rs` registers the component **first**, renders the first frame *inside*
+it, and only then mounts:
+
+1. `use_component(app)` — the component exists;
+2. `with_component(component_id, app)` — the first frame is rendered while that
+   component is active, so `use_signal`'s hook slot exists **and** the signal
+   carries the component id its `set` marks dirty;
+3. `mount_vnode_to_app(first.clone())` → `init_runtime(root)` — `mount_vnode_to_app`
+   returns the element it mounted, and every later patch is addressed from that
+   same root;
+4. `store_initial_vnode(component_id, first)` — that frame becomes the baseline
+   the next render diffs against.
+
+This is the order issue #234 corrects `docs/en/guides/migration/dioxus-to-tairitsu.md`
+to. That document's minimal example on `master` still shows the shape this
+fixture used first — mount the first render, *then* register the component — and
+that shape is wrong: the first frame's signal belongs to no component, so a click
+updates state nothing re-renders. The scenario measured it: `#real-count` stayed
+at `0` after a click until the order above was adopted. Since issue #234 is still
+open, the doc is the thing that needs the fix, not this fixture.

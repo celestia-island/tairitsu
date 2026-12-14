@@ -414,6 +414,11 @@ browser-e2e: glue-esm
 # (click -> signal -> patch -> DOM) and a clean console. It needs the whole
 # build toolchain — cargo + the wasm32-wasip2 target, jco, the emitted glue
 # modules, the pinned WASI preview2-shim — so it stays out of `just browser-e2e`.
+#
+# It builds the CLI itself when none is found, with `--no-default-features
+# --features cli`: the default set pulls dev-server -> ssr -> tairitsu-ssr, which
+# does not compile against the wasmtime 48 line, and this lane only needs the
+# `build --target component` path. Reuse one with TAIRITSU_PACKAGER_BIN=<bin>.
 browser-e2e-real: glue-esm
     {{python}} scripts/browser_e2e.py --scenario real-component
 
