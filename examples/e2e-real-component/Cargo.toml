@@ -1,0 +1,31 @@
+[package]
+name = "tairitsu-e2e-real-component"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Minimal REAL tairitsu component: the fixture of the browser e2e real-component scenario"
+
+[lib]
+# `cdylib` is what makes the wasm32-wasip2 build a Component at all; the rlib
+# half keeps the crate testable on the host.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Only the browser-capable subset: the guest must not pull the SSR server
+# (wasmtime) into a wasm32-wasip2 build.
+tairitsu-web = { path = "../../packages/web", default-features = false, features = [
+  "browser",
+  "vdom",
+  "wit-bindings",
+] }
+tairitsu-hooks = { path = "../../packages/hooks" }
+tairitsu-vdom = { path = "../../packages/vdom" }
+tairitsu-macros = { path = "../../packages/macros" }
+
+[package.metadata.tairitsu]
+app-name = "Tairitsu e2e real component"
+
+[package.metadata.tairitsu.build]
+target = "component"
+output-dir = "dist"
