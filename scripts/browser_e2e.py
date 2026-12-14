@@ -725,9 +725,14 @@ def build_dist(scenario, dest):
 # a real Rust crate whose WIT world, `lifecycle.start` export and WIT platform
 # all come from `tairitsu-web`; the packager CLI builds it into its own dist.
 # The assertions are therefore about the shipped path end to end (guest -> jco
-# wrapper -> wrapper loader -> boot runtime -> browser-glue -> DOM), and a stub
-# cannot satisfy them: it carries no guest state, so the update round-trip
-# never leaves 0.
+# wrapper -> wrapper loader -> boot runtime -> browser-glue -> DOM).
+#
+# What makes the lane real is the BUILD, not the assertions: measured, a
+# ~30-line hand-written stub that renders the same DOM (and patches the
+# counter on click) satisfies every DOM assertion here. So the lane also
+# asserts PROVENANCE: the page must have fetched the component's core wasm
+# (`<stem>.core.wasm`, which only the jco wrapper requests). A stub has to go
+# out of its way to fetch it; before that check existed it passed.
 REAL_FIXTURE_DIR = os.path.join(REPO_ROOT, "examples", "e2e-real-component")
 REAL_PACKAGE = "tairitsu-e2e-real-component"
 # The dist names the wasm — and therefore the jco wrapper directory entry —
@@ -753,10 +758,19 @@ REAL_DIST_FILES = (
     "tairitsu-capabilities.json",
     os.path.join("browser-glue", "__tairitsu_glue__.js"),
     os.path.join("component-wrapper", REAL_WASM_STEM + ".js"),
+    # The jco wrapper's core module: the page instantiates THIS, and the
+    # provenance check below looks for its fetch. A dist that lost it would pass
+    # a completeness check that only knew about the wrapper entry.
+    os.path.join("component-wrapper", REAL_WASM_STEM + ".core.wasm"),
     os.path.join("glue", "default-capabilities.json"),
     REAL_WASM_STEM + ".wasm",
 )
-REAL_DIST_DIRS = ("glue", "wasi-shim")
+REAL_DIST_DIRS = (
+    "glue",
+    "wasi-shim",
+    # jco emits the WIT interface modules beside the wrapper entry.
+    os.path.join("component-wrapper", "interfaces"),
+)
 
 
 def _tail(text, limit=2000):
@@ -1352,8 +1366,10 @@ def assert_boot_contract(base, scenario, *, real_dist=False):
 # rather than reasoned about:
 #
 #   MUT:e2e-real-component-stub — put a JavaScript stub wrapper back where the
-#   packager wrote `component-wrapper/<stem>.js`. The guest never renders,
-#   so `check_real_component` reds on "the first render never landed".
+#   packager wrote `component-wrapper/<stem>.js`. This one renders nothing, so
+#   `check_real_component` reds on "the first render never landed". A stub that
+#   DOES render the same DOM reds on the provenance check instead (no
+#   `<stem>.core.wasm` fetch); both were measured.
 #
 #   MUT:e2e-real-component-no-round-trip — delete the round-trip branch from
 #   `check_real_component`. The self-check probes that pin it ("never driven" /
@@ -1407,6 +1423,16 @@ REAL_READ_ROOT_MARK = """(() => {
     return !!(root && root.getAttribute('data-e2e-patch-probe') === 'kept');
 })()"""
 
+# The provenance probe: a REAL build's jco wrapper fetches the component's core
+# module. A hand-made stub that renders the same DOM never does, so this is the
+# one signal in the lane a stub cannot satisfy by copying markup (measured: a
+# ~30-line stub passes every DOM assertion below).
+REAL_READ_WASM = """(() => {
+    return performance.getEntriesByType('resource')
+        .filter((entry) => entry.name.split('?')[0].endsWith('.wasm'))
+        .map((entry) => ({ name: entry.name, bytes: entry.transferSize || 0 }));
+})()"""
+
 REAL_READ_SURFACE = """(() => ({
     ready: document.documentElement.dataset.tairitsuReady || null,
     error: document.documentElement.dataset.tairitsuError || null,
@@ -1414,13 +1440,13 @@ REAL_READ_SURFACE = """(() => ({
 
 
 def real_component_console_errors(base):
-    """Everything the page logged at error level since it loaded.
+    """Everything the page LOGGED at error level since it loaded.
 
-    shirabe's console capture is this lane's exception surface: the boot
-    runtime reports instantiate / entry failures with `console.error`, and an
-    uncaught script error reaches the same channel. A clean console is part of
-    "the component booted", not a nicety — and a boot that swallowed an
-    exception would show up here even when the DOM happened to look filled.
+    The boot runtime reports instantiate / entry failures with `console.error`,
+    so this is where a failed boot becomes visible even when the DOM happens to
+    look filled. It is NOT the exception surface: an uncaught exception that
+    never logs anything does not reach here (measured) — `assert_real_component`
+    reads shirabe's `/errors` for those.
     """
     data = call(base, "/console")
     entries = data.get("entries") if isinstance(data, dict) else None
@@ -1437,6 +1463,36 @@ def real_component_console_errors(base):
         if level in ("error", "assert"):
             errors.append(str(entry.get("text", "")).strip()[:300])
     return errors
+
+
+def real_component_page_errors(base):
+    """Uncaught exceptions and unhandled rejections, from shirabe's `/errors`.
+
+    `/console` only carries what the page logged; the lead's probe (a throw
+    inside a `setTimeout`, with the counter still updating) passed every other
+    assertion in this lane. shirabe reports the two uncaught channels
+    separately, so both are read here and both must be empty.
+    """
+    data = call(base, "/errors")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"shirabe's /errors returned no payload: {data!r}")
+    errors = data.get("errors")
+    rejections = data.get("unhandled_rejections")
+    if not isinstance(errors, list) or not isinstance(rejections, list):
+        raise RuntimeError(
+            f"shirabe's /errors payload is not the documented shape: {data!r}"
+        )
+    reported = []
+    for entry in errors:
+        message = entry.get("message") if isinstance(entry, dict) else entry
+        reported.append("uncaught " + str(message).strip()[:200])
+    for entry in rejections:
+        if isinstance(entry, dict):
+            reason = entry.get("reason") or entry.get("message") or entry
+        else:
+            reason = entry
+        reported.append("unhandled rejection " + str(reason).strip()[:200])
+    return reported
 
 
 def drive_real_update_round_trip(base, expected="1", timeout=20.0):
@@ -1477,7 +1533,16 @@ REAL_HEALTHY_OBSERVED = {
     "round_trip": "1",
     "in_place": True,
     "after": {"ready": "hydrated", "error": None},
+    # The jco wrapper fetches the component's core module; a stub that copies the
+    # markup does not (that is the whole point of this entry).
+    "wasm": [
+        {
+            "name": "http://127.0.0.1:1/component-wrapper/" + REAL_WASM_STEM + ".core.wasm",
+            "bytes": 408766,
+        }
+    ],
     "console_errors": [],
+    "page_errors": [],
 }
 
 
@@ -1541,12 +1606,32 @@ def check_real_component(observed):
             )
         if after.get("error"):
             failures.append(f"the update put the page in an error state ({after['error']!r})")
+    wasm = observed.get("wasm")
+    if not isinstance(wasm, list):
+        failures.append("the component's wasm fetch was never read")
+    elif not [
+        entry
+        for entry in wasm
+        if isinstance(entry, dict) and REAL_WASM_STEM in str(entry.get("name", ""))
+    ]:
+        failures.append(
+            "no fetch of the component's core wasm ("
+            + REAL_WASM_STEM
+            + ".core.wasm): the page rendered without instantiating a component"
+        )
     console_errors = observed.get("console_errors")
     if not isinstance(console_errors, list):
-        failures.append("the console/exception surface was never read")
+        failures.append("the console surface was never read")
     elif console_errors:
         failures.append(
             "the page logged errors: " + "; ".join(str(e) for e in console_errors)
+        )
+    page_errors = observed.get("page_errors")
+    if not isinstance(page_errors, list):
+        failures.append("the uncaught-exception surface was never read")
+    elif page_errors:
+        failures.append(
+            "the page raised uncaught errors: " + "; ".join(str(e) for e in page_errors)
         )
     return failures
 
@@ -1558,7 +1643,9 @@ def assert_real_component(base):
     state = observed["state"]
     if isinstance(state, dict) and state.get("ready") == "hydrated" and not state.get("error"):
         observed.update(drive_real_update_round_trip(base))
+    observed["wasm"] = evaluate(base, REAL_READ_WASM)
     observed["console_errors"] = real_component_console_errors(base)
+    observed["page_errors"] = real_component_page_errors(base)
     failures = check_real_component(observed)
     if not failures:
         print("real component: first render + update round-trip + clean console")
@@ -1618,6 +1705,63 @@ def real_fixture_failures():
         failures.append("the real-component fixture is not a workspace member")
     return failures
 
+# Every dimension `check_real_component` judges, and the probe that pins it.
+# A deleted probe stops its mutation from failing and the browser-free lane goes
+# quiet, so this list — not the probe table — is the authority: each label must
+# appear in exactly one probe (same shape as REQUIRED_CONTROLS above).
+REQUIRED_PROBES = (
+    "a page that never became ready",
+    "a page carrying a boot error",
+    "a page whose first render never landed",
+    "a page whose first render is wrong",
+    "a page with no update button",
+    "a page whose first render is not the initial state",
+    "a page whose update round-trip never landed",
+    "a page whose update was never driven",
+    "a page whose update landed on the wrong value",
+    "a page the update re-mounted instead of patching",
+    "a page whose in-place result was never read",
+    "a page that lost ready after the update",
+    "a page in an error state after the update",
+    "a page that logged errors",
+    "a page whose console was never read",
+    "a page whose wasm fetch was never read",
+    "a page that fetched no component wasm",
+    "a page that raised an uncaught error",
+    "a page whose uncaught surface was never read",
+    "a page whose observations were unreadable",
+    "a page whose state was never read",
+    "a page whose post-update state was never read",
+)
+
+
+def real_recipe_failures():
+    """The lane's justfile recipe must exist and run this scenario.
+
+    The docs, the README and this file all name `just browser-e2e-real`; losing
+    the recipe would leave every one of them pointing at nothing, and nothing in
+    the browser-free lane would notice.
+    """
+    path = os.path.join(REPO_ROOT, "justfile")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError as error:
+        return [f"the justfile is unreadable: {error}"]
+    for index, line in enumerate(lines):
+        if not line.startswith("browser-e2e-real:"):
+            continue
+        body = []
+        for follow in lines[index + 1 :]:
+            if follow and not follow[0].isspace():
+                break
+            body.append(follow)
+        if "--scenario real-component" not in "\n".join(body):
+            return [
+                "the browser-e2e-real recipe does not run --scenario real-component"
+            ]
+        return []
+    return ["the browser-e2e-real recipe is missing from the justfile"]
 
 def real_component_self_check():
     """Prove every requirement of the real-component lane can still fail.
@@ -1633,9 +1777,10 @@ def real_component_self_check():
 
     def observed_with(changes):
         observed = dict(REAL_HEALTHY_OBSERVED)
-        observed["state"] = dict(REAL_HEALTHY_OBSERVED["state"])
-        observed["after"] = dict(REAL_HEALTHY_OBSERVED["after"])
-        observed["console_errors"] = list(REAL_HEALTHY_OBSERVED["console_errors"])
+        for mapping in ("state", "after"):
+            observed[mapping] = dict(REAL_HEALTHY_OBSERVED[mapping])
+        for sequence in ("wasm", "console_errors", "page_errors"):
+            observed[sequence] = list(REAL_HEALTHY_OBSERVED[sequence])
         for key, value in changes.items():
             if isinstance(value, dict):
                 observed[key].update(value)
@@ -1715,17 +1860,69 @@ def real_component_self_check():
             {"console_errors": None},
             "never read",
         ),
+        (
+            "a page whose wasm fetch was never read",
+            {"wasm": None},
+            "wasm fetch was never read",
+        ),
+        (
+            "a page that fetched no component wasm",
+            {"wasm": [{"name": "http://127.0.0.1:1/boot.js", "bytes": 1024}]},
+            "no fetch of the component's core wasm",
+        ),
+        (
+            "a page that raised an uncaught error",
+            {"page_errors": ["uncaught Error: boom"]},
+            "raised uncaught errors",
+        ),
+        (
+            "a page whose uncaught surface was never read",
+            {"page_errors": None},
+            "uncaught-exception surface was never read",
+        ),
     )
-    for label, changes, needle in probes:
-        probe_failures = check_real_component(observed_with(changes))
+    # Observations that are not even a dict: the three defensive branches above
+    # judge them, and they get their own probes for the same reason.
+    observed_probes = (
+        ("a page whose observations were unreadable", "not an observation dict", "unreadable"),
+        ("a page whose state was never read", {"state": None}, "state was never read"),
+        (
+            "a page whose post-update state was never read",
+            {"after": None},
+            "after the update was never read",
+        ),
+    )
+
+    def judge(label, probe_failures, needle):
         if not probe_failures:
             failures.append(f"the real-component control would pass {label}")
-            continue
+            return
         off_target = [line for line in probe_failures if needle not in line]
         if off_target or len(probe_failures) != 1:
             failures.append(
                 f"the real-component probe for {label} is not single-dimension "
                 f"(failures: {probe_failures})"
+            )
+
+    for label, changes, needle in probes:
+        judge(label, check_real_component(observed_with(changes)), needle)
+    for label, observed, needle in observed_probes:
+        if isinstance(observed, dict):
+            observed = observed_with(observed)
+        judge(label, check_real_component(observed), needle)
+
+    # The probes themselves are pinned: a deleted one cannot silently thin the
+    # lane, because the dimension it covered stops being judged and this reds.
+    declared = [label for label, _changes, _needle in probes] + [
+        label for label, _observed, _needle in observed_probes
+    ]
+    for label in REQUIRED_PROBES:
+        seen = declared.count(label)
+        if seen == 0:
+            failures.append(f"the real-component probe {label!r} is missing")
+        elif seen > 1:
+            failures.append(
+                f"the real-component probe {label!r} is declared {seen} times"
             )
     return failures
 
@@ -1830,6 +2027,7 @@ def self_check():
         # would otherwise report every probe as a phantom failure.
         if not fixture_failures:
             failures.extend(real_component_self_check())
+        failures.extend(real_recipe_failures())
 
     # W4: the dual-instance isolation control must exist and its checks must be
     # able to fail (a control that cannot fail is not a control).

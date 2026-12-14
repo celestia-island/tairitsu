@@ -7,12 +7,19 @@ built by the packager. Every other scenario in that harness boots a
 hand-written JavaScript wrapper shaped like a component.
 
 The whole app is one signal and one button, on purpose. The scenario asserts
-exactly the two things a stub cannot fake:
+these DOM surfaces:
 
 | Surface | What it proves |
 | --- | --- |
 | `#real-title` / `#real-count` | the boot entry ran and the guest wrote the DOM through the WIT platform (first render) |
 | `#real-increment` | clicking it sets the signal; the runtime re-renders, the differ patches, and `#real-count` changes in place (update round-trip) |
+
+These are DOM assertions, and a hand-written stub can satisfy them (measured:
+a ~30-line stub that renders the same markup and patches the counter on click
+passes all of them). What makes the lane real is the build: the dist comes from
+the packager. The scenario pins that too — it asserts the page **fetched the
+component's core wasm** (`<stem>.core.wasm`, which only the jco wrapper
+requests), so a stub has to go out of its way to fake provenance as well.
 
 ## Build and run
 
