@@ -1639,6 +1639,17 @@ def real_core_wasm_url(name, origin):
     return parsed.path.rsplit("/", 1)[-1] == REAL_WASM_STEM + ".core.wasm"
 
 
+def real_page_origin_usable(origin):
+    """False for a missing origin or an opaque one.
+
+    `about:blank` (and any sandboxed frame) reports `location.origin` as the
+    string "null", which is not an origin to compare against: that is a page we
+    cannot judge, distinct from a page that judged itself and did not load the
+    module.
+    """
+    return isinstance(origin, str) and bool(origin.strip()) and origin.strip() != "null"
+
+
 def real_core_module_failures(observed):
     """Two independent proofs that the component core module was LOADED.
 
@@ -1662,11 +1673,16 @@ def real_core_module_failures(observed):
         f"exactly {expected} bytes" if expected is not None else "any size"
     )
 
+    if not real_page_origin_usable(origin):
+        return [
+            "the component core-module load could not be judged: the page origin "
+            "is missing or opaque"
+        ]
+
     network = observed.get("network")
-    if not isinstance(network, list) or not isinstance(origin, str) or not origin:
+    if not isinstance(network, list):
         failures.append(
-            "the component core-module load could not be judged: no network log "
-            "or no page origin"
+            "the component core-module load could not be judged: no network log"
         )
     else:
         loaded = [
@@ -1911,6 +1927,9 @@ REQUIRED_PROBES = (
     "a page whose core module returned 404",
     "a page that loaded only the root wasm",
     "a page whose core module came from another origin",
+    "a page that loaded a different component's core module",
+    "an origin that only starts like the page's",
+    "a page whose origin is opaque",
     "a page whose core module is only in a query string",
     "a page whose core-module name only starts the path",
     "a page whose resource timeline was never read",
@@ -1927,9 +1946,9 @@ REQUIRED_PROBES = (
 def real_recipe_failures():
     """The lane's justfile recipe must exist and run this scenario.
 
-    The docs, the README and this file all name `just browser-e2e-real`; losing
-    the recipe would leave every one of them pointing at nothing, and nothing in
-    the browser-free lane would notice.
+    The justfile, the fixture README and this file all name
+    `just browser-e2e-real`; losing the recipe would leave every one of them
+    pointing at nothing, and nothing in the browser-free lane would notice.
     """
     path = os.path.join(REPO_ROOT, "justfile")
     try:
@@ -2082,6 +2101,32 @@ def real_component_self_check():
                 ]
             },
             "core module was not loaded",
+        ),
+        (
+            "a page that loaded a different component's core module",
+            {
+                "network": [
+                    {"url": "http://127.0.0.1:1/x/other_component.core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
+        ),
+        (
+            "an origin that only starts like the page's",
+            {
+                "network": [
+                    {"url": "http://127.0.0.1:1@evil.example/component-wrapper/"
+                     + REAL_WASM_STEM + ".core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
+        ),
+        (
+            "a page whose origin is opaque",
+            {"page_origin": "null"},
+            "missing or opaque",
         ),
         (
             "a page whose core module is only in a query string",
