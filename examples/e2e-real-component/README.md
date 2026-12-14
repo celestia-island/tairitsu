@@ -17,10 +17,12 @@ these DOM surfaces:
 These are DOM assertions, and a hand-written stub can satisfy them (measured:
 a ~30-line stub that renders the same markup and patches the counter on click
 passes all of them). What makes the lane real is the build: the dist comes from
-the packager. The scenario pins that too — it asserts the page **fetched the
-component's core module**, same-origin, at `<stem>.core.wasm` (only the jco
-wrapper requests it), so a stub has to go out of its way to fake provenance as
-well. That pins the *fetch*, not instantiation: instantiation is only
+the packager. The scenario pins that too, from two sides: shirabe's network log
+(CDP-side, unforgeable by page script) must hold a **200** response for the
+same-origin `<stem>.core.wasm`, and the page's own timeline must report that
+entry with the core module's real byte count. A 404 on the right file name fails
+the first, a forged timeline fails it too, and a root `<stem>.wasm` fetch
+satisfies neither. That pins the *load*, not instantiation: instantiation is only
 demonstrable from behaviour, and the update round-trip is that demonstration.
 
 ## Build and run

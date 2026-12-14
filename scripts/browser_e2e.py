@@ -731,13 +731,20 @@ def build_dist(scenario, dest):
 # What makes the lane real is the BUILD, not the assertions: measured, a
 # ~30-line hand-written stub that renders the same DOM (and patches the
 # counter on click) satisfies every DOM assertion here. So the lane also
-# asserts PROVENANCE: the page must have fetched the component's core module,
-# same-origin, at `<stem>.core.wasm` (which only the jco wrapper requests). A
-# stub has to go out of its way to fetch it; before that check existed it passed.
+# asserts PROVENANCE, from two sides that a stub cannot reconcile:
 #
-# What that proves is the FETCH, not instantiation: instantiation is only
-# demonstrable from behaviour, and the update round-trip — a real instance
-# re-renders and patches — is that demonstration.
+#   * shirabe's `/network` log (CDP-side, page script cannot edit it) must hold
+#     a 200 response for the same-origin `<stem>.core.wasm` — a 404 there is
+#     404, and a page that fetched nothing has no entry at all;
+#   * the page's own resource timeline must hold a same-origin core-module
+#     entry whose `decodedBodySize` equals the core module's real byte count,
+#     read off the dist — numbers a forged entry would also have to invent.
+#
+# Both name the same file, parsed (origin + last path segment), never a
+# substring: the dist ships a root-level `<stem>.wasm`, and a stem can hide in a
+# query string or a longer file name. What they prove is the LOAD, not
+# instantiation — instantiation is only demonstrable from behaviour, and the
+# update round-trip (a real instance re-renders and patches) is that evidence.
 REAL_FIXTURE_DIR = os.path.join(REPO_ROOT, "examples", "e2e-real-component")
 REAL_PACKAGE = "tairitsu-e2e-real-component"
 # The dist names the wasm — and therefore the jco wrapper directory entry —
@@ -1373,10 +1380,16 @@ def assert_boot_contract(base, scenario, *, real_dist=False):
 #   MUT:e2e-real-component-stub — put a JavaScript stub wrapper back where the
 #   packager wrote `component-wrapper/<stem>.js`. This one renders nothing, so
 #   `check_real_component` reds on "the first render never landed". A stub that
-#   DOES render the same DOM reds on the provenance check instead (no
-#   same-origin `<stem>.core.wasm` fetch); both were measured, and a stub that
-#   fetches the root `<stem>.wasm` once still reds — the predicate compares the
-#   parsed origin and the last path segment, not a substring.
+#   DOES render the same DOM reds on the provenance check instead; both were
+#   measured, and so were the two shapes a looser predicate let through:
+#   a stub that fetches the root `<stem>.wasm` once, and one that fetches the
+#   right name at a 404 path (both red — the predicate parses origin and the last
+#   path segment, and the network log reports the status).
+#
+#   MUT:e2e-real-component-forged-timeline — a rendering stub that monkeypatches
+#   `performance.getEntriesByType` to claim a 200 core-module load and fetches
+#   nothing: the page-side numbers are forged, so only the CDP-side network log
+#   can see it, and it does ("the component core module was not loaded").
 #
 #   MUT:e2e-real-component-no-round-trip — delete the round-trip branch from
 #   `check_real_component`. The self-check probes that pin it ("never driven" /
@@ -1440,7 +1453,14 @@ REAL_READ_ROOT_MARK = """(() => {
 REAL_READ_WASM = """(() => {
     return performance.getEntriesByType('resource')
         .filter((entry) => entry.name.split('?')[0].endsWith('.wasm'))
-        .map((entry) => ({ name: entry.name, bytes: entry.transferSize || 0 }));
+        .map((entry) => ({
+            name: entry.name,
+            transferSize: entry.transferSize,
+            // What the server actually sent: a forged entry has to invent these
+            // too, and the network log below is checked independently.
+            decodedBodySize: entry.decodedBodySize,
+            responseStatus: entry.responseStatus,
+        }));
 })()"""
 
 REAL_READ_SURFACE = """(() => ({
@@ -1507,6 +1527,27 @@ def real_component_page_errors(base):
     return reported
 
 
+def real_component_network(base):
+    """The page's requests, as CDP saw them (shirabe `/network`).
+
+    The page-side timeline is script-visible and therefore forgeable: a stub can
+    replace `performance.getEntriesByType` and invent a 200 for the core module.
+    This list comes from the browser, not from page script, so it is the
+    authoritative half of the provenance check — and it is where a 404 on the
+    core module shows up as 404 instead of as a resource entry.
+    """
+    data = call(base, "/network")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"shirabe's /network returned no payload: {data!r}")
+    resources = data.get("resources")
+    if not isinstance(resources, list):
+        raise RuntimeError(
+            "shirabe's /network payload has no resources list; the core-module "
+            f"load cannot be judged: {data!r}"
+        )
+    return resources
+
+
 def drive_real_update_round_trip(base, expected="1", timeout=20.0):
     """Click the guest's button, then wait for the patched DOM.
 
@@ -1548,57 +1589,133 @@ REAL_HEALTHY_OBSERVED = {
     "round_trip": "1",
     "in_place": True,
     "after": {"ready": "hydrated", "error": None},
-    # The jco wrapper fetches the component's core module from the page's own
+    # The jco wrapper loads the component's core module from the page's own
     # origin; a stub that copies the markup does not (that is the whole point of
-    # this entry). The probe also records each entry's transfer size for
-    # diagnostics; nothing asserts it, so no byte count is pinned here.
+    # this entry). Both sides carry the core module's real byte count, which a
+    # forged resource entry also has to invent.
+    "core_wasm_bytes": 408466,
+    "network": [
+        {
+            "url": "http://127.0.0.1:1/component-wrapper/"
+            + REAL_WASM_STEM
+            + ".core.wasm",
+            "status": 200,
+            "size": 408466.0,
+            "failed": None,
+        }
+    ],
     "wasm": [
         {
             "name": "http://127.0.0.1:1/component-wrapper/"
             + REAL_WASM_STEM
-            + ".core.wasm"
+            + ".core.wasm",
+            "responseStatus": 200,
+            "decodedBodySize": 408466,
+            "transferSize": 408766,
         }
     ],
     "console_errors": [],
     "page_errors": [],
 }
 
-def real_core_wasm_verdict(observed):
-    """Did the page fetch ITS OWN component core module? `fetched` / `missing` / `unreadable`.
+def real_core_wasm_url(name, origin):
+    """True when `name` is the same-origin URL of the component core module.
 
-    Parsed, not substring-matched, and same-origin: a looser test is satisfied by
-    things that prove nothing. The dist ships a root-level `<stem>.wasm` (and
-    `REAL_DIST_FILES` requires it), a name can carry the stem in a query string,
-    and any cross-origin URL can end in the right file name — measured, all three
-    passed the substring form, including a 21-line stub that fetched the root wasm
-    once and instantiated nothing.
-
-    What `fetched` proves is the FETCH of the core module, not instantiation:
-    instantiating is only demonstrable from behaviour, and the update round-trip
-    (a real instance re-renders and patches) is that demonstration.
+    Parsed, not substring-matched: the dist ships a root-level `<stem>.wasm`,
+    the stem can appear in a query string or in a longer file name, and any
+    cross-origin URL can end in the right name. The last path segment must BE
+    `<stem>.core.wasm`, and the origin must be the page's own.
     """
-    wasm = observed.get("wasm")
-    origin = observed.get("page_origin")
-    if not isinstance(wasm, list) or not isinstance(origin, str) or not origin:
-        return "unreadable"
-    wanted = REAL_WASM_STEM + ".core.wasm"
-    for entry in wasm:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("name") or "")
-        try:
-            parsed = urllib.parse.urlsplit(name)
-        except ValueError:
-            continue
-        if parsed.scheme not in ("http", "https"):
-            continue
-        if f"{parsed.scheme}://{parsed.netloc}" != origin.rstrip("/"):
-            continue
-        if parsed.path.rsplit("/", 1)[-1] != wanted:
-            continue
-        return "fetched"
-    return "missing"
+    if not isinstance(name, str) or not isinstance(origin, str) or not origin:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(name)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if f"{parsed.scheme}://{parsed.netloc}" != origin.rstrip("/"):
+        return False
+    return parsed.path.rsplit("/", 1)[-1] == REAL_WASM_STEM + ".core.wasm"
 
+
+def real_core_module_failures(observed):
+    """Two independent proofs that the component core module was LOADED.
+
+    Both name the same thing — the same-origin `<stem>.core.wasm` — from two
+    sides a stub cannot reconcile:
+
+      * `network`: shirabe's `/network` log, which comes from CDP. A 404 on the
+        core module appears here as `status: 404`, and page script cannot edit
+        it, so a forged `performance` timeline does not help.
+      * `wasm`: the page's own resource timeline, checked for a 200 (when the
+        browser reports `responseStatus`) and for the core module's exact byte
+        count — numbers a forged entry would also have to invent.
+
+    What both prove is the LOAD, not instantiation: instantiation is only
+    demonstrable from behaviour, and the update round-trip is that demonstration.
+    """
+    failures = []
+    origin = observed.get("page_origin")
+    expected = observed.get("core_wasm_bytes")
+    expected_label = (
+        f"exactly {expected} bytes" if expected is not None else "any size"
+    )
+
+    network = observed.get("network")
+    if not isinstance(network, list) or not isinstance(origin, str) or not origin:
+        failures.append(
+            "the component core-module load could not be judged: no network log "
+            "or no page origin"
+        )
+    else:
+        loaded = [
+            entry
+            for entry in network
+            if isinstance(entry, dict)
+            and real_core_wasm_url(entry.get("url") or entry.get("name"), origin)
+            and entry.get("status") == 200
+            and not entry.get("failed")
+        ]
+        if not loaded:
+            # No byte comparison here on purpose: the network log's size field
+            # includes encoded/transfer overhead (measured 408,662 for a
+            # 408,466-byte module), so it cannot be the file size. A 200 is the
+            # unforgeable half; the byte count is checked below, from the page
+            # timeline, where decodedBodySize IS the file size.
+            failures.append(
+                "the component core module was not loaded: shirabe's network log "
+                "has no 200 response for the same-origin "
+                + REAL_WASM_STEM
+                + ".core.wasm"
+            )
+
+    wasm = observed.get("wasm")
+    if not isinstance(wasm, list):
+        failures.append("the page's resource timeline was never read")
+    else:
+        hits = [
+            entry
+            for entry in wasm
+            if isinstance(entry, dict)
+            and real_core_wasm_url(entry.get("name"), origin)
+            and entry.get("responseStatus") in (None, 200)
+            and (
+                (
+                    isinstance(entry.get("decodedBodySize"), int)
+                    and expected is not None
+                    and entry["decodedBodySize"] == expected
+                )
+                or (entry.get("decodedBodySize") is None and (entry.get("transferSize") or 0) > 0)
+            )
+        ]
+        if not hits:
+            failures.append(
+                "the page's resource timeline shows no successful same-origin "
+                + REAL_WASM_STEM
+                + ".core.wasm (" + expected_label + ")"
+            )
+    return failures
 
 def check_real_component(observed):
     """Everything the real-component lane requires of ONE observed page.
@@ -1660,18 +1777,7 @@ def check_real_component(observed):
             )
         if after.get("error"):
             failures.append(f"the update put the page in an error state ({after['error']!r})")
-    wasm_verdict = real_core_wasm_verdict(observed)
-    if wasm_verdict == "unreadable":
-        failures.append(
-            "the component's core-module fetch could not be judged "
-            "(no wasm resource entries or no page origin)"
-        )
-    elif wasm_verdict == "missing":
-        failures.append(
-            "the page never fetched the component's core module (same-origin "
-            + REAL_WASM_STEM
-            + ".core.wasm)"
-        )
+    failures.extend(real_core_module_failures(observed))
     console_errors = observed.get("console_errors")
     if not isinstance(console_errors, list):
         failures.append("the console surface was never read")
@@ -1689,8 +1795,13 @@ def check_real_component(observed):
     return failures
 
 
-def assert_real_component(base):
-    """Observe the live real-component page, drive the update, apply the checks."""
+def assert_real_component(base, dist):
+    """Observe the live real-component page, drive the update, apply the checks.
+
+    `dist` is needed for one number: the core module's byte count, which both
+    provenance dimensions compare against. Reading it off the dist keeps the
+    assertion drift-free (no pinned size in this file).
+    """
     state = evaluate(base, REAL_PROBE_STATE)
     observed = {"state": state}
     observed.update({"round_trip": None, "in_place": None, "after": None})
@@ -1699,7 +1810,14 @@ def assert_real_component(base):
     observed["page_origin"] = state.get("origin") if isinstance(state, dict) else None
     if isinstance(state, dict) and state.get("ready") == "hydrated" and not state.get("error"):
         observed.update(drive_real_update_round_trip(base))
+    observed["network"] = real_component_network(base)
     observed["wasm"] = evaluate(base, REAL_READ_WASM)
+    core_module = os.path.join(
+        dist, "component-wrapper", REAL_WASM_STEM + ".core.wasm"
+    )
+    observed["core_wasm_bytes"] = (
+        os.path.getsize(core_module) if os.path.isfile(core_module) else None
+    )
     observed["console_errors"] = real_component_console_errors(base)
     observed["page_errors"] = real_component_page_errors(base)
     failures = check_real_component(observed)
@@ -1737,8 +1855,16 @@ def real_fixture_failures():
     failures = []
     with open(os.path.join(REAL_FIXTURE_DIR, "src", "lib.rs"), encoding="utf-8") as handle:
         source = handle.read()
+    # CODE lines only: a quoted id inside a comment says nothing about what the
+    # guest renders, and a comment mentioning it would turn this into a false
+    # green (the fixture's own doc comments are the obvious place for one).
+    code = "\n".join(
+        line
+        for line in source.splitlines()
+        if not line.lstrip().startswith("//")
+    )
     for dom_id in REAL_DOM_IDS:
-        if ('"' + dom_id + '"') not in source:
+        if ('"' + dom_id + '"') not in code:
             failures.append(
                 f"the fixture never renders #{dom_id}: the scenario's assertion is dead"
             )
@@ -1781,12 +1907,15 @@ REQUIRED_PROBES = (
     "a page in an error state after the update",
     "a page that logged errors",
     "a page whose console was never read",
-    "a page whose core-module fetch could not be judged",
-    "a page whose origin was never read",
-    "a page that fetched only the root wasm",
+    "a page whose network log was never read",
+    "a page whose core module returned 404",
+    "a page that loaded only the root wasm",
     "a page whose core module came from another origin",
     "a page whose core module is only in a query string",
     "a page whose core-module name only starts the path",
+    "a page whose resource timeline was never read",
+    "a page whose resource entry reported a 404",
+    "a page whose resource entry reported the wrong size",
     "a page that raised an uncaught error",
     "a page whose uncaught surface was never read",
     "a page whose observations were unreadable",
@@ -1847,6 +1976,15 @@ def real_component_self_check():
             else:
                 observed[key] = value
         return observed
+
+    # The two provenance dimensions. `CORE`/`ROOT` are the same-origin core
+    # module and the dist's root wasm; every probe leaves the other dimension
+    # healthy, so each one is single-dimension.
+    CORE = ("http://127.0.0.1:1/component-wrapper/"
+        + REAL_WASM_STEM
+        + ".core.wasm"
+    )
+    ROOT = "http://127.0.0.1:1/" + REAL_WASM_STEM + ".wasm"
 
     probes = (
         ("a page that never became ready", {"state": {"ready": None}}, "not ready"),
@@ -1921,35 +2059,65 @@ def real_component_self_check():
             "never read",
         ),
         (
-            "a page whose core-module fetch could not be judged",
-            {"wasm": None},
-            "could not be judged",
+            "a page whose network log was never read",
+            {"network": None},
+            "core-module load could not be judged",
         ),
         (
-            "a page whose origin was never read",
-            {"page_origin": None},
-            "could not be judged",
+            "a page whose core module returned 404",
+            {"network": [{"url": CORE, "status": 404, "size": 520.0}]},
+            "core module was not loaded",
         ),
         (
-            "a page that fetched only the root wasm",
-            {"wasm": [{"name": "http://127.0.0.1:1/" + REAL_WASM_STEM + ".wasm"}]},
-            "never fetched the component's core module",
+            "a page that loaded only the root wasm",
+            {"network": [{"url": ROOT, "status": 200, "size": 408466.0}]},
+            "core module was not loaded",
         ),
         (
             "a page whose core module came from another origin",
-            {"wasm": [{"name": "http://evil.example/x/" + REAL_WASM_STEM + ".core.wasm"}]},
-            "never fetched the component's core module",
+            {
+                "network": [
+                    {"url": "http://evil.example/x/" + REAL_WASM_STEM + ".core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
         ),
         (
             "a page whose core module is only in a query string",
-            {"wasm": [{"name": "http://127.0.0.1:1/x.wasm?" + REAL_WASM_STEM + ".core.wasm"}]},
-            "never fetched the component's core module",
+            {
+                "network": [
+                    {"url": "http://127.0.0.1:1/x.wasm?" + REAL_WASM_STEM + ".core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
         ),
         (
             "a page whose core-module name only starts the path",
-            {"wasm": [{"name": "http://127.0.0.1:1/x/" + REAL_WASM_STEM + ".core.wasm.map"}]},
-            "never fetched the component's core module",
+            {
+                "network": [
+                    {"url": CORE + ".map", "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
         ),
+        (
+            "a page whose resource timeline was never read",
+            {"wasm": None},
+            "resource timeline was never read",
+        ),
+        (
+            "a page whose resource entry reported a 404",
+            {"wasm": [{"name": CORE, "responseStatus": 404, "decodedBodySize": 520}]},
+            "resource timeline shows no successful",
+        ),
+        (
+            "a page whose resource entry reported the wrong size",
+            {"wasm": [{"name": CORE, "responseStatus": 200, "decodedBodySize": 999}]},
+            "resource timeline shows no successful",
+        ),
+
         (
             "a page that raised an uncaught error",
             {"page_errors": ["uncaught Error: boom"]},
@@ -2336,7 +2504,7 @@ def main():
                 # Not `assert_boot_contract`: a real build is not instrumented
                 # (no `__w3_entry_ran`), so this lane observes the guest's own
                 # DOM, its update round-trip and the console instead.
-                failures.extend(assert_real_component(base))
+                failures.extend(assert_real_component(base, dist))
             else:
                 failures.extend(
                     assert_boot_contract(base, args.scenario, real_dist=bool(args.dist))
