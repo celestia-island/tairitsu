@@ -24,14 +24,28 @@ must show the error surface and must NOT report ready.
 
 Scenarios:
   component            good synthetic component -> ready + entry ran
+  real-component       REAL wasm32-wasip2 guest built by the packager ->
+                       first render + one update round-trip, no stub
   bad-bytes            instantiate throws       -> error, not ready
   missing-entry        no boot export           -> error, not ready
   missing-import       instantiate throws on a missing import -> error, not ready
   fixture              legacy selector smoke (fast, no component)
 
+`real-component` is the one lane that boots no JavaScript stub at all: it
+builds `examples/e2e-real-component` (a real `tairitsu-web` guest, so the WIT
+world and the `lifecycle.start` entry come from the framework) through the
+packager CLI and loads the packager's OWN dist. Its assertions are the parts a
+stub can only imitate: the first render landed in the DOM, one update
+round-trip patched it in place (click -> signal -> patch -> DOM), the page's
+console stayed clean, and the boot entry's ready attribute survived the patch
+batch. It needs the full build toolchain (cargo + the wasm32-wasip2 target, the
+emitted glue modules, the pinned WASI preview2-shim, jco), so it is its own
+`just browser-e2e-real` recipe instead of one more line in `just browser-e2e`.
+
 Examples:
   python3 scripts/browser_e2e.py
   python3 scripts/browser_e2e.py --scenario bad-bytes
+  python3 scripts/browser_e2e.py --scenario real-component
   python3 scripts/browser_e2e.py --dist target/tairitsu-dist --scenario component
   python3 scripts/browser_e2e.py --scenario fixture --expect "#app"
 """
@@ -50,6 +64,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -57,6 +72,9 @@ TEMPLATE_DIR = os.path.join(REPO_ROOT, "packages", "packager", "src", "wasm")
 
 SCENARIOS = (
     "component",
+    # The REAL component lane: a wasm32-wasip2 guest built through the
+    # packager, not a hand-written wrapper (see build_real_dist).
+    "real-component",
     "csp",
     "capability-exact",
     "capability-undeclared",
@@ -695,6 +713,359 @@ def build_dist(scenario, dest):
         fh.write(b"\x00asm\x0d\x00\x01\x00" + b"\x00" * 16)
 
 
+# ── real-component: the one lane that boots no stub ────────────────────────
+#
+# Every other scenario synthesizes its component: `build_dist` writes a
+# wrapper in the shape `jco transpile` emits and the page boots it. That tests
+# the HOST well, but it is exactly why the A1 probe (T5
+# in `_reports/ui-stack-restructure-20261211/A1-PROBE.md`) found blocking
+# host defects the e2e never saw: nothing here ever loaded a component built by
+# `tairitsu-web` through the packager.
+#
+# This scenario closes that gap. The component is `examples/e2e-real-component`,
+# a real Rust crate whose WIT world, `lifecycle.start` export and WIT platform
+# all come from `tairitsu-web`; the packager CLI builds it into its own dist.
+# The assertions are therefore about the shipped path end to end (guest -> jco
+# wrapper -> wrapper loader -> boot runtime -> browser-glue -> DOM).
+#
+# What makes the lane real is the BUILD, not the assertions: measured, a
+# ~30-line hand-written stub that renders the same DOM (and patches the
+# counter on click) satisfies every DOM assertion here. So the lane also
+# asserts PROVENANCE, from two sides that a stub cannot reconcile:
+#
+#   * shirabe's `/network` log (CDP-side, page script cannot edit it) must hold
+#     a 200 response for the same-origin `<stem>.core.wasm` — a 404 there is
+#     404, and a page that fetched nothing has no entry at all;
+#   * the page's own resource timeline must hold a same-origin core-module
+#     entry whose `decodedBodySize` equals the core module's real byte count,
+#     read off the dist — numbers a forged entry would also have to invent.
+#
+# Both name the same file, parsed (origin + last path segment), never a
+# substring: the dist ships a root-level `<stem>.wasm`, and a stem can hide in a
+# query string or a longer file name. What they prove is the LOAD, not
+# instantiation — instantiation is only demonstrable from behaviour, and the
+# update round-trip (a real instance re-renders and patches) is that evidence.
+REAL_FIXTURE_DIR = os.path.join(REPO_ROOT, "examples", "e2e-real-component")
+REAL_PACKAGE = "tairitsu-e2e-real-component"
+# The dist names the wasm — and therefore the jco wrapper directory entry —
+# after the crate with `-` folded to `_` (packager `build_component` /
+# `write_component_wrapper_loader`).
+REAL_WASM_STEM = REAL_PACKAGE.replace("-", "_")
+REAL_DIST_DIR = os.path.join(REAL_FIXTURE_DIR, "dist")
+# Sources the fixture must have. `--self-check` verifies them offline, so a
+# deleted fixture fails the browser-free lane too, not only a browser run.
+REAL_FIXTURE_FILES = ("Cargo.toml", os.path.join("src", "lib.rs"))
+# The DOM ids the assertions read, all written by the fixture's `src/lib.rs`.
+# The self-check pins that they are still there: renaming one in Rust would
+# otherwise turn these assertions into silent no-ops.
+REAL_DOM_IDS = ("real-component", "real-title", "real-count", "real-increment")
+REAL_TITLE = "Tairitsu real component"
+# What a loadable real build carries (`component` target). `glue/` and
+# `wasi-shim/` are directories, checked separately.
+REAL_DIST_FILES = (
+    "index.html",
+    "boot.js",
+    "component-boot.js",
+    "component-wrapper-loader.js",
+    "tairitsu-capabilities.json",
+    os.path.join("browser-glue", "__tairitsu_glue__.js"),
+    os.path.join("component-wrapper", REAL_WASM_STEM + ".js"),
+    # The jco wrapper's core module: the page instantiates THIS, and the
+    # provenance check below looks for its fetch. A dist that lost it would pass
+    # a completeness check that only knew about the wrapper entry.
+    os.path.join("component-wrapper", REAL_WASM_STEM + ".core.wasm"),
+    os.path.join("glue", "default-capabilities.json"),
+    REAL_WASM_STEM + ".wasm",
+)
+REAL_DIST_DIRS = (
+    "glue",
+    "wasi-shim",
+    # jco emits the WIT interface modules beside the wrapper entry.
+    os.path.join("component-wrapper", "interfaces"),
+)
+
+
+def _tail(text, limit=2000):
+    """The last `limit` characters of a command's output."""
+    text = (text or "").strip()
+    return text[-limit:]
+
+
+def real_fixture_missing():
+    """The fixture files that are absent, as repo-relative paths."""
+    return [
+        os.path.relpath(os.path.join(REAL_FIXTURE_DIR, name), REPO_ROOT)
+        for name in REAL_FIXTURE_FILES
+        if not os.path.isfile(os.path.join(REAL_FIXTURE_DIR, name))
+    ]
+
+
+def ensure_glue_esm():
+    """The per-interface glue modules the packager copies into a dist (W5).
+
+    `just glue-esm` emits them from the TypeScript sources; without them the
+    packager refuses to build at all, and the emitted `default-capabilities.json`
+    is the conservative default an undeclared component is served with.
+    """
+    manifest = os.path.join(
+        REPO_ROOT, "packages", "browser-glue", "dist", "glue-esm", "default-capabilities.json"
+    )
+    if os.path.isfile(manifest):
+        return
+    script = os.path.join(
+        REPO_ROOT, "packages", "browser-glue", "scripts", "emit-glue-esm.ts"
+    )
+    proc = subprocess.run(
+        ["node", "--experimental-strip-types", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if proc.returncode != 0 or not os.path.isfile(manifest):
+        raise RuntimeError(
+            "the emitted glue modules are missing and could not be built "
+            "(`node --experimental-strip-types "
+            "packages/browser-glue/scripts/emit-glue-esm.ts`):\n" + _tail(proc.stderr)
+        )
+
+
+def ensure_glue_runtime_bundle():
+    """`packages/browser-glue/dist/runtime.js`, built on demand.
+
+    The packager copies this bundle into the dist as the page's `glue-runtime`
+    (W4 instance API + every glue implementation). It resolves it from the
+    monorepo path only, so a checkout that never ran `just build-glue-runtime`
+    cannot produce a loadable dist.
+    """
+    dest = os.path.join(REPO_ROOT, "packages", "browser-glue", "dist", "runtime.js")
+    if os.path.isfile(dest):
+        return
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="tairitsu-glue-") as tmp:
+        built = os.path.join(tmp, "runtime.js")
+        # The same builder the isolation scenario uses; it prefers the
+        # committed bundle only when its stamp matches the current sources, so
+        # a stale artifact can never stand in for the runtime under test.
+        if not ensure_glue_bundle(built):
+            raise RuntimeError(
+                "the glue runtime bundle is missing and could not be built "
+                f"({GLUE_ENTRY} -> esbuild); run `just build-glue-runtime`"
+            )
+        shutil.move(built, dest)
+
+
+# What the fallback build of the packager CLI asks for, and why it is NOT the
+# default feature set: `default` pulls `dev-server` -> `ssr` -> `tairitsu-ssr`,
+# and that crate does not compile against the wasmtime 48 line (its build-script
+# stubs return `anyhow::Error` where wasmtime 48 has its own `Error` type), so a
+# default-features build of the CLI dies before it ever touches a component.
+# `cli` carries the whole `build --target component` path (clap + tokio + reqwest
+# + the wasm/jco pipeline); it only drops dev-server, debug-browser, vtty,
+# visual-diff and SSR pre-rendering, none of which this lane uses.
+PACKAGER_FEATURES = ("--no-default-features", "--features", "cli")
+
+
+def packager_binary():
+    """The packager CLI that builds the real dist, building it if needed.
+
+    Resolution order: `TAIRITSU_PACKAGER_BIN`, then the checkout's own
+    `target/{release,debug}/tairitsu`, then `tairitsu` on PATH, and only then a
+    local build (see `PACKAGER_FEATURES` for why that build is not the default
+    feature set).
+    """
+    override = os.environ.get("TAIRITSU_PACKAGER_BIN")
+    if override:
+        if not os.path.isfile(override):
+            raise RuntimeError(f"TAIRITSU_PACKAGER_BIN={override} is not a file")
+        return override
+    target_dir = os.environ.get("CARGO_TARGET_DIR") or os.path.join(REPO_ROOT, "target")
+    for profile in ("release", "debug"):
+        candidate = os.path.join(target_dir, profile, "tairitsu")
+        if os.path.isfile(candidate):
+            return candidate
+    installed = shutil.which("tairitsu")
+    if installed:
+        return installed
+    command = ["cargo", "build", "--package", "tairitsu-packager", *PACKAGER_FEATURES]
+    print(
+        "real-component: no tairitsu CLI found, building it first: "
+        + " ".join(command)
+        + " (set TAIRITSU_PACKAGER_BIN to reuse one)",
+        file=sys.stderr,
+    )
+    proc = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True)
+    built = os.path.join(target_dir, "debug", "tairitsu")
+    if proc.returncode != 0 or not os.path.isfile(built):
+        raise RuntimeError(
+            "`" + " ".join(command) + "` failed:\n" + _tail(proc.stderr)
+        )
+    return built
+
+
+RUSTUP_SHIM = '''#!/usr/bin/env python3
+"""A `rustup` stand-in for the packager's wasip2 preflight (probe report T1).
+
+`tairitsu build` shells out to `rustup target list --installed` before it
+compiles anything. On a host that has the target installed but no `rustup`
+binary (a distro toolchain, a shared sysroot — this workspace's own state) that
+preflight fails for a reason that says nothing about the target. This stand-in
+answers from `rustc --print sysroot`, i.e. from the target directories the
+compiler will really use, so it cannot report a target that is not installed.
+Nothing else is implemented: any other invocation exits non-zero.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+
+def sysroot():
+    rustc = shutil.which('rustc') or 'rustc'
+    out = subprocess.run([rustc, '--print', 'sysroot'], capture_output=True, text=True)
+    return out.stdout.strip()
+
+
+def installed_targets():
+    rustlib = os.path.join(sysroot(), 'lib', 'rustlib')
+    try:
+        names = sorted(os.listdir(rustlib))
+    except OSError:
+        return []
+    return [name for name in names if os.path.isdir(os.path.join(rustlib, name, 'lib'))]
+
+
+args = sys.argv[1:]
+if args[:3] == ['target', 'list', '--installed']:
+    for name in installed_targets():
+        print(name)
+    sys.exit(0)
+if args[:2] == ['target', 'list']:
+    # `--installed` absent: rustup prints its whole catalogue. The packager
+    # only ever asks for the installed set, so answer with that instead of
+    # inventing a catalogue.
+    for name in installed_targets():
+        print(name)
+    sys.exit(0)
+sys.stderr.write('rustup shim: only `target list [--installed]` is implemented\\n')
+sys.exit(1)
+'''
+
+
+def rustup_target_shim(directory):
+    """Write the `rustup` stand-in into `directory`; returns the note to print.
+
+    Used ONLY when `rustup` is absent (the packager's preflight is a hard
+    dependency — probe report T1). The shim reports the compiler's real
+    installed-target set, so it cannot make an uninstalled target look present.
+    """
+    path = os.path.join(directory, "rustup")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(RUSTUP_SHIM)
+    os.chmod(path, 0o755)
+    return (
+        "no `rustup` on PATH: giving the packager's wasip2 preflight a stand-in "
+        "that reports the targets the compiler really has installed (probe "
+        "report T1 — the preflight is a hard rustup dependency)"
+    )
+
+
+
+def ensure_workspace_lock():
+    """Bring the workspace `Cargo.lock` up to date, which `--locked` requires.
+
+    Two reasons this is not optional: the repo gitignores `Cargo.lock`, and the
+    packager always builds with `--locked`. A fresh checkout has no lock at all,
+    and a lock that predates an edit to a member's dependencies is stale — both
+    make `tairitsu build` fail on a lock problem instead of on the component.
+
+    `cargo metadata` resolves the workspace and writes the lock while KEEPING
+    the versions already pinned (`generate-lockfile` would re-resolve all of
+    them). Offline first: the shared registry cache usually has everything.
+    """
+    lock = os.path.join(REPO_ROOT, "Cargo.lock")
+    failures = []
+    for extra in (["--offline"], []):
+        proc = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", *extra],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        if proc.returncode == 0 and os.path.isfile(lock):
+            return
+        failures.append(_tail(proc.stderr))
+    raise RuntimeError(
+        "the workspace Cargo.lock could not be resolved (`cargo metadata`); "
+        "the packager builds with --locked:\n" + "\n".join(failures)
+    )
+
+
+def build_real_dist():
+    """Build `examples/e2e-real-component` through the packager; return the dist.
+
+    Nothing here synthesizes a wrapper: the dist is the packager's own output.
+    A missing toolchain is a hard error naming what to install — the lane is
+    opt-in (`just browser-e2e-real`), so silence would be worse than a stop.
+    """
+    missing = real_fixture_missing()
+    if missing:
+        raise RuntimeError(
+            "the real-component fixture is missing: " + ", ".join(missing)
+        )
+    ensure_glue_esm()
+    ensure_glue_runtime_bundle()
+    ensure_workspace_lock()
+    binary = packager_binary()
+    print(f"real-component: building {REAL_PACKAGE} with {binary}", file=sys.stderr)
+    env = dict(os.environ)
+    # T2 in the probe report: the packager resolves the guest at
+    # `<workspace root>/target/wasm32-wasip2/<profile>/<crate>.wasm` and never
+    # passes `--target-dir` to cargo, so a CARGO_TARGET_DIR in the environment
+    # sends the artifact somewhere the packager will not look.
+    if env.pop("CARGO_TARGET_DIR", None):
+        print(
+            "real-component: dropping CARGO_TARGET_DIR for the build — the "
+            "packager resolves the guest under <workspace>/target (probe report T2)",
+            file=sys.stderr,
+        )
+    with tempfile.TemporaryDirectory(prefix="tairitsu-real-toolchain-") as shims:
+        if shutil.which("rustup") is None:
+            print("real-component: " + rustup_target_shim(shims), file=sys.stderr)
+            env["PATH"] = shims + os.pathsep + env.get("PATH", "")
+        # `--debug` selects the packager's `dev-wasm` profile: same dist shape
+        # and same jco/glue pipeline as a release build, without paying for a
+        # whole-workspace release LTO on every e2e run.
+        proc = subprocess.run(
+            [binary, "build", "--target", "component", "--debug"],
+            cwd=REAL_FIXTURE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=3600,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"the packager could not build the real component (exit {proc.returncode}):\n"
+                + _tail(proc.stdout)
+                + "\n"
+                + _tail(proc.stderr)
+            )
+    incomplete = [
+        name for name in REAL_DIST_FILES if not os.path.isfile(os.path.join(REAL_DIST_DIR, name))
+    ]
+    incomplete += [
+        name for name in REAL_DIST_DIRS if not os.path.isdir(os.path.join(REAL_DIST_DIR, name))
+    ]
+    if incomplete:
+        raise RuntimeError(
+            "the packager's dist is incomplete: " + ", ".join(incomplete)
+        )
+    print("real-component: dist -> " + REAL_DIST_DIR, file=sys.stderr)
+    return REAL_DIST_DIR
+
+
 CSP_POLICY = "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'"
 
 
@@ -1001,6 +1372,476 @@ def assert_boot_contract(base, scenario, *, real_dist=False):
     return check_boot_state(state, scenario, real_dist=real_dist)
 
 
+
+
+# Negative controls for this lane, each one run (apply -> observe -> revert)
+# rather than reasoned about:
+#
+#   MUT:e2e-real-component-stub — put a JavaScript stub wrapper back where the
+#   packager wrote `component-wrapper/<stem>.js`. This one renders nothing, so
+#   `check_real_component` reds on "the first render never landed". A stub that
+#   DOES render the same DOM reds on the provenance check instead; both were
+#   measured, and so were the two shapes a looser predicate let through:
+#   a stub that fetches the root `<stem>.wasm` once, and one that fetches the
+#   right name at a 404 path (both red — the predicate parses origin and the last
+#   path segment, and the network log reports the status).
+#
+#   MUT:e2e-real-component-forged-timeline — a rendering stub that monkeypatches
+#   `performance.getEntriesByType` to claim a 200 core-module load and fetches
+#   nothing: the page-side numbers are forged, so only the CDP-side network log
+#   can see it, and it does ("the component core module was not loaded").
+#
+#   MUT:e2e-real-component-no-round-trip — delete the round-trip branch from
+#   `check_real_component`. The self-check probes that pin it ("never driven" /
+#   "did not land") stop biting, so `--self-check` exits 1 and names them: the
+#   assertion cannot be dropped without the browser-free lane going red.
+#
+#   MUT:e2e-real-component-throwing-guest — make the guest's boot entry throw
+#   (a panic inside `tairitsu_component_bootstrap` traps the wasm). The boot
+#   runtime reports `entry-failed`, so the check reds on both the boot error
+#   and the console/exception surface.
+#
+
+# ── real-component assertions ──────────────────────────────────────────────
+
+REAL_PROBE_STATE = """(() => {
+    const text = (id) => {
+        const node = document.getElementById(id);
+        return node ? node.textContent : null;
+    };
+    return {
+        // The origin the provenance check compares against: a resource entry
+        // from another origin proves nothing about THIS page's component.
+        origin: location.origin,
+        ready: document.documentElement.dataset.tairitsuReady || null,
+        error: document.documentElement.dataset.tairitsuError || null,
+        root: !!document.getElementById('real-component'),
+        title: text('real-title'),
+        count: text('real-count'),
+        button: !!document.getElementById('real-increment'),
+    };
+})()"""
+
+# Mark the first render's root before the update. A patch keeps the element;
+# a re-mount (ReplaceNode at the root) drops the attribute. That is how
+# "the update patched the DOM" is told apart from "the update redrew it".
+REAL_MARK_ROOT = """(() => {
+    const root = document.getElementById('real-component');
+    if (!root) return false;
+    root.setAttribute('data-e2e-patch-probe', 'kept');
+    return true;
+})()"""
+
+REAL_CLICK_INCREMENT = """(() => {
+    const button = document.getElementById('real-increment');
+    if (!button) return false;
+    button.click();
+    return true;
+})()"""
+
+REAL_READ_COUNT = "(document.getElementById('real-count') || {}).textContent ?? null"
+
+REAL_READ_ROOT_MARK = """(() => {
+    const root = document.getElementById('real-component');
+    return !!(root && root.getAttribute('data-e2e-patch-probe') === 'kept');
+})()"""
+
+# The provenance probe: a REAL build's jco wrapper fetches the component's core
+# module. A hand-made stub that renders the same DOM never does, so this is the
+# one signal in the lane a stub cannot satisfy by copying markup (measured: a
+# ~30-line stub passes every DOM assertion below).
+REAL_READ_WASM = """(() => {
+    return performance.getEntriesByType('resource')
+        .filter((entry) => entry.name.split('?')[0].endsWith('.wasm'))
+        .map((entry) => ({
+            name: entry.name,
+            transferSize: entry.transferSize,
+            // What the server actually sent: a forged entry has to invent these
+            // too, and the network log below is checked independently.
+            decodedBodySize: entry.decodedBodySize,
+            responseStatus: entry.responseStatus,
+        }));
+})()"""
+
+REAL_READ_SURFACE = """(() => ({
+    ready: document.documentElement.dataset.tairitsuReady || null,
+    error: document.documentElement.dataset.tairitsuError || null,
+}))()"""
+
+
+def real_component_console_errors(base):
+    """Everything the page LOGGED at error level since it loaded.
+
+    The boot runtime reports instantiate / entry failures with `console.error`,
+    so this is where a failed boot becomes visible even when the DOM happens to
+    look filled. It is NOT the exception surface: an uncaught exception that
+    never logs anything does not reach here (measured) — `assert_real_component`
+    reads shirabe's `/errors` for those.
+    """
+    data = call(base, "/console")
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if entries is None:
+        raise RuntimeError(
+            "shirabe's console endpoint returned no entries, so the exception "
+            f"surface cannot be asserted: {data!r}"
+        )
+    errors = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        level = str(entry.get("level", "")).lower()
+        if level in ("error", "assert"):
+            errors.append(str(entry.get("text", "")).strip()[:300])
+    return errors
+
+
+def real_component_page_errors(base):
+    """Uncaught exceptions and unhandled rejections, from shirabe's `/errors`.
+
+    `/console` only carries what the page logged; the lead's probe (a throw
+    inside a `setTimeout`, with the counter still updating) passed every other
+    assertion in this lane. On shirabe 0.2.2 the unhandled rejections arrive in
+    the `errors` list too — its `unhandled_rejections` field has no writer yet
+    (shirabe #84) — so the second field is read defensively: if a future shirabe
+    starts filling it, it is judged, and today it is simply empty.
+    """
+    data = call(base, "/errors")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"shirabe's /errors returned no payload: {data!r}")
+    errors = data.get("errors")
+    rejections = data.get("unhandled_rejections")
+    if not isinstance(errors, list) or not isinstance(rejections, list):
+        raise RuntimeError(
+            f"shirabe's /errors payload is not the documented shape: {data!r}"
+        )
+    reported = []
+    for entry in errors:
+        message = entry.get("message") if isinstance(entry, dict) else entry
+        reported.append("uncaught " + str(message).strip()[:200])
+    for entry in rejections:
+        if isinstance(entry, dict):
+            reason = entry.get("reason") or entry.get("message") or entry
+        else:
+            reason = entry
+        reported.append("unhandled rejection " + str(reason).strip()[:200])
+    return reported
+
+
+def real_component_network(base):
+    """The page's requests, as CDP saw them (shirabe `/network`).
+
+    The page-side timeline is script-visible and therefore forgeable: a stub can
+    replace `performance.getEntriesByType` and invent a 200 for the core module.
+    This list comes from the browser, not from page script, so it is the
+    authoritative half of the provenance check — and it is where a 404 on the
+    core module shows up as 404 instead of as a resource entry.
+    """
+    data = call(base, "/network")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"shirabe's /network returned no payload: {data!r}")
+    resources = data.get("resources")
+    if not isinstance(resources, list):
+        raise RuntimeError(
+            "shirabe's /network payload has no resources list; the core-module "
+            f"load cannot be judged: {data!r}"
+        )
+    return resources
+
+
+def drive_real_update_round_trip(base, expected="1", timeout=20.0):
+    """Click the guest's button, then wait for the patched DOM.
+
+    A real DOM click on a button the GUEST rendered: the host delivers the
+    event through the glue, the guest's handler sets a signal, the runtime
+    re-renders, the differ produces patches and they land in the DOM. Nothing
+    in that chain is stubbed, so a break anywhere leaves the count unchanged.
+    """
+    observed = {"round_trip": None, "in_place": None, "after": None}
+    if evaluate(base, REAL_MARK_ROOT) is not True:
+        return observed
+    if evaluate(base, REAL_CLICK_INCREMENT) is not True:
+        return observed
+    text = None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        text = evaluate(base, REAL_READ_COUNT)
+        if text == expected:
+            break
+        time.sleep(0.1)
+    observed["round_trip"] = text
+    observed["in_place"] = evaluate(base, REAL_READ_ROOT_MARK)
+    observed["after"] = evaluate(base, REAL_READ_SURFACE)
+    return observed
+
+
+REAL_HEALTHY_OBSERVED = {
+    # The page's own origin, as the probe reads it back off the page.
+    "page_origin": "http://127.0.0.1:1",
+    "state": {
+        "origin": "http://127.0.0.1:1",
+        "ready": "hydrated",
+        "error": None,
+        "root": True,
+        "title": REAL_TITLE,
+        "count": "0",
+        "button": True,
+    },
+    "round_trip": "1",
+    "in_place": True,
+    "after": {"ready": "hydrated", "error": None},
+    # The jco wrapper loads the component's core module from the page's own
+    # origin; a stub that copies the markup does not (that is the whole point of
+    # this entry). Both sides carry the core module's real byte count, which a
+    # forged resource entry also has to invent.
+    "core_wasm_bytes": 408466,
+    "network": [
+        {
+            "url": "http://127.0.0.1:1/component-wrapper/"
+            + REAL_WASM_STEM
+            + ".core.wasm",
+            "status": 200,
+            "size": 408466.0,
+            "failed": None,
+        }
+    ],
+    "wasm": [
+        {
+            "name": "http://127.0.0.1:1/component-wrapper/"
+            + REAL_WASM_STEM
+            + ".core.wasm",
+            "responseStatus": 200,
+            "decodedBodySize": 408466,
+            "transferSize": 408766,
+        }
+    ],
+    "console_errors": [],
+    "page_errors": [],
+}
+
+def real_core_wasm_url(name, origin):
+    """True when `name` is the same-origin URL of the component core module.
+
+    Parsed, not substring-matched: the dist ships a root-level `<stem>.wasm`,
+    the stem can appear in a query string or in a longer file name, and any
+    cross-origin URL can end in the right name. The last path segment must BE
+    `<stem>.core.wasm`, and the origin must be the page's own.
+    """
+    if not isinstance(name, str) or not isinstance(origin, str) or not origin:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(name)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if f"{parsed.scheme}://{parsed.netloc}" != origin.rstrip("/"):
+        return False
+    return parsed.path.rsplit("/", 1)[-1] == REAL_WASM_STEM + ".core.wasm"
+
+
+def real_page_origin_usable(origin):
+    """False for a missing origin or an opaque one.
+
+    `about:blank` (and any sandboxed frame) reports `location.origin` as the
+    string "null", which is not an origin to compare against: that is a page we
+    cannot judge, distinct from a page that judged itself and did not load the
+    module.
+    """
+    return isinstance(origin, str) and bool(origin.strip()) and origin.strip() != "null"
+
+
+def real_core_module_failures(observed):
+    """Two independent proofs that the component core module was LOADED.
+
+    Both name the same thing — the same-origin `<stem>.core.wasm` — from two
+    sides a stub cannot reconcile:
+
+      * `network`: shirabe's `/network` log, which comes from CDP. A 404 on the
+        core module appears here as `status: 404`, and page script cannot edit
+        it, so a forged `performance` timeline does not help.
+      * `wasm`: the page's own resource timeline, checked for a 200 (when the
+        browser reports `responseStatus`) and for the core module's exact byte
+        count — numbers a forged entry would also have to invent.
+
+    What both prove is the LOAD, not instantiation: instantiation is only
+    demonstrable from behaviour, and the update round-trip is that demonstration.
+    """
+    failures = []
+    origin = observed.get("page_origin")
+    expected = observed.get("core_wasm_bytes")
+    expected_label = (
+        f"exactly {expected} bytes" if expected is not None else "any size"
+    )
+
+    if not real_page_origin_usable(origin):
+        return [
+            "the component core-module load could not be judged: the page origin "
+            "is missing or opaque"
+        ]
+
+    network = observed.get("network")
+    if not isinstance(network, list):
+        failures.append(
+            "the component core-module load could not be judged: no network log"
+        )
+    else:
+        loaded = [
+            entry
+            for entry in network
+            if isinstance(entry, dict)
+            and real_core_wasm_url(entry.get("url") or entry.get("name"), origin)
+            and entry.get("status") == 200
+            and not entry.get("failed")
+        ]
+        if not loaded:
+            # No byte comparison here on purpose: the network log's size field
+            # includes encoded/transfer overhead (measured 408,662 for a
+            # 408,466-byte module), so it cannot be the file size. A 200 is the
+            # unforgeable half; the byte count is checked below, from the page
+            # timeline, where decodedBodySize IS the file size.
+            failures.append(
+                "the component core module was not loaded: shirabe's network log "
+                "has no 200 response for the same-origin "
+                + REAL_WASM_STEM
+                + ".core.wasm"
+            )
+
+    wasm = observed.get("wasm")
+    if not isinstance(wasm, list):
+        failures.append("the page's resource timeline was never read")
+    else:
+        hits = [
+            entry
+            for entry in wasm
+            if isinstance(entry, dict)
+            and real_core_wasm_url(entry.get("name"), origin)
+            and entry.get("responseStatus") in (None, 200)
+            and (
+                (
+                    isinstance(entry.get("decodedBodySize"), int)
+                    and expected is not None
+                    and entry["decodedBodySize"] == expected
+                )
+                or (entry.get("decodedBodySize") is None and (entry.get("transferSize") or 0) > 0)
+            )
+        ]
+        if not hits:
+            failures.append(
+                "the page's resource timeline shows no successful same-origin "
+                + REAL_WASM_STEM
+                + ".core.wasm (" + expected_label + ")"
+            )
+    return failures
+
+def check_real_component(observed):
+    """Everything the real-component lane requires of ONE observed page.
+
+    Pure (no browser), so `--self-check` can prove every requirement still
+    bites: dropping an assertion stops its probe from failing and the
+    browser-free lane goes red — instead of the lane quietly accepting a page
+    that never updated.
+    """
+    if not isinstance(observed, dict):
+        return [f"real-component observations unreadable: {observed!r}"]
+    state = observed.get("state")
+    if not isinstance(state, dict):
+        return ["the real-component page state was never read"]
+    failures = []
+    if state.get("ready") != "hydrated":
+        failures.append(f"the real component is not ready (ready={state.get('ready')!r})")
+    if state.get("error"):
+        failures.append(f"the real component reported a boot error ({state['error']!r})")
+    if not state.get("root"):
+        failures.append("the first render never landed: #real-component is not in the DOM")
+    elif state.get("title") != REAL_TITLE:
+        failures.append(f"the first render is wrong: #real-title is {state.get('title')!r}")
+    if not state.get("button"):
+        failures.append("the first render carries no #real-increment button")
+    if state.get("count") != "0":
+        failures.append(
+            f"the first render does not show the initial state (got {state.get('count')!r})"
+        )
+    round_trip = observed.get("round_trip")
+    if round_trip is None:
+        failures.append(
+            "the update round-trip was never driven (click -> signal -> patch -> DOM)"
+        )
+    elif round_trip != "1":
+        failures.append(
+            "the update round-trip did not land: #real-count is "
+            f"{round_trip!r} after the click, expected '1'"
+        )
+    if round_trip is not None:
+        # Only meaningful once the update was driven: after a driven update a
+        # missing read is a driver bug, never a quiet pass.
+        in_place = observed.get("in_place")
+        if in_place is None:
+            failures.append("whether the update patched in place was never read")
+        elif in_place is False:
+            failures.append(
+                "the update re-mounted the component instead of patching it "
+                "(the marked root is gone)"
+            )
+    after = observed.get("after")
+    if not isinstance(after, dict):
+        failures.append("the page's state after the update was never read")
+    else:
+        if after.get("ready") != "hydrated":
+            failures.append(
+                "the page lost the ready attribute after the update "
+                f"({after.get('ready')!r})"
+            )
+        if after.get("error"):
+            failures.append(f"the update put the page in an error state ({after['error']!r})")
+    failures.extend(real_core_module_failures(observed))
+    console_errors = observed.get("console_errors")
+    if not isinstance(console_errors, list):
+        failures.append("the console surface was never read")
+    elif console_errors:
+        failures.append(
+            "the page logged errors: " + "; ".join(str(e) for e in console_errors)
+        )
+    page_errors = observed.get("page_errors")
+    if not isinstance(page_errors, list):
+        failures.append("the uncaught-exception surface was never read")
+    elif page_errors:
+        failures.append(
+            "the page raised uncaught errors: " + "; ".join(str(e) for e in page_errors)
+        )
+    return failures
+
+
+def assert_real_component(base, dist):
+    """Observe the live real-component page, drive the update, apply the checks.
+
+    `dist` is needed for one number: the core module's byte count, which both
+    provenance dimensions compare against. Reading it off the dist keeps the
+    assertion drift-free (no pinned size in this file).
+    """
+    state = evaluate(base, REAL_PROBE_STATE)
+    observed = {"state": state}
+    observed.update({"round_trip": None, "in_place": None, "after": None})
+    # The origin the provenance check compares against comes from the PAGE, not
+    # from the URL this harness asked for: a redirect would make those differ.
+    observed["page_origin"] = state.get("origin") if isinstance(state, dict) else None
+    if isinstance(state, dict) and state.get("ready") == "hydrated" and not state.get("error"):
+        observed.update(drive_real_update_round_trip(base))
+    observed["network"] = real_component_network(base)
+    observed["wasm"] = evaluate(base, REAL_READ_WASM)
+    core_module = os.path.join(
+        dist, "component-wrapper", REAL_WASM_STEM + ".core.wasm"
+    )
+    observed["core_wasm_bytes"] = (
+        os.path.getsize(core_module) if os.path.isfile(core_module) else None
+    )
+    observed["console_errors"] = real_component_console_errors(base)
+    observed["page_errors"] = real_component_page_errors(base)
+    failures = check_real_component(observed)
+    if not failures:
+        print("real component: first render + update round-trip + clean console")
+    return failures
+
+
 GOOD_STATE = {
     "ready": "hydrated",
     "error": None,
@@ -1013,6 +1854,370 @@ BAD_STATE = {
     "entryRan": False,
     "appText": "Tairitsu boot error",
 }
+
+
+
+def real_fixture_failures():
+    """The fixture has to exist and still be the thing the assertions describe.
+
+    Offline on purpose: a deleted (or renamed-away) fixture must fail
+    `--self-check`, not just make a browser run skip. The DOM ids and the boot
+    entry are checked by NAME because the assertions look them up by name —
+    renaming one in the guest would silently turn them into no-ops.
+    """
+    missing = real_fixture_missing()
+    if missing:
+        return ["the real-component fixture is missing: " + ", ".join(missing)]
+    failures = []
+    with open(os.path.join(REAL_FIXTURE_DIR, "src", "lib.rs"), encoding="utf-8") as handle:
+        source = handle.read()
+    # CODE lines only: a quoted id inside a comment says nothing about what the
+    # guest renders, and a comment mentioning it would turn this into a false
+    # green (the fixture's own doc comments are the obvious place for one).
+    code = "\n".join(
+        line
+        for line in source.splitlines()
+        if not line.lstrip().startswith("//")
+    )
+    for dom_id in REAL_DOM_IDS:
+        if ('"' + dom_id + '"') not in code:
+            failures.append(
+                f"the fixture never renders #{dom_id}: the scenario's assertion is dead"
+            )
+    if "tairitsu_component_bootstrap" not in source:
+        failures.append(
+            "the fixture exports no tairitsu_component_bootstrap entry "
+            "(tairitsu-web's lifecycle.start calls it)"
+        )
+    with open(os.path.join(REAL_FIXTURE_DIR, "Cargo.toml"), encoding="utf-8") as handle:
+        manifest = handle.read()
+    if "cdylib" not in manifest:
+        failures.append("the fixture is not a cdylib, so it cannot build a wasm component")
+    if "tairitsu-web" not in manifest:
+        failures.append("the fixture does not depend on tairitsu-web")
+    # A workspace member, so the packager's `cargo build --locked` resolves the
+    # checkout's own path dependencies instead of a published crate.
+    with open(os.path.join(REPO_ROOT, "Cargo.toml"), encoding="utf-8") as handle:
+        workspace = handle.read()
+    if "examples/e2e-real-component" not in workspace:
+        failures.append("the real-component fixture is not a workspace member")
+    return failures
+
+# Every dimension `check_real_component` judges, and the probe that pins it.
+# A deleted probe stops its mutation from failing and the browser-free lane goes
+# quiet, so this list — not the probe table — is the authority: each label must
+# appear in exactly one probe (same shape as REQUIRED_CONTROLS above).
+REQUIRED_PROBES = (
+    "a page that never became ready",
+    "a page carrying a boot error",
+    "a page whose first render never landed",
+    "a page whose first render is wrong",
+    "a page with no update button",
+    "a page whose first render is not the initial state",
+    "a page whose update round-trip never landed",
+    "a page whose update was never driven",
+    "a page whose update landed on the wrong value",
+    "a page the update re-mounted instead of patching",
+    "a page whose in-place result was never read",
+    "a page that lost ready after the update",
+    "a page in an error state after the update",
+    "a page that logged errors",
+    "a page whose console was never read",
+    "a page whose network log was never read",
+    "a page whose core module returned 404",
+    "a page that loaded only the root wasm",
+    "a page whose core module came from another origin",
+    "a page that loaded a different component's core module",
+    "an origin that only starts like the page's",
+    "a page whose origin is opaque",
+    "a page whose core module is only in a query string",
+    "a page whose core-module name only starts the path",
+    "a page whose resource timeline was never read",
+    "a page whose resource entry reported a 404",
+    "a page whose resource entry reported the wrong size",
+    "a page that raised an uncaught error",
+    "a page whose uncaught surface was never read",
+    "a page whose observations were unreadable",
+    "a page whose state was never read",
+    "a page whose post-update state was never read",
+)
+
+
+def real_recipe_failures():
+    """The lane's justfile recipe must exist and run this scenario.
+
+    The justfile, the fixture README and this file all name
+    `just browser-e2e-real`; losing the recipe would leave every one of them
+    pointing at nothing, and nothing in the browser-free lane would notice.
+    """
+    path = os.path.join(REPO_ROOT, "justfile")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError as error:
+        return [f"the justfile is unreadable: {error}"]
+    for index, line in enumerate(lines):
+        if not line.startswith("browser-e2e-real:"):
+            continue
+        body = []
+        for follow in lines[index + 1 :]:
+            if follow and not follow[0].isspace():
+                break
+            body.append(follow)
+        if "--scenario real-component" not in "\n".join(body):
+            return [
+                "the browser-e2e-real recipe does not run --scenario real-component"
+            ]
+        return []
+    return ["the browser-e2e-real recipe is missing from the justfile"]
+
+def real_component_self_check():
+    """Prove every requirement of the real-component lane can still fail.
+
+    Each probe differs from the healthy observation in EXACTLY ONE dimension
+    and must produce exactly one failure naming that dimension — a probe that
+    already trips a different assertion would make the others look alive while
+    they are dead.
+    """
+    failures = []
+    if check_real_component(REAL_HEALTHY_OBSERVED):
+        failures.append("the real-component control rejects a healthy page")
+
+    def observed_with(changes):
+        observed = dict(REAL_HEALTHY_OBSERVED)
+        for mapping in ("state", "after"):
+            observed[mapping] = dict(REAL_HEALTHY_OBSERVED[mapping])
+        for sequence in ("wasm", "console_errors", "page_errors"):
+            observed[sequence] = list(REAL_HEALTHY_OBSERVED[sequence])
+        for key, value in changes.items():
+            if isinstance(value, dict):
+                observed[key].update(value)
+            else:
+                observed[key] = value
+        return observed
+
+    # The two provenance dimensions. `CORE`/`ROOT` are the same-origin core
+    # module and the dist's root wasm; every probe leaves the other dimension
+    # healthy, so each one is single-dimension.
+    CORE = ("http://127.0.0.1:1/component-wrapper/"
+        + REAL_WASM_STEM
+        + ".core.wasm"
+    )
+    ROOT = "http://127.0.0.1:1/" + REAL_WASM_STEM + ".wasm"
+
+    probes = (
+        ("a page that never became ready", {"state": {"ready": None}}, "not ready"),
+        (
+            "a page carrying a boot error",
+            {"state": {"error": "entry-failed"}},
+            "boot error",
+        ),
+        (
+            "a page whose first render never landed",
+            {"state": {"root": False}},
+            "first render never landed",
+        ),
+        (
+            "a page whose first render is wrong",
+            {"state": {"title": "not the component's title"}},
+            "first render is wrong",
+        ),
+        (
+            "a page with no update button",
+            {"state": {"button": False}},
+            "no #real-increment button",
+        ),
+        (
+            "a page whose first render is not the initial state",
+            {"state": {"count": None}},
+            "initial state",
+        ),
+        (
+            "a page whose update round-trip never landed",
+            {"round_trip": "0"},
+            "did not land",
+        ),
+        (
+            "a page whose update was never driven",
+            {"round_trip": None},
+            "never driven",
+        ),
+        (
+            "a page whose update landed on the wrong value",
+            {"round_trip": "2"},
+            "did not land",
+        ),
+        (
+            "a page the update re-mounted instead of patching",
+            {"in_place": False},
+            "re-mounted",
+        ),
+        (
+            "a page whose in-place result was never read",
+            {"in_place": None},
+            "never read",
+        ),
+        (
+            "a page that lost ready after the update",
+            {"after": {"ready": None}},
+            "lost the ready attribute",
+        ),
+        (
+            "a page in an error state after the update",
+            {"after": {"error": "patch-failed"}},
+            "error state",
+        ),
+        (
+            "a page that logged errors",
+            {"console_errors": ["Uncaught TypeError: x is undefined"]},
+            "logged errors",
+        ),
+        (
+            "a page whose console was never read",
+            {"console_errors": None},
+            "never read",
+        ),
+        (
+            "a page whose network log was never read",
+            {"network": None},
+            "core-module load could not be judged",
+        ),
+        (
+            "a page whose core module returned 404",
+            {"network": [{"url": CORE, "status": 404, "size": 520.0}]},
+            "core module was not loaded",
+        ),
+        (
+            "a page that loaded only the root wasm",
+            {"network": [{"url": ROOT, "status": 200, "size": 408466.0}]},
+            "core module was not loaded",
+        ),
+        (
+            "a page whose core module came from another origin",
+            {
+                "network": [
+                    {"url": "http://evil.example/x/" + REAL_WASM_STEM + ".core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
+        ),
+        (
+            "a page that loaded a different component's core module",
+            {
+                "network": [
+                    {"url": "http://127.0.0.1:1/x/other_component.core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
+        ),
+        (
+            "an origin that only starts like the page's",
+            {
+                "network": [
+                    {"url": "http://127.0.0.1:1@evil.example/component-wrapper/"
+                     + REAL_WASM_STEM + ".core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
+        ),
+        (
+            "a page whose origin is opaque",
+            {"page_origin": "null"},
+            "missing or opaque",
+        ),
+        (
+            "a page whose core module is only in a query string",
+            {
+                "network": [
+                    {"url": "http://127.0.0.1:1/x.wasm?" + REAL_WASM_STEM + ".core.wasm",
+                     "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
+        ),
+        (
+            "a page whose core-module name only starts the path",
+            {
+                "network": [
+                    {"url": CORE + ".map", "status": 200, "size": 408466.0}
+                ]
+            },
+            "core module was not loaded",
+        ),
+        (
+            "a page whose resource timeline was never read",
+            {"wasm": None},
+            "resource timeline was never read",
+        ),
+        (
+            "a page whose resource entry reported a 404",
+            {"wasm": [{"name": CORE, "responseStatus": 404, "decodedBodySize": 520}]},
+            "resource timeline shows no successful",
+        ),
+        (
+            "a page whose resource entry reported the wrong size",
+            {"wasm": [{"name": CORE, "responseStatus": 200, "decodedBodySize": 999}]},
+            "resource timeline shows no successful",
+        ),
+
+        (
+            "a page that raised an uncaught error",
+            {"page_errors": ["uncaught Error: boom"]},
+            "raised uncaught errors",
+        ),
+        (
+            "a page whose uncaught surface was never read",
+            {"page_errors": None},
+            "uncaught-exception surface was never read",
+        ),
+    )
+    # Observations that are not even a dict: the three defensive branches above
+    # judge them, and they get their own probes for the same reason.
+    observed_probes = (
+        ("a page whose observations were unreadable", "not an observation dict", "unreadable"),
+        ("a page whose state was never read", {"state": None}, "state was never read"),
+        (
+            "a page whose post-update state was never read",
+            {"after": None},
+            "after the update was never read",
+        ),
+    )
+
+    def judge(label, probe_failures, needle):
+        if not probe_failures:
+            failures.append(f"the real-component control would pass {label}")
+            return
+        off_target = [line for line in probe_failures if needle not in line]
+        if off_target or len(probe_failures) != 1:
+            failures.append(
+                f"the real-component probe for {label} is not single-dimension "
+                f"(failures: {probe_failures})"
+            )
+
+    for label, changes, needle in probes:
+        judge(label, check_real_component(observed_with(changes)), needle)
+    for label, observed, needle in observed_probes:
+        if isinstance(observed, dict):
+            observed = observed_with(observed)
+        judge(label, check_real_component(observed), needle)
+
+    # The probes themselves are pinned: a deleted one cannot silently thin the
+    # lane, because the dimension it covered stops being judged and this reds.
+    declared = [label for label, _changes, _needle in probes] + [
+        label for label, _observed, _needle in observed_probes
+    ]
+    for label in REQUIRED_PROBES:
+        seen = declared.count(label)
+        if seen == 0:
+            failures.append(f"the real-component probe {label!r} is missing")
+        elif seen > 1:
+            failures.append(
+                f"the real-component probe {label!r} is declared {seen} times"
+            )
+    return failures
 
 
 def self_check():
@@ -1101,6 +2306,21 @@ def self_check():
         failures.append("the glue-imports scenario is missing (static resolution is unproven)")
     if "csp" not in WRAPPERS:
         failures.append("the CSP scenario has no component under test")
+
+    # The real-component lane (T5): the one scenario with no JavaScript stub
+    # anywhere in the chain. Two things have to hold without a browser — the
+    # FIXTURE exists and is still the thing the assertions describe, and each
+    # requirement below can still fail.
+    if "real-component" not in SCENARIOS:
+        failures.append("the real-component scenario is missing")
+    else:
+        fixture_failures = real_fixture_failures()
+        failures.extend(fixture_failures)
+        # Only judge the assertions once there IS a fixture: a deleted fixture
+        # would otherwise report every probe as a phantom failure.
+        if not fixture_failures:
+            failures.extend(real_component_self_check())
+        failures.extend(real_recipe_failures())
 
     # W4: the dual-instance isolation control must exist and its checks must be
     # able to fail (a control that cannot fail is not a control).
@@ -1285,6 +2505,10 @@ def main():
                 dist = args.dist
                 if not os.path.isfile(os.path.join(dist, "index.html")):
                     raise RuntimeError(f"--dist {dist} has no index.html")
+            elif args.scenario == "real-component":
+                # The one lane without a synthesized dist: the packager builds
+                # the guest, so `dist` is its own output directory.
+                dist = build_real_dist()
             else:
                 tmp_root = tempfile.mkdtemp(prefix="tairitsu-w3-e2e-")
                 dist = os.path.join(tmp_root, "dist")
@@ -1305,7 +2529,9 @@ def main():
             server, _thread, url = serve(dist, csp=CSP_POLICY if args.scenario == "csp" else None)
             call(base, "/navigate", {"url": url + "/index.html"})
             # The page boots asynchronously (styles + lifecycle); poll briefly.
-            deadline = time.time() + 20
+            # A real component also fetches its wrapper, core module, glue
+            # modules and WASI shim, so its boot budget is larger.
+            deadline = time.time() + (60 if args.scenario == "real-component" else 20)
             while time.time() < deadline:
                 seen = evaluate(
                     base,
@@ -1319,9 +2545,15 @@ def main():
             # settles, so the FIRST signal is early: re-read after a settle
             # window, otherwise a page that wrongly becomes ready later passes.
             time.sleep(args.settle_seconds)
-            failures.extend(
-                assert_boot_contract(base, args.scenario, real_dist=bool(args.dist))
-            )
+            if args.scenario == "real-component":
+                # Not `assert_boot_contract`: a real build is not instrumented
+                # (no `__w3_entry_ran`), so this lane observes the guest's own
+                # DOM, its update round-trip and the console instead.
+                failures.extend(assert_real_component(base, dist))
+            else:
+                failures.extend(
+                    assert_boot_contract(base, args.scenario, real_dist=bool(args.dist))
+                )
             if args.scenario == "match-media" and not failures:
                 # The defect this scenario exists for: `window.match-media` had
                 # no host implementation, so a guest reading

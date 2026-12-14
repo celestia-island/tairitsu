@@ -22,6 +22,7 @@ members = [
     "examples/wasi-plugin",
     "examples/website",
     "examples/kei-desktop",
+    "examples/e2e-real-component",
 ]
 resolver = "2"
 
@@ -129,4 +130,3 @@ tairitsu-hooks = { path = "packages/hooks" }
 tairitsu-macros = { path = "packages/macros" }
 tairitsu-style = { path = "packages/style" }
 tairitsu-browser-worlds = { path = "packages/browser-worlds" }
-
