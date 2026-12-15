@@ -1,136 +1,81 @@
-//! SCSS macro for compile-time CSS generation with class name hashing.
+//! SCSS macro for compile-time CSS generation.
 //!
-//! This macro compiles SCSS content to CSS at compile time and generates
-//! hashed class names for CSS Modules-style scoping.
+//! This macro compiles a SCSS file to CSS at compile time with the grass
+//! compiler and hands the caller the resulting stylesheet as a `&'static str`.
 //!
 //! # Features
 //! - Full SCSS syntax support via grass compiler
-//! - Automatic class name hashing (CSS Modules style) -- every `.class`,
-//!   except an at-rule's dotted module/member path (`@include mi.item`),
-//!   whose name must stay as written
-//! - Scope-based isolation
-//! - Support for inline content, file paths, or resource ID lookup
+//! - File sources only: `file: "..."` or a bare `"..."` string literal, both
+//!   resolved relative to the crate root
+//! - The compiled CSS is emitted verbatim -- class names are never rewritten
+//!   (the old CSS-Modules-style hashing and `scope:` isolation were removed;
+//!   `no_hash` is still accepted as a no-op for existing call sites)
+//! - The returned `class_map` is always empty; the tuple shape is kept
+//!   because callers bind it
+//! - Every sheet the entry `@use`/`@import`s is re-emitted through
+//!   `include_str!`, so cargo re-expands on SCSS-only edits
 //! - Compilation failure is a hard compile error at the call site (never a
 //!   silent `/* CSS generation failed */` comment in the output)
 //!
 //! # Example
 //! ```ignore
-//! // Inline SCSS content
-//! let (css, class_map) = scss! {
-//!     .button {
-//!         background: var(--primary);
-//!         color: white;
-//!     }
-//! };
-//!
 //! // From file (relative to crate root)
 //! let (css, class_map) = scss! { file: "styles/main.scss" };
 //!
-//! // With scope for isolation
-//! let (css, class_map) = scss! {
-//!     .container {
-//!         width: 100%;
-//!     },
-//!     scope: "MyComponent"
-//! };
+//! // A bare string literal is the same file form
+//! let (css, _) = scss! { "styles/main.scss" };
 //!
-//! // Use hashed class names
-//! let button_class = class_map.get("button").unwrap();
+//! // `no_hash` is accepted for compatibility but has no effect: the CSS is
+//! // always compiled verbatim and `class_map` is always empty.
+//! let (css, _) = scss! { file: "styles/global.scss", no_hash };
 //! ```
-
-use std::collections::HashMap;
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use sha2::{Digest, Sha256};
 
-/// Source of SCSS content
+/// Input for the scss! macro.
 #[derive(Debug)]
-pub enum ScssSource {
-    /// Inline SCSS content
-    Inline(String),
-    /// File path relative to crate root
-    File(String),
-}
-
-/// Input for the scss! macro
 pub struct ScssInput {
-    /// SCSS content source
-    source: ScssSource,
-    /// Optional scope for class name isolation
-    scope: Option<String>,
-    /// Skip CSS Modules hashing (for global CSS like site layouts).
-    no_hash: bool,
+    /// File path of the sheet, relative to the crate root.
+    path: String,
 }
 
 impl syn::parse::Parse for ScssInput {
     fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
         let lookahead = input.lookahead1();
 
-        let (source, scope, no_hash) = if lookahead.peek(syn::Ident) {
+        let path = if lookahead.peek(syn::Ident) {
             let ident: syn::Ident = input.parse()?;
-
-            if ident == "file" {
-                input.parse::<syn::Token![:]>()?;
-                let path: syn::LitStr = input.parse()?;
-                let (scope, no_hash) = parse_scope(input)?;
-                (ScssSource::File(path.value()), scope, no_hash)
-            } else if ident == "scope" {
-                // Backward compatible: `scope: "...", "<inline scss>"`.
-                input.parse::<syn::Token![:]>()?;
-                let scope_lit: syn::LitStr = input.parse()?;
-                input.parse::<syn::Token![,]>()?;
-                let lit: syn::LitStr = input.parse()?;
-                (
-                    ScssSource::Inline(lit.value()),
-                    Some(scope_lit.value()),
-                    false,
-                )
-            } else {
-                return Err(syn::Error::new(ident.span(), "expected `file:`, `scope:`"));
+            if ident != "file" {
+                return Err(syn::Error::new(
+                    ident.span(),
+                    "expected `file:` or a file path string literal",
+                ));
             }
+            input.parse::<syn::Token![:]>()?;
+            let path: syn::LitStr = input.parse()?;
+            path.value()
         } else if lookahead.peek(syn::LitStr) {
-            let lit: syn::LitStr = input.parse()?;
-            let content = lit.value();
-            // A bare string literal ending in `.scss` is a file path (the
-            // packager's stylesheet extractor has always read this form as a
-            // file); anything else that looks like SCSS is inline content.
-            let is_inline_scss =
-                !content.ends_with(".scss") && (content.contains('{') || content.contains('.'));
-            let (scope, no_hash) = parse_scope(input)?;
-            let source = if is_inline_scss {
-                ScssSource::Inline(content)
-            } else {
-                ScssSource::File(content)
-            };
-            (source, scope, no_hash)
+            // A bare string literal is the file path (the packager stylesheet
+            // extractor has always read this form as a file).
+            let path: syn::LitStr = input.parse()?;
+            path.value()
         } else {
-            let tts: proc_macro2::TokenStream = input.parse()?;
-            let scss_content = tts.to_string();
-            if scss_content.contains('{') || scss_content.starts_with('.') {
-                let (scope, no_hash) = parse_scope(input)?;
-                (ScssSource::Inline(scss_content), scope, no_hash)
-            } else {
-                return Err(lookahead.error());
-            }
+            return Err(lookahead.error());
         };
 
-        Ok(ScssInput {
-            source,
-            scope,
-            no_hash,
-        })
+        parse_options(input)?;
+
+        Ok(ScssInput { path })
     }
 }
 
-/// Parse optional trailing `, scope: "..."` and `, no_hash`. Unknown options
-/// are rejected outright — a silently ignored `no_hash` is how unhashed
-/// global CSS used to end up hashed anyway.
-fn parse_scope(input: syn::parse::ParseStream) -> syn::Result<(Option<String>, bool)> {
-    let mut scope = None;
-    let mut no_hash = false;
-
+/// Parse optional trailing options. `no_hash` is accepted as a no-op -- the
+/// macro compiles verbatim now, but existing call sites still spell it.
+/// Everything else is rejected outright, so a removed `scope:` cannot be
+/// mistaken for a working option.
+fn parse_options(input: syn::parse::ParseStream) -> syn::Result<()> {
     while !input.is_empty() {
         input.parse::<syn::Token![,]>()?;
         if input.is_empty() {
@@ -138,48 +83,25 @@ fn parse_scope(input: syn::parse::ParseStream) -> syn::Result<(Option<String>, b
         }
 
         let ident: syn::Ident = input.parse()?;
-        if ident == "scope" {
-            input.parse::<syn::Token![:]>()?;
-            let scope_lit: syn::LitStr = input.parse()?;
-            scope = Some(scope_lit.value());
-        } else if ident == "no_hash" {
-            no_hash = true;
-        } else {
+        if ident != "no_hash" {
             return Err(syn::Error::new(
                 ident.span(),
-                "unknown scss! option; expected `scope:` or `no_hash`",
+                "unknown scss! option; expected `no_hash`",
             ));
         }
     }
 
-    Ok((scope, no_hash))
+    Ok(())
 }
 
-/// Expands the scss! macro
+/// Expands the scss! macro.
 pub fn expand_scss(input: TokenStream) -> TokenStream {
     let scss_input = syn::parse_macro_input!(input as ScssInput);
 
-    let expanded = match scss_input.source {
-        ScssSource::Inline(content) => {
-            expand_inline_scss(&content, scss_input.scope.as_deref(), scss_input.no_hash)
-        }
-        ScssSource::File(path) => {
-            expand_file_scss(&path, scss_input.scope.as_deref(), scss_input.no_hash)
-        }
-    };
-
-    TokenStream::from(expanded)
+    TokenStream::from(expand_file_scss(&scss_input.path))
 }
 
-/// Expand inline SCSS content
-fn expand_inline_scss(content: &str, scope: Option<&str>, no_hash: bool) -> TokenStream2 {
-    match compile_scss_with_hashing(content, scope, no_hash) {
-        Ok((css, class_map)) => generate_output(css, class_map),
-        Err(err) => scss_error("inline SCSS", &err),
-    }
-}
-
-/// A grass failure is a hard compile error at the macro call site — never a
+/// A grass failure is a hard compile error at the macro call site -- never a
 /// silent comment inside the emitted CSS. (The old
 /// `/* CSS generation failed: ... */` placeholder shipped unstyled builds
 /// that compiled green.) The message names the origin and carries grass's own
@@ -242,8 +164,9 @@ pub(crate) fn file_load_paths(
     load_paths
 }
 
-/// Expand file-based SCSS
-fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStream2 {
+/// Expand a file-based sheet: compile it from disk with grass and wrap the
+/// generated CSS in dependency tracking.
+fn expand_file_scss(path: &str) -> TokenStream2 {
     let crate_root = match std::env::var("CARGO_MANIFEST_DIR") {
         Ok(v) => v,
         Err(_) => {
@@ -253,26 +176,25 @@ fn expand_file_scss(path: &str, scope: Option<&str>, no_hash: bool) -> TokenStre
 
     let full_path = std::path::Path::new(&crate_root).join(path);
 
-    // Read the file at compile time
-    let content = match std::fs::read_to_string(&full_path) {
-        Ok(content) => content,
-        Err(err) => {
-            let error_msg = format!("Failed to read SCSS file '{}': {}", path, err);
-            return quote! {
-                ::core::compile_error!(#error_msg)
-            };
-        }
-    };
-
-    let load_paths = crate::scss::file_load_paths(&full_path, &crate_root);
+    // A missing sheet must be a compile error naming the path: grass's own
+    // IO error carries the OS text but not the sheet it tried to read.
+    if !full_path.is_file() {
+        let error_msg = format!(
+            "Failed to read SCSS file '{}': not found (resolved to '{}')",
+            path,
+            full_path.display()
+        );
+        return quote! {
+            ::core::compile_error!(#error_msg)
+        };
+    }
 
     let origin = format!("file \"{path}\"");
-    let (css, class_map) =
-        match compile_scss_inner(&content, scope, no_hash, &load_paths, Some(&full_path)) {
-            Ok(result) => result,
-            Err(err) => return scss_error(&origin, &err),
-        };
-    wrap_with_dep_tracking(&full_path, generate_output(css, class_map))
+    let css = match compile_scss_file(&full_path, &crate_root) {
+        Ok(css) => css,
+        Err(err) => return scss_error(&origin, &err),
+    };
+    wrap_with_dep_tracking(&full_path, generate_output(css))
 }
 
 /// Re-emit the entry file -- and every `.scss` partial beside it -- through
@@ -482,620 +404,182 @@ fn wrap_with_dep_tracking(full_path: &std::path::Path, output: TokenStream2) -> 
     }
 }
 
-/// Generate the output token stream
-fn generate_output(css: String, class_map: HashMap<String, String>) -> TokenStream2 {
-    let map_entries: Vec<_> = class_map
-        .into_iter()
-        .map(|(original, hashed)| {
-            let original_str = original.as_str();
-            let hashed_str = hashed.as_str();
-            quote! { (#original_str, #hashed_str) }
-        })
-        .collect();
-
+/// Generate the output token stream: the CSS plus the class map.
+///
+/// Class names are compiled verbatim now, so the map is always empty. The
+/// tuple shape is kept because callers bind it (hikari reads `.0`).
+fn generate_output(css: String) -> TokenStream2 {
     quote! {
         {
-            // Explicit types: with `no_hash` (or any class-less input) the map
-            // is empty, and `HashMap::from([])` cannot infer K/V otherwise.
             let css: &'static str = #css;
             let class_map: std::collections::HashMap<&'static str, &'static str> =
-                std::collections::HashMap::from([
-                    #(#map_entries),*
-                ]);
+                std::collections::HashMap::new();
             (css, class_map)
         }
     }
 }
 
-fn compile_scss_with_hashing(
-    scss: &str,
-    scope: Option<&str>,
-    no_hash: bool,
-) -> Result<(String, HashMap<String, String>), String> {
-    compile_scss_inner(scss, scope, no_hash, &[], None)
-}
-
-fn compile_scss_inner(
-    scss: &str,
-    scope: Option<&str>,
-    no_hash: bool,
-    load_paths: &[std::path::PathBuf],
-    source_path: Option<&std::path::Path>,
-) -> Result<(String, HashMap<String, String>), String> {
-    let mut class_map = HashMap::new();
-
-    let processed_scss = if no_hash {
-        scss.to_string()
-    } else {
-        let hash_input = match scope {
-            Some(s) => format!("{}:{}", s, scss),
-            None => scss.to_string(),
-        };
-
-        let mut hasher = Sha256::new();
-        hasher.update(hash_input.as_bytes());
-        let hash = hasher.finalize();
-        let hash_str = hex::encode(&hash[..6]);
-
-        process_class_names(scss, &hash_str, &mut class_map)
-    };
-
-    let options = grass::Options::default().load_paths(load_paths);
-    // For untouched (no_hash) file sources, let grass read the file itself so
-    // relative `@use`/`@import` urls resolve against the file's own directory.
-    // `from_string` gives them a synthetic `./stdin` base instead, and grass's
-    // load-path fallback is skipped entirely for extension-qualified urls
-    // (its `find_import` short-circuits with a `// todo: consider load paths`).
-    let compiled = match source_path {
-        Some(p) if no_hash => grass::from_path(p, &options),
-        _ => grass::from_string(&processed_scss, &options),
-    };
-    let css = compiled.map_err(|e| {
-        if no_hash {
-            // Compiled verbatim: grass's positions are the author's own.
-            e.to_string()
-        } else {
-            // Positions in `e` refer to the class-hashed rewrite, not the
-            // sheet as written (columns shift by the hash suffix and inline
-            // sources are named ./stdin). Re-run grass on the original text
-            // for a diagnostic against what the author actually wrote; if
-            // that compiles, the rewriting itself broke the sheet. File
-            // sources re-run through from_path so the diagnostic names the
-            // real file, not ./stdin. This hint branch is
-            // defensive: no reviewed natural input reproduces it at the time
-            // of writing, so its wording is pinned by
-            // test_rewrite_broke_message_points_at_no_hash instead of a
-            // reproduced failure.
-            let original = match source_path {
-                Some(p) => grass::from_path(p, &options),
-                _ => grass::from_string(scss, &options),
-            };
-            match original {
-                Err(diagnostic) => diagnostic.to_string(),
-                Ok(_) => rewrite_broke_message(&e.to_string()),
-            }
-        }
-    })?;
-
-    Ok((css, class_map))
-}
-
-/// The sheet compiles as written but the class-name rewriting breaks it.
-fn rewrite_broke_message(hashed_err: &str) -> String {
-    format!(
-        "the sheet compiles as written, but scss!'s class-name \
-         rewriting (scope hashing) breaks it:\n{hashed_err}\n\
-         pass no_hash to keep class names verbatim"
-    )
-}
-
-/// Rewrite class selectors to their hashed names for CSS-Modules-style
-/// scoping. Everything that is *not* a class selector must survive verbatim:
+/// Compile one sheet from disk with grass.
 ///
-/// - A `.` only opens a class candidate when the next character can start a
-///   CSS ident (letter, `_`, `-`); a digit means a decimal literal (`0.08`,
-///   `.5rem`) and the dot is passed through untouched.
-/// - `//` and `/* */` comments, `'…'` / `"…"` strings, `url(…)`, and
-///   interpolation `#{…}` are scanned verbatim — dots inside them are never
-///   class selectors.
-/// - A candidate terminated by `(` is a sass built-in function call such as
-///   `map.get(…)`, not a selector, so the name is emitted unhashed.
-/// - The leading dot is preserved in the output (`.foo_hash`), and *any*
-///   non-ident character terminates a candidate — so `.foo&.bar`,
-///   `.foo:hover`, `.foo[x]`, and `:not(.foo)` all survive intact.
-fn process_class_names(scss: &str, hash: &str, class_map: &mut HashMap<String, String>) -> String {
-    fn flush(
-        result: &mut String,
-        current: &mut String,
-        hash: &str,
-        map: &mut HashMap<String, String>,
-    ) {
-        if !current.is_empty() {
-            let hashed = format!("{}_{}", current, hash);
-            map.insert(current.clone(), hashed.clone());
-            result.push_str(&hashed);
-            current.clear();
-        }
-    }
-
-    let chars: Vec<char> = scss.chars().collect();
-    let n = chars.len();
-    let mut result = String::with_capacity(scss.len());
-    let mut current_class = String::new();
-    let mut in_class = false;
-    let mut in_url = false;
-    let mut in_string: Option<char> = None;
-    let mut in_line_comment = false;
-    let mut in_block_comment = false;
-    let mut interp_depth = 0usize;
-    let mut in_custom_value = false;
-    let mut value_parens = 0usize;
-    let mut prev_significant = ' ';
-
-    let mut i = 0;
-    while i < n {
-        let ch = chars[i];
-        let next = chars.get(i + 1).copied();
-
-        // ── verbatim states: comments, strings, url(...), #{...} ─────────
-        if in_line_comment {
-            result.push(ch);
-            if ch == '\n' {
-                in_line_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-        if in_block_comment {
-            result.push(ch);
-            if ch == '*' && next == Some('/') {
-                result.push('/');
-                i += 2;
-                in_block_comment = false;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if let Some(quote) = in_string {
-            result.push(ch);
-            if ch == '\\' {
-                if let Some(escaped) = next {
-                    result.push(escaped);
-                    i += 2;
-                    continue;
-                }
-            }
-            if ch == quote {
-                in_string = None;
-            }
-            i += 1;
-            continue;
-        }
-        if in_url {
-            result.push(ch);
-            if ch == ')' {
-                in_url = false;
-            }
-            i += 1;
-            continue;
-        }
-        if interp_depth > 0 {
-            result.push(ch);
-            match ch {
-                '{' => interp_depth += 1,
-                '}' => interp_depth -= 1,
-                _ => {}
-            }
-            i += 1;
-            continue;
-        }
-        if in_custom_value {
-            // Custom property values are arbitrary token sequences: a .b
-            // inside --x: a.b; is data, not a class selector. Block comments
-            // and quoted literals inside the value are scanned inline below
-            // (their ; and } must not close the value); ; or } outside them
-            // closes it. Parens are tracked so url(data:...;...) survives.
-            // There is deliberately NO // arm: inside a custom property value
-            // // is raw data, not a comment (grass rejects it as one), and
-            // treating it as one would eat url(https://...) whole.
-            if ch == '(' {
-                value_parens += 1;
-            } else if ch == ')' && value_parens > 0 {
-                value_parens -= 1;
-            } else if ch == ';' || ch == '}' {
-                if value_parens == 0 {
-                    in_custom_value = false;
-                }
-            } else if ch == '/' && next == Some('*') {
-                // Block comment inside the value: verbatim until */.
-                result.push(ch);
-                result.push('*');
-                i += 2;
-                while i < n {
-                    let c2 = chars[i];
-                    result.push(c2);
-                    i += 1;
-                    if c2 == '*' && i < n && chars[i] == '/' {
-                        result.push('/');
-                        i += 1;
-                        break;
-                    }
-                }
-                continue;
-            } else if ch == '"' || ch == '\'' {
-                // A quoted literal inside the value is verbatim, including
-                // any ; or . inside it (the ; must not close the value).
-                let quote = ch;
-                result.push(ch);
-                i += 1;
-                while i < n {
-                    let c2 = chars[i];
-                    result.push(c2);
-                    i += 1;
-                    if c2 == '\\' && i < n {
-                        result.push(chars[i]);
-                        i += 1;
-                        continue;
-                    }
-                    if c2 == quote {
-                        break;
-                    }
-                }
-                continue;
-            }
-            result.push(ch);
-            i += 1;
-            continue;
-        }
-
-        // ── inside a class candidate: accumulate ident chars, else flush ──
-        if in_class {
-            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
-                current_class.push(ch);
-                i += 1;
-                continue;
-            }
-            if ch == '(' {
-                // `name(` — a sass built-in call like `map.get(`, not a class.
-                result.push_str(&current_class);
-                current_class.clear();
-                in_class = false;
-                result.push(ch);
-                i += 1;
-                continue;
-            }
-            flush(&mut result, &mut current_class, hash, class_map);
-            in_class = false;
-            // Fall through: `ch` may itself open a new state (a chained `.bar`
-            // in `.foo.bar`, a string, a comment, ...).
-        }
-
-        // ── state entry ───────────────────────────────────────────────────
-        // An at-rule's KEYWORD and, for the module directives, the dotted
-        // module/member path that follows it are names, not selectors:
-        // `@include mi.item;` must not become `@include mi.item_<hash>;`
-        // (grass: `Undefined mixin`; hikari's admin-tokens and HkMenu carried
-        // `no_hash` only to dodge that -- rv1885c). So after `@kw`, a dotted
-        // identifier path is emitted verbatim. Everything ELSE in the at-rule
-        // is scanned as usual, because an at-rule's arguments can be real
-        // selectors that must follow their hashed rules: `@extend .hk-a;`,
-        // `@supports selector(:has(.hk-a))`, `@use 'x' with ($a: 1)`. (Leaving
-        // the whole statement verbatim dropped the `.hk-a, .hk-b { … }` rule
-        // an `@extend` produces -- rvhsha measured it.)
-        //
-        // MUT: at-rule-path-verbatim -- test_at_statement_member_names_are_not_classes
-        // reds without this arm; test_extend_argument_follows_the_hashed_rule and
-        // test_supports_selector_argument_is_hashed red if it over-reaches.
-        // Only the MODULE DIRECTIVES (and the two definition heads) carry a
-        // member path. `@at-root div.hk-a { … }` is a selector prelude: its
-        // `div.hk` has a dot too, and treating it as a path dropped `.hk-a`
-        // silently -- the class never reached the map, so `include_scss!`
-        // minted an empty enum (rvhshb). Scope the arm by keyword.
-        if ch == '@' && !in_class {
-            let mut k = i + 1;
-            while k < n && (chars[k].is_alphabetic() || chars[k] == '-') {
-                k += 1;
-            }
-            let is_member_directive = matches!(
-                chars[i + 1..k].iter().collect::<String>().as_str(),
-                "include" | "use" | "import" | "forward"
-            );
-            if !is_member_directive {
-                result.push(ch);
-                i += 1;
-                continue;
-            }
-            // Skip whitespace between the keyword and its argument.
-            let mut j = k;
-            while j < n && chars[j].is_whitespace() {
-                j += 1;
-            }
-            // A dotted identifier path (`mi.item`) is emitted as written. It must
-            // START with an identifier character: `.hk-a` in `@extend .hk-a;`
-            // begins with the CLASS dot and must be scanned (and hashed) like
-            // any other selector.
-            let path_start = j;
-            if j < n && (chars[j].is_alphabetic() || chars[j] == '_') {
-                while j < n
-                    && (chars[j].is_alphanumeric()
-                        || chars[j] == '-'
-                        || chars[j] == '_'
-                        || chars[j] == '.')
-                {
-                    j += 1;
-                }
-            }
-            // Only a dotted path is a member name; a lone word is left to the
-            // normal scan (it is not a class -- no leading dot).
-            if j > path_start && chars[path_start..j].contains(&'.') {
-                for c in &chars[i..j] {
-                    result.push(*c);
-                }
-                i = j;
-                continue;
-            }
-        }
-        if ch == '/' && next == Some('/') {
-            in_line_comment = true;
-            result.push(ch);
-        } else if ch == '/' && next == Some('*') {
-            in_block_comment = true;
-            result.push(ch);
-        } else if ch == '"' || ch == '\'' {
-            in_string = Some(ch);
-            result.push(ch);
-        } else if ch == '#' && next == Some('{') {
-            interp_depth = 1;
-            result.push(ch);
-        } else if (ch == 'u' || ch == 'U')
-            && chars[i..]
-                .iter()
-                .take(4)
-                .collect::<String>()
-                .eq_ignore_ascii_case("url(")
-        {
-            in_url = true;
-            result.push(ch);
-        } else if ch == '-' && next == Some('-') {
-            // `--ident :` opens a custom property declaration; its value is
-            // passed through verbatim (see in_custom_value above).
-            let mut j = i + 2;
-            while j < n && (chars[j].is_ascii_alphanumeric() || chars[j] == '-' || chars[j] == '_')
-            {
-                j += 1;
-            }
-            let mut k = j;
-            while k < n && (chars[k] == ' ' || chars[k] == '\t') {
-                k += 1;
-            }
-            let at_declaration_start =
-                prev_significant == '{' || prev_significant == ';' || prev_significant == '}';
-            if j > i + 2 && k < n && chars[k] == ':' && at_declaration_start {
-                in_custom_value = true;
-            }
-            result.push(ch);
-            i += 1;
-            // The generic advance below must not eat the second '-' as well.
-            continue;
-        } else if ch == '.' {
-            // A dot only opens a class candidate when the next char can start
-            // a CSS ident; a digit means a decimal literal (`0.08`, `.5rem`).
-            let starts_class = next
-                .map(|c| c.is_alphabetic() || c == '_' || c == '-')
-                .unwrap_or(false);
-            result.push('.');
-            if starts_class {
-                in_class = true;
-                current_class.clear();
-            }
-        } else {
-            result.push(ch);
-        }
-        // Comment and string characters are insignificant for the --x
-        // declaration-start probe: a comment body would otherwise become the
-        // remembered "previous significant" character and hide the next
-        // --custom-property declaration.
-        if !ch.is_whitespace() && !in_line_comment && !in_block_comment && in_string.is_none() {
-            prev_significant = ch;
-        }
-        i += 1;
-    }
-
-    if in_class {
-        flush(&mut result, &mut current_class, hash, class_map);
-    }
-
-    result
+/// Reading through `from_path` (never `from_string`) is load-bearing: grass
+/// resolves relative `@use`/`@import` urls against the real file directory,
+/// including extension-qualified urls (`@use "../theme/variables.scss"`),
+/// which its load-path fallback skips.
+fn compile_scss_file(full_path: &std::path::Path, crate_root: &str) -> Result<String, String> {
+    let load_paths = file_load_paths(full_path, crate_root);
+    let options = grass::Options::default().load_paths(&load_paths);
+    grass::from_path(full_path, &options).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Most fixtures are valid SCSS; unwrap so the assertions below stay
-    /// about the output, not about the Result plumbing.
-    fn compile_ok(
-        scss: &str,
-        scope: Option<&str>,
-        no_hash: bool,
-    ) -> (String, HashMap<String, String>) {
-        compile_scss_with_hashing(scss, scope, no_hash).expect("fixture SCSS must compile")
+    /// Inline SCSS is gone from the macro, so every fixture is a real sheet in
+    /// its own temp directory. The tag names the test; the counter keeps
+    /// repeated calls inside one test apart and the process id keeps parallel
+    /// test binaries apart.
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tairitsu-scss-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Compile `source` as a sheet in a fresh temp directory and return the CSS.
+    fn compile_source(tag: &str, source: &str) -> String {
+        let dir = temp_dir(tag);
+        let sheet = dir.join("fixture.scss");
+        std::fs::write(&sheet, source).unwrap();
+        let css =
+            compile_scss_file(&sheet, dir.to_str().unwrap()).expect("fixture SCSS must compile");
+        std::fs::remove_dir_all(&dir).ok();
+        css
     }
 
     #[test]
     fn test_custom_property_values_are_verbatim() {
-        // Regression: a .b inside a custom property VALUE used to be hashed
-        // as if it were a class selector, corrupting the emitted value (and,
-        // since scss! fails loudly, turning rewriter bugs into build
-        // breakers). Values after a --custom-property: declaration must be
-        // passed through untouched; both dashes of the name must survive;
-        // declarations, nested rules and at-rule preludes around it still
-        // behave normally. The golden string pins the exact output, so any
-        // of those regressions (swallowed dash, hashed value, lost
-        // declaration, unhashed neighbour) fails this one assertion.
-        let scss = ":root { --x: a.b; } .wrap { --y: c.d; color: var(--y); } .real { color: red; }";
-        let mut class_map = HashMap::new();
-        let hashed = process_class_names(scss, "hh", &mut class_map);
-        assert_eq!(
-            hashed,
-            ":root { --x: a.b; } .wrap_hh { --y: c.d; color: var(--y); } .real_hh { color: red; }"
+        // Custom property values are arbitrary token sequences: a dot inside
+        // `--x: a.b` is data, not a selector. Compilation is verbatim now, and
+        // this test pins that the macro never rewrites what grass emitted.
+        let css = compile_source(
+            "custom-props",
+            ":root { --x: a.b; } .wrap { --y: c.d; color: var(--y); } .real { color: red; }",
         );
-        let mut keys: Vec<_> = class_map.keys().map(|k| k.as_str()).collect();
-        keys.sort_unstable();
-        assert_eq!(keys, vec!["real", "wrap"], "got map {class_map:?}");
+        assert!(css.contains("--x: a.b"), "got: {css}");
+        assert!(css.contains("--y: c.d"), "got: {css}");
+        assert!(css.contains("var(--y)"), "got: {css}");
+        assert!(css.contains(".wrap"), "got: {css}");
+        assert!(css.contains(".real"), "got: {css}");
 
-        // A comment before the declaration must not break the
-        // declaration-start probe (prev_significant skips comment bodies).
-        let commented = ".a { color: red; /* note */ --x: a.b; }";
-        let mut commented_map = HashMap::new();
-        let commented_out = process_class_names(commented, "hh", &mut commented_map);
-        assert!(
-            commented_out.contains("--x: a.b;"),
-            "comment-prefixed declaration corrupted, got: {commented_out}"
+        // A comment before the declaration must not break the value.
+        let commented = compile_source(
+            "custom-props-comment",
+            ".a { color: red; /* note */ --x: a.b; }",
         );
-        assert!(!commented_out.contains("a.b_hh"), "got: {commented_out}");
-        assert_eq!(commented_map.keys().len(), 1, "got {commented_map:?}");
+        assert!(commented.contains("--x: a.b;"), "got: {commented}");
 
         // An at-rule prelude containing --ident: is a style query, not a
-        // declaration: the prelude survives verbatim and the block's classes
-        // still hash (the S1-2 regression shape).
-        let at_rule = "@supports (--css: variables) { .a { color: red } }";
-        let mut at_map = HashMap::new();
-        let at_out = process_class_names(at_rule, "hh", &mut at_map);
-        assert!(at_out.contains("(--css: variables)"), "got: {at_out}");
-        assert!(at_out.contains(".a_hh"), "got: {at_out}");
-        let mut at_keys: Vec<_> = at_map.keys().map(|k| k.as_str()).collect();
-        at_keys.sort_unstable();
-        assert_eq!(at_keys, vec!["a"], "got map {at_map:?}");
-
-        // Consecutive declarations in one block keep working (the
-        // declaration-start probe fires again after the first value).
-        let consecutive = ":root { --x: a.b; --y: c.d; }";
-        let mut con_map = HashMap::new();
-        let con_out = process_class_names(consecutive, "hh", &mut con_map);
-        assert!(con_out.contains("--x: a.b; --y: c.d;"), "got: {con_out}");
-        assert!(con_map.is_empty(), "got {con_map:?}");
-
-        // url(https://...) -- the // inside is DATA (grass rejects // as a
-        // comment in custom property values), so no line-comment arm may eat
-        // the rest of the line; the following rule must still hash.
-        let url_sheet = ".a { --img: url(https://cdn.example.com/x.png); } .b { color: red }";
-        let mut url_map = HashMap::new();
-        let url_out = process_class_names(url_sheet, "hh", &mut url_map);
-        assert!(
-            url_out.contains("url(https://cdn.example.com/x.png)"),
-            "got: {url_out}"
+        // declaration: it must survive verbatim.
+        let at_rule = compile_source(
+            "custom-props-at",
+            "@supports (--css: variables) { .a { color: red } }",
         );
-        assert!(url_out.contains(".b_hh"), "got: {url_out}");
-        let mut url_keys: Vec<_> = url_map.keys().map(|k| k.as_str()).collect();
-        url_keys.sort_unstable();
-        assert_eq!(url_keys, vec!["a", "b"], "got {url_map:?}");
+        assert!(at_rule.contains("(--css: variables)"), "got: {at_rule}");
+        assert!(at_rule.contains(".a"), "got: {at_rule}");
 
-        // data URIs carry ; inside parens: paren depth keeps the value alive
-        // and verbatim.
-        let data_sheet = ".g { --bg: url(data:image/png;base64,AA.BB); }";
-        let mut data_map = HashMap::new();
-        let data_out = process_class_names(data_sheet, "hh", &mut data_map);
-        assert!(
-            data_out.contains("url(data:image/png;base64,AA.BB)"),
-            "got: {data_out}"
+        // Consecutive declarations in one block both survive.
+        let consecutive =
+            compile_source("custom-props-consecutive", ":root { --x: a.b; --y: c.d; }");
+        assert!(consecutive.contains("--x: a.b;"), "got: {consecutive}");
+        assert!(consecutive.contains("--y: c.d;"), "got: {consecutive}");
+
+        // url(https://...) -- the // inside is DATA, not a comment; the sheet
+        // must compile and the url must survive.
+        let url_sheet = compile_source(
+            "custom-props-url",
+            ".a { --img: url(https://cdn.example.com/x.png); } .b { color: red }",
         );
-        let mut data_keys: Vec<_> = data_map.keys().map(|k| k.as_str()).collect();
-        data_keys.sort_unstable();
-        assert_eq!(data_keys, vec!["g"], "got {data_map:?}");
+        assert!(
+            url_sheet.contains("url(https://cdn.example.com/x.png)"),
+            "got: {url_sheet}"
+        );
+        assert!(url_sheet.contains(".b"), "got: {url_sheet}");
 
-        // The ; terminator: a class nested in the SAME block after a custom
-        // property must still hash (a terminator narrowed to } alone would
-        // leave it unhashed).
-        let nested = ".a { --x: 1px; .b { color: red } }";
-        let mut nested_map = HashMap::new();
-        let nested_out = process_class_names(nested, "hh", &mut nested_map);
-        assert!(nested_out.contains(".b_hh"), "got: {nested_out}");
-        assert_eq!(nested_map.keys().len(), 2, "got {nested_map:?}");
+        // data URIs carry ; inside parens: they must stay verbatim.
+        let data_sheet = compile_source(
+            "custom-props-data",
+            ".g { --bg: url(data:image/png;base64,AA.BB); }",
+        );
+        assert!(
+            data_sheet.contains("url(data:image/png;base64,AA.BB)"),
+            "got: {data_sheet}"
+        );
 
-        // A block comment inside the value is still a comment: its ; and }
-        // must not close the value (rv-tair-r1 delta finding).
-        let commented_value = ".d { --x: red /* a;b */ more.f; }";
-        let mut cv_map = HashMap::new();
-        let cv_out = process_class_names(commented_value, "hh", &mut cv_map);
-        assert!(cv_out.contains("more.f"), "got: {cv_out}");
-        assert!(!cv_out.contains("f_hh"), "got: {cv_out}");
-        assert_eq!(cv_map.keys().len(), 1, "got {cv_map:?}");
+        // A block comment inside the value is still part of the value.
+        let commented_value = compile_source(
+            "custom-props-inline-comment",
+            ".d { --x: red /* a;b */ more.f; }",
+        );
+        assert!(commented_value.contains("more.f"), "got: {commented_value}");
 
         // A string inside a custom property value is verbatim, including any
         // ; or . inside it.
-        let strung = ".a { --x: \"a;b.c\"; }";
-        let mut strung_map = HashMap::new();
-        let strung_out = process_class_names(strung, "hh", &mut strung_map);
-        assert!(strung_out.contains("\"a;b.c\""), "got: {strung_out}");
-        let strung_keys: Vec<_> = strung_map.keys().map(|k| k.as_str()).collect();
-        assert_eq!(strung_keys, vec!["a"], "got map {strung_map:?}");
+        let strung = compile_source("custom-props-string", ".a { --x: \"a;b.c\"; }");
+        assert!(strung.contains("\"a;b.c\""), "got: {strung}");
     }
 
     #[test]
-    fn test_mid_compound_parent_selector_rewrites_both_sides() {
-        // The rewriter's documented contract: any non-ident character
-        // terminates a class candidate, so a mid-compound `&` splits
-        // `.foo&.bar` into two independently hashed names. grass rejects the
-        // shape itself, but the text-level contract is what used to guard
-        // this form — keep it pinned now that the rewriter can break builds.
-        let scss = ".foo&.bar { color: red; }";
-        let mut class_map = HashMap::new();
-        let hashed = process_class_names(scss, "hh", &mut class_map);
-        assert!(class_map.contains_key("foo"), "got: {hashed}");
-        assert!(class_map.contains_key("bar"), "got: {hashed}");
-        assert!(
-            hashed.contains(".foo_hh&.bar_hh"),
-            "both sides of the mid-compound & must be hashed, got: {hashed}"
-        );
+    fn test_mid_compound_parent_selector_is_a_hard_error() {
+        // The removed class-name rewriter split `.foo&.bar` into two hashed
+        // names. Nothing rewrites selectors now, so the shape reaches grass,
+        // which rejects it: the failure must be a compile_error at the call
+        // site, never a silent comment inside the emitted CSS.
+        let dir = temp_dir("mid-compound");
+        let sheet = dir.join("sheet.scss");
+        std::fs::write(&sheet, ".foo&.bar { color: red; }").unwrap();
+        let tokens = expand_file_scss(sheet.to_str().unwrap()).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("compile_error"), "got: {tokens}");
+        assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
     }
 
     #[test]
-    fn test_rewrite_broke_message_points_at_no_hash() {
-        let msg = rewrite_broke_message("Error: expected selector");
-        assert!(msg.contains("no_hash"), "got: {msg}");
-        assert!(msg.contains("expected selector"), "got: {msg}");
-    }
-
-    #[test]
-    fn test_no_hash_file_failure_names_the_real_file() {
-        // The no_hash branch compiles through from_path, so its failure
-        // diagnostic must keep naming the real file (dropping the no_hash
-        // guard would degrade it to the synthetic ./stdin name).
-        let dir = std::env::temp_dir().join(format!("tairitsu-scss-nh-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn test_file_failure_names_the_real_file() {
+        // File sources compile through from_path, so a failure diagnostic
+        // must keep naming the real sheet (never a synthetic ./stdin) and
+        // carry the grass diagnostic.
+        let dir = temp_dir("bad-file");
         let bad = dir.join("bad.scss");
         std::fs::write(&bad, ".a { color: $nope; }").unwrap();
-        let tokens = expand_file_scss(bad.to_string_lossy().as_ref(), None, true).to_string();
+        let tokens = expand_file_scss(bad.to_str().unwrap()).to_string();
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
         assert!(tokens.contains("bad.scss"), "got: {tokens}");
-        // The no_hash branch reports grass's own diagnostic for the real
-        // file -- pin its content, not just the compile_error marker.
         assert!(tokens.contains("nope"), "got: {tokens}");
     }
 
     #[test]
-    fn test_inline_expansion_failure_is_a_compile_error() {
-        // Pins the inline call site itself (expand_inline_scss), not just the
-        // internals: reverting the call site to the old comment channel must
-        // turn this red (the internals-only tests stay green in that case).
-        let tokens = expand_inline_scss(".a { color: $nope; }", None, false).to_string();
+    fn test_missing_file_is_a_compile_error_naming_the_path() {
+        let tokens = expand_file_scss("no-such-sheet.scss").to_string();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
-        assert!(tokens.contains("inline SCSS"), "got: {tokens}");
-        assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
+        assert!(tokens.contains("no-such-sheet.scss"), "got: {tokens}");
+        assert!(tokens.contains("not found (resolved to"), "got: {tokens}");
     }
 
     #[test]
     fn test_file_expansion_failure_is_a_compile_error() {
         // Pins the file call site: a broken sheet reached through file: must
         // hard-fail with the real path in the message.
-        let dir = std::env::temp_dir().join(format!("tairitsu-scss-bad-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("broken-expansion");
         let bad = dir.join("bad.scss");
         std::fs::write(&bad, ".a { color: $nope; }").unwrap();
-        let tokens = expand_file_scss(bad.to_string_lossy().as_ref(), None, false).to_string();
+        let tokens = expand_file_scss(bad.to_str().unwrap()).to_string();
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
         assert!(tokens.contains("bad.scss"), "got: {tokens}");
@@ -1107,404 +591,150 @@ mod tests {
         // The success path must route the sheet through include_str! so
         // SCSS-only edits retrigger expansion (the dep-tracking wrap is the
         // regression that once shipped stale CSS).
-        let dir = std::env::temp_dir().join(format!("tairitsu-scss-ok-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("dep-tracking-expansion");
         let ok = dir.join("ok.scss");
         std::fs::write(&ok, ".a { color: red; }").unwrap();
-        let tokens = expand_file_scss(ok.to_string_lossy().as_ref(), None, true).to_string();
+        let tokens = expand_file_scss(ok.to_str().unwrap()).to_string();
         std::fs::remove_dir_all(&dir).ok();
         assert!(tokens.contains("include_str"), "got: {tokens}");
         assert!(tokens.contains("ok.scss"), "got: {tokens}");
     }
 
     #[test]
-    fn test_bare_string_literal_ending_in_scss_is_a_file_path() {
-        // The packager's stylesheet extractor has always read the bare-literal
-        // form as a file path; the parser used to dispatch it as inline content
-        // because the path contains a dot.
+    fn test_bare_string_literal_is_a_file_path() {
+        // The packager stylesheet extractor has always read the bare-literal
+        // form as a file path; inline content is gone, so nothing is sniffed
+        // and any bare string is a path.
         let input: ScssInput = syn::parse_str("\"styles/main.scss\"").unwrap();
+        assert_eq!(input.path, "styles/main.scss");
+        let input: ScssInput = syn::parse_str("\"g.scss\"").unwrap();
+        assert_eq!(input.path, "g.scss");
+    }
+
+    #[test]
+    fn test_removed_options_and_inline_forms_are_rejected() {
+        // `scope:` is gone: a call site still spelling it must fail loudly
+        // instead of silently compiling without the isolation it asked for.
+        let scope_err = syn::parse_str::<ScssInput>("file: \"x.scss\", scope: \"S\"").unwrap_err();
         assert!(
-            matches!(input.source, ScssSource::File(_)),
-            "got {:?}",
-            input.source
+            scope_err.to_string().contains("unknown scss! option"),
+            "got: {scope_err}"
         );
-        let input: ScssInput = syn::parse_str("\".a { color: red }\"").unwrap();
-        assert!(
-            matches!(input.source, ScssSource::Inline(_)),
-            "got {:?}",
-            input.source
-        );
+        assert!(syn::parse_str::<ScssInput>("scope: \"S\", \"x.scss\"").is_err());
+        // Inline SCSS (a bare token stream) is no longer an accepted form.
+        assert!(syn::parse_str::<ScssInput>(".a { color: red }").is_err());
+        // `no_hash` is still accepted as a no-op, with or without a trailing
+        // comma, and the file: form still parses.
+        let input: ScssInput = syn::parse_str("file: \"x.scss\", no_hash").unwrap();
+        assert_eq!(input.path, "x.scss");
+        let input: ScssInput = syn::parse_str("file: \"x.scss\", no_hash,").unwrap();
+        assert_eq!(input.path, "x.scss");
     }
 
     #[test]
     fn test_compile_failure_is_a_hard_error() {
         // Regression: a grass failure used to emit
-        // `/* CSS generation failed: ... */` as the CSS and compile green —
-        // shipping unstyled builds. It must now be a hard error carrying the
-        // grass diagnostic.
-        let result = compile_scss_with_hashing(".button { color: $no_such_var; }", None, false);
-        let err = result.expect_err("broken SCSS must fail compilation");
+        // `/* CSS generation failed: ... */` as the CSS and compile green --
+        // shipping unstyled builds. It must be a hard error carrying the grass
+        // diagnostic against the author source.
+        let dir = temp_dir("hard-error");
+        let sheet = dir.join("broken.scss");
+        std::fs::write(&sheet, ".button { color: $no_such_var; }").unwrap();
+        let err =
+            compile_scss_file(&sheet, dir.to_str().unwrap()).expect_err("broken SCSS must fail");
+        std::fs::remove_dir_all(&dir).ok();
         assert!(err.contains("no_such_var"), "got: {err}");
-        // The diagnostic must quote the author's source, not the class-hashed
-        // rewrite (columns shift by the hash suffix otherwise).
         assert!(
             err.contains(".button { color: $no_such_var; }"),
-            "got: {err}"
+            "the diagnostic must quote the author source, got: {err}"
         );
 
         // The token-level failure path emits a real compile_error! naming the
         // origin, never a CSS comment.
-        let tokens = scss_error("inline SCSS", &err).to_string();
+        let tokens = scss_error("file \"broken.scss\"", &err).to_string();
         assert!(tokens.contains("compile_error"), "got: {tokens}");
-        assert!(tokens.contains("inline SCSS"), "got: {tokens}");
-        // The assembled message must carry grass's diagnostic, not just the
-        // origin prefix.
+        assert!(tokens.contains("broken.scss"), "got: {tokens}");
         assert!(tokens.contains("no_such_var"), "got: {tokens}");
         assert!(!tokens.contains("CSS generation failed"), "got: {tokens}");
     }
 
     #[test]
+    fn test_expansion_carries_an_empty_class_map() {
+        // Callers bind the (css, class_map) tuple; class names are verbatim
+        // now, so the map is constructed empty and never populated.
+        let dir = temp_dir("empty-class-map");
+        let sheet = dir.join("plain.scss");
+        std::fs::write(&sheet, ".a { color: red; }").unwrap();
+        let tokens = expand_file_scss(sheet.to_str().unwrap()).to_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(tokens.contains("HashMap :: new"), "got: {tokens}");
+        assert!(
+            !tokens.contains(". insert"),
+            "the map is never populated: {tokens}"
+        );
+        assert!(tokens.contains(".a"), "got: {tokens}");
+        assert!(
+            !tokens.contains(".a_"),
+            "the file path compiles verbatim: {tokens}"
+        );
+    }
+
+    #[test]
     fn test_compile_basic_scss() {
-        let scss = r#"
-            .button {
-                background: blue;
-                color: white;
-            }
-        "#;
-
-        let (css, class_map) = compile_ok(scss, None, false);
-
-        assert!(css.contains("background:"));
-        assert!(!class_map.is_empty());
+        let css = compile_source("basic", ".button { background: blue; color: white; }");
+        assert!(css.contains("background: blue"), "got: {css}");
+        assert!(css.contains("color: white"), "got: {css}");
+        assert!(css.contains(".button"), "class kept verbatim, got: {css}");
     }
 
     #[test]
     fn test_nested_scss() {
-        let scss = r#"
-            .container {
-                width: 100%;
-
-                .item {
-                    padding: 8px;
-                }
-            }
-        "#;
-
-        let (css, class_map) = compile_ok(scss, None, false);
-
-        assert!(css.contains("width:"));
-        assert!(class_map.contains_key("container"));
-    }
-
-    #[test]
-    fn test_scope_isolation() {
-        let scss = r#"
-            .button {
-                color: red;
-            }
-        "#;
-
-        let (_css1, map1) = compile_ok(scss, Some("component1"), false);
-        let (_css2, map2) = compile_ok(scss, Some("component2"), false);
-
-        assert_ne!(map1.get("button").unwrap(), map2.get("button").unwrap());
+        let css = compile_source(
+            "nested",
+            ".container { width: 100%; .item { padding: 8px; } }",
+        );
+        assert!(css.contains("width: 100%"), "got: {css}");
+        assert!(css.contains(".container .item"), "got: {css}");
+        assert!(css.contains("padding: 8px"), "got: {css}");
     }
 
     #[test]
     fn test_url_with_dots() {
-        let scss = r#"
-            .card {
-                background-image: url(http://example.com/image.png);
-            }
-        "#;
-
-        let (css, class_map) = compile_ok(scss, None, false);
-
-        assert!(css.contains("url("));
-        assert!(class_map.contains_key("card"));
-        assert!(!class_map.contains_key("png"));
+        // url payloads are data, never class selectors: the compiled CSS must
+        // keep the url and the class verbatim.
+        let css = compile_source(
+            "url-with-dots",
+            ".card { background-image: url(http://example.com/image.png); }",
+        );
+        assert!(
+            css.contains("url(http://example.com/image.png)"),
+            "got: {css}"
+        );
+        assert!(css.contains(".card"), "got: {css}");
+        assert!(
+            !css.contains("image.png_"),
+            "the url must not be rewritten, got: {css}"
+        );
     }
 
     #[test]
     fn test_chained_selectors() {
-        let scss = r#"
-            .foo.bar {
-                color: red;
-            }
-        "#;
-
-        let (css, class_map) = compile_ok(scss, None, false);
-
-        assert!(class_map.contains_key("foo"));
-        assert!(class_map.contains_key("bar"));
-        let foo_hashed = class_map.get("foo").unwrap();
-        let bar_hashed = class_map.get("bar").unwrap();
-        assert!(css.contains(foo_hashed));
-        assert!(css.contains(bar_hashed));
+        let css = compile_source("chained-selectors", ".foo.bar { color: red; }");
+        assert!(css.contains(".foo.bar"), "got: {css}");
     }
 
     #[test]
-    fn test_no_hash_passes_source_through_verbatim() {
-        let scss = r"
-            $code-bg: #131e32;
-            .button { background: rgba(122, 162, 247, 0.08); }
-        ";
-
-        let (css, class_map) = compile_ok(scss, None, true);
-
-        assert!(class_map.is_empty());
+    fn test_source_is_compiled_verbatim() {
+        // Compilation is verbatim unconditionally now (the old no_hash branch
+        // is the only behaviour left): class names and decimal literals come
+        // out as written and no hash suffix is appended.
+        let css = compile_source(
+            "verbatim",
+            "$code-bg: #131e32; .button { background: rgba(122, 162, 247, 0.08); }",
+        );
         assert!(css.contains(".button"), "class kept verbatim, got: {css}");
         assert!(css.contains("0.08"), "decimal kept verbatim, got: {css}");
-    }
-
-    #[test]
-    fn test_hashed_output_keeps_leading_dot() {
-        let scss = ".button { color: red; }";
-        let (css, class_map) = compile_ok(scss, None, false);
-
-        let hashed = class_map.get("button").unwrap();
-        assert!(
-            css.contains(&format!(".{hashed}")),
-            "selector must keep its dot, got: {css}"
-        );
-    }
-
-    #[test]
-    fn test_decimal_literals_are_not_hashed() {
-        // Regression: `0.08` used to be read as class `08);` etc., corrupting
-        // the SCSS so grass failed with `expected "{"` on the *next* line.
-        let scss = r"
-            $accent-bg: rgba(122, 162, 247, 0.08);
-            $code-bg: #131e32;
-            .card { background: $accent-bg; box-shadow: 0 2px 12px rgba(0, 0, 0, .06); opacity: 0.5; }
-        ";
-
-        let (css, class_map) = compile_ok(scss, None, false);
-
-        assert!(css.contains("0.08"), "got: {css}");
-        assert!(css.contains(".06"), "got: {css}");
-        assert!(css.contains("0.5"), "got: {css}");
-        assert_eq!(
-            class_map.keys().collect::<Vec<_>>(),
-            vec![&"card".to_string()]
-        );
-    }
-
-    /// rv1885c (hikari): the hasher rewrote `.item` inside `@include mi.item`
-    /// to `.item_<hash>`, and grass then failed with `Undefined mixin` --
-    /// so `hash` mode was unusable for any sheet that includes a namespaced
-    /// mixin, and two hikari sheets carried `no_hash` only to dodge this.
-    /// An at-rule's dotted member PATH carries module/member names, not
-    /// selectors: the path is left verbatim (the rest of the statement is
-    /// scanned -- see test_extend_argument_follows_the_hashed_rule).
-    ///
-    /// MUT: at-rule-path-verbatim -- hashing the `mi.item` path reds this.
-    #[test]
-    fn test_at_statement_member_names_are_not_classes() {
-        let mut map = HashMap::new();
-        let out = process_class_names(
-            "@use 'sass:math'; @include mi.item; @import 'a', 'b'; .hk-a { color: red; }",
-            "h",
-            &mut map,
-        );
-        assert_eq!(
-            out,
-            "@use 'sass:math'; @include mi.item; @import 'a', 'b'; .hk-a_h { color: red; }",
-        );
-        assert_eq!(map.keys().collect::<Vec<_>>(), vec!["hk-a"]);
-    }
-
-    /// A namespaced mixin member (`@include mi.item`) carries a dotted name that is
-    /// NOT a class. Hash mode used to rewrite it and grass then said
-    /// `Undefined mixin` -- so `hash` was unusable for any sheet that includes one,
-    /// and hikari's admin-tokens / HkMenu carry `no_hash` only to dodge this.
-    /// must survive hash mode (this is the shape hikari's admin-tokens and
-    /// HkMenu sheets have).
-    #[test]
-    fn test_hash_mode_compiles_a_namespaced_mixin_include() {
-        // `@use ... as mi` is what makes `mi.item` a member name; the `_mixins`
-        // partial is written beside the entry so grass resolves it from disk.
-        let dir = std::env::temp_dir().join(format!("tairitsu-ns-mixin-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("_mixins.scss"), "@mixin item { width: 4px; }").unwrap();
-        let entry = dir.join("entry.scss");
-        std::fs::write(&entry, "@use 'mixins' as mi;\n.hk-a { @include mi.item; }").unwrap();
-        let scss = std::fs::read_to_string(&entry).unwrap();
-        let compiled =
-            compile_scss_inner(&scss, None, false, std::slice::from_ref(&dir), Some(&entry));
-        std::fs::remove_dir_all(&dir).ok();
-        let (css, map) = compiled.expect("compiles");
-        assert!(css.contains(".hk-a_"), "hashed: {css}");
-        assert!(map.contains_key("hk-a"));
-    }
-
-    /// `@extend .hk-a;` names a CLASS in its argument, so the argument must
-    /// follow the hashed rule it targets. This is worth a pin because getting
-    /// it wrong is SILENT: if the extended name does not match, grass drops the
-    /// merged rule and emits different CSS without any error.
-    ///
-    /// MUT: at-rule-path-verbatim -- if the `@` arm skips more than the
-    /// keyword + dotted PATH (e.g. the whole statement), this reds.
-    #[test]
-    fn test_extend_argument_follows_the_hashed_rule() {
-        let mut map = HashMap::new();
-        let out = process_class_names(
-            ".hk-a { color: red; } .hk-b { @extend .hk-a; }",
-            "h",
-            &mut map,
-        );
-        assert_eq!(out, ".hk-a_h { color: red; } .hk-b_h { @extend .hk-a_h; }");
-    }
-
-    /// The other at-rule whose argument is a real selector: `@supports
-    /// selector(:has(.hk-a))` must follow the hashed rule too.
-    ///
-    /// MUT: at-rule-path-verbatim -- same over-reach as above reds this.
-    #[test]
-    fn test_supports_selector_argument_is_hashed() {
-        let mut map = HashMap::new();
-        let out = process_class_names(
-            ".hk-a { color: red; } @supports selector(:has(.hk-a)) { .hk-b { color: blue; } }",
-            "h",
-            &mut map,
-        );
-        assert_eq!(
-            out,
-            ".hk-a_h { color: red; } @supports selector(:has(.hk-a_h)) { .hk-b_h { color: blue; } }"
-        );
-    }
-
-    /// A `;` inside parens does not end the member path, and an argument that
-    /// mentions another module's member stays verbatim.
-    #[test]
-    fn test_at_rule_member_path_with_nested_parens() {
-        let mut map = HashMap::new();
-        let out = process_class_names(
-            "@include a.b(c(1; 2); d(3; 4)); .hk-a { color: red; }",
-            "h",
-            &mut map,
-        );
-        assert_eq!(
-            out,
-            "@include a.b(c(1; 2); d(3; 4)); .hk-a_h { color: red; }"
-        );
-    }
-
-    /// A member path may contain hyphens (`mi.item-tokens`) and mixed case
-    /// (`Mi.Item`); the path scan keeps both verbatim.
-    ///
-    /// MUT: at-rule-path-chars -- dropping `-` from the path charset reds the
-    /// first assertion; requiring lowercase reds the second.
-    #[test]
-    fn test_at_rule_member_path_keeps_hyphens_and_case() {
-        let mut map = HashMap::new();
-        let out = process_class_names(
-            "@include mi.item-tokens.other; @include Mi.Item; .hk-a { color: red; }",
-            "h",
-            &mut map,
-        );
-        assert_eq!(
-            out,
-            "@include mi.item-tokens.other; @include Mi.Item; .hk-a_h { color: red; }"
-        );
-    }
-
-    /// `@mixin`/`@function` are deliberately NOT in the keyword set: grass
-    /// accepts only a single identifier after them (`@mixin mi.item { }` is
-    /// `Error: expected "{"`, `@function a.b { }` is `Error: expected "("`),
-    /// so a dotted head there cannot occur in a sheet that compiles -- the
-    /// arm would be a dead branch (rvhshc compiled both through grass 0.13.4).
-    /// This pins that the set stays the four module directives. Of those, only
-    /// `include` is reachable today: `use`/`import`/`forward` take a quoted
-    /// STRING (`@use mi.item;` is `Error: Expected string.`), which the scanner
-    /// already leaves verbatim; the three stay in the set for semantic
-    /// completeness at zero cost, not because a sheet can trigger them.
-    #[test]
-    fn test_member_directive_set_is_the_four_module_directives() {
-        let mut map = HashMap::new();
-        // `@mixin mi.item` is not legal SCSS, so this only documents that the
-        // scanner does not treat it as a path (it would not matter if it did).
-        let out = process_class_names("@include mi.item; .hk-a { color: red; }", "h", &mut map);
-        assert_eq!(out, "@include mi.item; .hk-a_h { color: red; }");
-        let mut keys: Vec<_> = map.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, vec!["hk-a"]);
-    }
-    /// A selector prelude that happens to contain a dot is NOT a member path:
-    /// `@at-root div.hk-a { … }` -- `div.hk` looked like one, and treating it
-    /// as such dropped `.hk-a` silently (empty class map, empty enum).
-    ///
-    /// MUT: at-rule-path-by-keyword -- letting the path arm fire for any
-    /// at-rule (not just the module directives) reds this.
-    #[test]
-    fn test_at_root_type_selector_prelude_is_still_hashed() {
-        let mut map = HashMap::new();
-        let out = process_class_names(
-            "@at-root div.hk-a { color: red; } .hk-b { color: blue; }",
-            "h",
-            &mut map,
-        );
-        assert_eq!(
-            out,
-            "@at-root div.hk-a_h { color: red; } .hk-b_h { color: blue; }"
-        );
-        // HashMap iteration order is per-process random: sort before comparing.
-        let mut keys: Vec<_> = map.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, vec!["hk-a", "hk-b"]);
-    }
-
-    /// A quoted paren inside the argument does not disturb the scan: the
-    /// verbatim path ends at `mi.item`, the argument is ordinary text to the
-    /// scanner, and the class after the `;` is still hashed.
-    ///
-    /// MUT: at-rule-path-verbatim -- over-reaching past the path (e.g. a
-    /// paren-depth statement scan) eats the rest of the file from here.
-    #[test]
-    fn test_at_rule_argument_with_quoted_paren() {
-        let mut map = HashMap::new();
-        let out = process_class_names(
-            "@include mi.item(\"a(b\"); .hk-next { color: red; }",
-            "h",
-            &mut map,
-        );
-        assert_eq!(out, "@include mi.item(\"a(b\"); .hk-next_h { color: red; }");
-    }
-
-    #[test]
-    fn test_comments_strings_and_interpolation_are_verbatim() {
-        let scss = r"
-            // .from-line-comment
-            /* .from-block-comment */
-            $bg: #0b1220;
-            :root { --bg: #{$bg}; }
-            .card { content: '.from-string'; }
-        ";
-
-        let (_css, class_map) = compile_ok(scss, None, false);
-
-        assert!(class_map.contains_key("card"));
-        assert!(!class_map.contains_key("from-line-comment"));
-        assert!(!class_map.contains_key("from-block-comment"));
-        assert!(!class_map.contains_key("from-string"));
-        assert!(!class_map.contains_key("bg"), "interpolation left alone");
-    }
-
-    #[test]
-    fn test_sass_builtin_dot_calls_are_not_hashed() {
-        let scss = r"
-            @use 'sass:map';
-            $theme: (fg: black);
-            .card { color: map.get($theme, fg); }
-        ";
-
-        let (_css, class_map) = compile_ok(scss, None, false);
-
-        assert!(class_map.contains_key("card"));
-        assert!(
-            !class_map.contains_key("get"),
-            "map.get() is a call, not a class"
-        );
+        assert!(!css.contains(".button_"), "no hash suffix, got: {css}");
     }
 
     #[test]
@@ -1811,13 +1041,12 @@ mod tests {
     }
     #[test]
     fn test_use_resolves_against_load_paths() {
-        let dir = std::env::temp_dir().join(format!("tairitsu-scss-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("use-load-paths");
         std::fs::write(dir.join("_vars.scss"), "$c: #131e32;").unwrap();
+        let sheet = dir.join("sheet.scss");
+        std::fs::write(&sheet, "@use 'vars' as v; .card { background: v.$c; }").unwrap();
 
-        let scss = "@use 'vars' as v; .card { background: v.$c; }";
-        let (css, _map) = compile_scss_inner(scss, None, true, std::slice::from_ref(&dir), None)
-            .expect("fixture compiles");
+        let css = compile_scss_file(&sheet, dir.to_str().unwrap()).expect("fixture compiles");
 
         std::fs::remove_dir_all(&dir).ok();
         assert!(css.contains("#131e32"), "got: {css}");
@@ -1826,10 +1055,10 @@ mod tests {
     #[test]
     fn test_file_source_resolves_relative_use_with_extension() {
         // Regression: hikari components write
-        // `@use '../../../../theme/styles/variables.scss' as vars;` — an
-        // explicit `.scss` extension, which grass's load-path fallback never
+        // `@use '../../../../theme/styles/variables.scss' as vars;` -- an
+        // explicit `.scss` extension, which the grass load-path fallback never
         // consults; only from_path gives it a real base directory.
-        let dir = std::env::temp_dir().join(format!("tairitsu-scss-use-{}", std::process::id()));
+        let dir = temp_dir("relative-use");
         let theme = dir.join("theme");
         let comp = dir.join("components");
         std::fs::create_dir_all(&theme).unwrap();
@@ -1842,10 +1071,7 @@ mod tests {
         )
         .unwrap();
 
-        let content = std::fs::read_to_string(&main).unwrap();
-        let load_paths = vec![comp.clone(), dir.clone()];
-        let (css, _map) = compile_scss_inner(&content, None, true, &load_paths, Some(&main))
-            .expect("fixture compiles");
+        let css = compile_scss_file(&main, dir.to_str().unwrap()).expect("fixture compiles");
 
         std::fs::remove_dir_all(&dir).ok();
         assert!(css.contains("#131e32"), "got: {css}");
@@ -1853,20 +1079,16 @@ mod tests {
 
     #[test]
     fn test_parent_selector_and_pseudo_classes_survive() {
-        // NOTE: valid SCSS only - the old fail-silent behaviour let this
-        // fixture carry inputs grass rejects (& mid-compound, undefined
-        // variables) and still pass on the pre-compile class map.
-        let scss =
-            ".foo:hover { color: red; } .ctx { &.active { color: blue; } } :not(.baz) { opacity: 1; }";
-        let (css, class_map) = compile_ok(scss, None, false);
+        // Valid SCSS only -- the old fail-silent behaviour let this fixture
+        // carry inputs grass rejects. Every selector must survive verbatim.
+        let css = compile_source(
+            "parent-selectors",
+            ".foo:hover { color: red; } .ctx { &.active { color: blue; } } :not(.baz) { opacity: 1; }",
+        );
 
-        for name in ["foo", "ctx", "active", "baz"] {
-            let hashed = class_map
-                .get(name)
-                .unwrap_or_else(|| panic!("{name} hashed"));
-            assert!(css.contains(&format!(".{hashed}")), "got: {css}");
-        }
-        assert!(css.contains(":hover"), "got: {css}");
+        assert!(css.contains(".foo:hover"), "got: {css}");
+        assert!(css.contains(".ctx.active"), "got: {css}");
+        assert!(css.contains(":not(.baz)"), "got: {css}");
     }
 
     #[test]
