@@ -50,7 +50,7 @@ Tairitsu unifies two worlds that are typically separate:
 - **WIT-native**: No wasm-bindgen. Full Component Model with type-safe interface definitions
 - **Docker-like runtime**: Image → Container → Registry lifecycle for WASM components
 - **VDOM + hooks**: React-like DX with `rsx!` macro, signals, effects, suspense
-- **Compile-time CSS**: `scss!` macro with class hashing (CSS Modules) and source maps
+- **Compile-time CSS**: `scss!` macro over a source file, compiled verbatim
 - **Safe SVG**: `svg!` macro with XSS sanitization at compile time
 - **SSR + streaming**: Server-side rendering with HMR, fast refresh, error overlay
 - **Dual backends**: `WitPlatform` (WIT bindings) and `WebPlatform` (web-sys) side by side

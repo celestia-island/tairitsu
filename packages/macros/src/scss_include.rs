@@ -4,10 +4,10 @@
 //!
 //! Unlike [`scss!`][crate::scss] -- which hands the caller the CSS -- this
 //! macro is the consumer side of a stylesheet: pair it with
-//! `scss! { file: ..., no_hash }` over the same sheet and every
-//! `as_str()` name in the generated enum is a class the compiled CSS
-//! really carries (both macros run the same compiler over the same file
-//! with the same load paths).
+//! `scss! { file: ... }` over the same sheet and every `as_str()` name in
+//! the generated enum is a class the compiled CSS really carries (both
+//! macros run the same compiler over the same file with the same load
+//! paths, and both emit class names verbatim).
 //!
 //! Extraction runs on the COMPILED CSS, not on the SCSS source: nesting is
 //! already resolved, interpolation already expanded, and names that only

@@ -98,67 +98,34 @@ pub fn rsx(input: TokenStream) -> TokenStream {
     TokenStream::from(expanded)
 }
 
-/// SCSS macro for compile-time CSS generation with class name hashing
+/// SCSS macro for compile-time CSS generation
 ///
-/// Compiles SCSS syntax to CSS at compile time using grass compiler,
-/// and generates hashed class names for CSS Modules-style scoping.
+/// Compiles SCSS syntax to CSS at compile time using the grass compiler,
+/// and emits the stylesheet verbatim: class names are never rewritten.
 ///
 /// # Features
 /// - Full SCSS syntax support via grass compiler
-/// - Automatic class name hashing (CSS Modules style). Every `.class`
-///   selector is rewritten to `.class_<hash>` -- EXCEPT a module/member
-///   path after an at-rule keyword: `@include mi.item;`, `@use 'x' as mi;`
-///   keep their names (hashing those made grass fail with `Undefined mixin`).
-///   An at-rule's OTHER arguments are still selectors and are still hashed
-///   (`@extend .hk-a;`, `@supports selector(:has(.hk-a))`), so they follow
-///   the rules they reference.
-/// - Scope-based isolation
-/// - Support for inline content or file paths
-/// - Returns (css, class_map) tuple
+/// - File sources only: `file: "..."`, or a bare `"..."` string literal,
+///   both resolved relative to the crate root
+/// - The compiled CSS is passed through untouched -- CSS Modules-style
+///   class name hashing and `scope:` isolation were removed
+/// - `no_hash` is still accepted as a no-op for existing call sites
+/// - Returns a `(css, class_map)` tuple; `class_map` is always empty and the
+///   shape is kept because callers bind it
 /// - Compilation failure is a compile error at the macro call site (never a
 ///   silent comment in the emitted CSS)
 ///
 /// # Example
 /// ```ignore
-/// // Basic usage - inline SCSS
-/// let (css, class_map) = scss! {
-///     .button {
-///         background: var(--primary);
-///         color: white;
-///         padding: 8px 16px;
-///         border-radius: 4px;
-///
-///         &:hover {
-///             background: var(--primary-dark);
-///         }
-///
-///         &.disabled {
-///             opacity: 0.5;
-///         }
-///     }
-/// };
-///
 /// // From file (relative to crate root)
 /// let (css, class_map) = scss! { file: "styles/main.scss" };
 ///
-/// // A bare string literal ending in ".scss" is also treated as a file
-/// // path (relative to the crate root); other bare literals are inline
-/// // SCSS content.
+/// // A bare string literal is the same file form
 /// let (css, class_map) = scss! { "styles/main.scss" };
 ///
-/// // With scope for isolation
-/// let (css, class_map) = scss! {
-///     .container {
-///         width: 100%;
-///     },
-///     scope: "MyComponent"
-/// };
-///
-/// // File with scope
-/// let (css, class_map) = scss! { file: "styles/button.scss", scope: "Button" };
-///
-/// // Use hashed class names
-/// let button_class = class_map.get("button").unwrap();
+/// // `no_hash` is accepted, but has no effect: the CSS is always verbatim
+/// // and `class_map` is always empty.
+/// let (css, _) = scss! { file: "styles/global.scss", no_hash };
 /// ```
 #[proc_macro]
 pub fn scss(input: TokenStream) -> TokenStream {
@@ -175,9 +142,8 @@ pub fn scss(input: TokenStream) -> TokenStream {
 /// payloads are skipped so file extensions never become variants.
 ///
 /// **Pairing contract**: the enum names classes as written in the sheet.
-/// Pair this macro with `scss! { file: ..., no_hash }` over the SAME file —
-/// a default `scss!` run hashes class names (`.btn` becomes
-/// `.btn_<hash>`), which the enum's literal names would then not match.
+/// Pair this macro with `scss! { file: ... }` over the SAME file — `scss!`
+/// compiles verbatim, so the CSS carries exactly the names the enum lists.
 /// Also available as `tairitsu::include_scss!` via the facade crate.
 ///
 /// # Features
