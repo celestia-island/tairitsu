@@ -162,6 +162,10 @@ interface island-markdown {
     /// mounting a blank card — an ok arm carrying an empty string is never a
     /// stand-in for a failure.
     ///
+    /// The err arm is the whole failure surface: a host that never implements the
+    /// island (the SSR renderer does not) still answers this arm, by name, rather
+    /// than failing the call. A host may not trap here.
+    ///
     /// One parameter on purpose: no options surface in this cut. The sanitising
     /// policy belongs to the island module and is reviewed there, not a knob a
     /// guest can widen across the boundary.
