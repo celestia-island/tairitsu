@@ -50,7 +50,7 @@ graph TD
 
 | Crate | Path | Description |
 |:--|:--|:--|
-| `tairitsu-packager` | `packages/packager` | CLI binary (`tairitsu`): dev server (axum + HMR), build pipeline (WASM optimization, CSS minification, sourcemaps), visual regression, desktop packaging, VTty terminal, debug API, test runner |
+| `tairitsu-packager` | `packages/packager` | CLI binary (`tairitsu`): dev server (axum + HMR), build pipeline (CSS minification; WASM optimization and source maps are not emitted), visual regression, desktop packaging, VTty terminal, debug API, test runner |
 | `shirabe` (external) | — | Browser backbone: CDP engine, HTTP debug API, Chromium resolution/download, MCP browser tools (2026-10-17 consolidation) |
 | `scripts/browser_e2e.py` | `scripts/` | Browser-glue e2e orchestration driving shirabe's HTTP debug API |
 | `browser-glue` | `packages/browser-glue` | TypeScript runtime glue: bridges WIT canonical ABI ↔ DOM APIs. 39+ per-domain internal modules. |
