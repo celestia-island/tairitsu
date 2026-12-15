@@ -142,20 +142,6 @@ impl CssExtractor {
     fn is_css_punctuation(ch: char) -> bool {
         matches!(ch, '{' | '}' | ':' | ';' | ',')
     }
-
-    pub fn extract_from_rust_source(&self, source: &str) -> Result<Vec<String>> {
-        let mut styles = Vec::new();
-
-        let scss_macro_pattern = regex::Regex::new(r#"scss!\s*\(\s*"([^"]+)"\s*\)"#)?;
-
-        for cap in scss_macro_pattern.captures_iter(source) {
-            if let Some(scss_content) = cap.get(1) {
-                styles.push(scss_content.as_str().to_string());
-            }
-        }
-
-        Ok(styles)
-    }
 }
 
 impl Default for CssExtractor {

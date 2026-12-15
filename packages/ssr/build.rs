@@ -492,7 +492,8 @@ fn get_stub_return_value(wit_type: &str) -> String {
     // wasmtime func_wrap expects Result<T, wasmtime::Error>
     // For WIT result<T, E> types, we always return an error
     if wit_type.starts_with("result<") {
-        return "Err(anyhow::anyhow!(\"Browser-only operation not available in SSR\"))".to_string();
+        return "Err(wasmtime::Error::msg(\"Browser-only operation not available in SSR\"))"
+            .to_string();
     }
 
     if wit_type.starts_with("option<") {
