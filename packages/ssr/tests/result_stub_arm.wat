@@ -37,7 +37,7 @@
     (import "env" "memory" (memory 1))
     ;; A `result<string, string>` return does not flatten into the single result
     ;; the canonical ABI allows, so the lowered import takes a return-area
-    ;; pointer as its third argument instead of returning anything.
+    ;; pointer as its third argument instead of returning anything. MUT:result-stub-arm
     (import "env" "render" (func $render (param i32 i32 i32)))
     (func (export "run") (result i32)
       (call $render (i32.const 1024) (i32.const 2) (i32.const 0))
@@ -60,7 +60,7 @@
   (core instance $guest_inst (instantiate $guest (with "env" (instance $env))))
   (alias core export $guest_inst "run" (core func $run_core))
   ;; A lifted export whose result does not fit the flat result limit therefore
-  ;; RETURNS the return-area pointer.
+  ;; RETURNS the return-area pointer. MUT:result-stub-arm
   (func $run (result string) (canon lift (core func $run_core) (memory $memory) (realloc $realloc)))
   (export "run" (func $run))
 )

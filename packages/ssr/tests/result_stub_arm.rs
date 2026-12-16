@@ -14,7 +14,7 @@
 //! `-> result<..>` interface in the composed world), and returns whichever arm
 //! the host wrote into the canonical-ABI return area. `ok` produces a sentinel
 //! string; `err` returns the host's message verbatim. A trapping stub never gets
-//! as far as writing anything.
+//! as far as writing anything. MUT:result-stub-arm
 
 use tairitsu_ssr::linker::register_ssr_imports_direct;
 use tairitsu_ssr::{SsrConfig, SsrHostState};
