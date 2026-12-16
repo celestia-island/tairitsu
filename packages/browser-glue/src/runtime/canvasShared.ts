@@ -10,8 +10,8 @@
  *
  * That multi-interface reach is why the context cannot ride
  * `__elementHandles`: 27 readers `get` that table DIRECTLY (`element.ts:17`,
- * `observers.ts:4`, and 25 in `platformHelpers.ts` — the count `helpers.ts:87`
- * carries) and would answer a `CanvasRenderingContext2D` as if it were an
+ * `observers.ts:4`, and 25 in `platformHelpers.ts` — the count the
+ * `27 readers` comment in `helpers.ts` carries) and would answer a
  * Element (`getBoundingClientRect` -> {0,0,0,0}, contenteditable ops -> a silent
  * no-op). A dedicated table keeps every element lookup honest and still resolves
  * across all three adapters.

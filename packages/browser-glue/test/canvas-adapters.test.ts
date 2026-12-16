@@ -348,6 +348,22 @@ test("a draw context stored as a node or element keeps its own segment number", 
   assert.equal(moduleStoreElement(context as unknown as Element), asElement);
   assert.equal(moduleStoreNode(context2 as unknown as Node), asNode);
 
+  // And the twins carry the guard in their OWN right: driven FIRST on a fresh
+  // context (identity still pointing at the canvas handle), they must not
+  // answer the canvas number or file the context under their table.
+  // MUT:canvas-identity-store-both-ways (twin direction)
+  const { element: element3, context: context3 } = fakeCanvas();
+  const canvasHandle3 = globalThis.__storeElement(element3);
+  const contextHandle3 = canvasGlue.getContext(canvasHandle3, "2d", undefined);
+  const twinElement = moduleStoreElement(context3 as unknown as Element);
+  assert.notEqual(twinElement, contextHandle3, "the twin element store must refuse the canvas number");
+  assert.equal(globalThis.__elementHandles.get(contextHandle3), undefined, "no context under the element table from the twin");
+  const { element: element4, context: context4 } = fakeCanvas();
+  const canvasHandle4 = globalThis.__storeElement(element4);
+  const contextHandle4 = canvasGlue.getContext(canvasHandle4, "2d", undefined);
+  const twinNode = moduleStoreNode(context4 as unknown as Node);
+  assert.notEqual(twinNode, contextHandle4, "the twin node store must refuse the canvas number");
+  assert.equal(globalThis.__nodeHandles.get(contextHandle4), undefined, "no context under the node table from the twin");
   // And the context still resolves through its own table.
   assert.equal(globalThis.__canvasContextHandles.get(contextHandle), context);
 });
