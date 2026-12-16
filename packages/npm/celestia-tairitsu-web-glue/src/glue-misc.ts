@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * misc glue — implements the `tairitsu-browser:misc` WIT import interfaces.
  *
@@ -241,7 +243,7 @@ export type TextDecoderCommonHandle = bigint;
 
 /** Handle table for TextDecoderCommon instances */
 const _textDecoderCommonhandles = new Map<bigint, TextDecoderCommon>();
-let _nextTextDecoderCommon = 1n;
+let _nextTextDecoderCommon = privateTableBase(195);
 
 /** Lookup a TextDecoderCommon by handle, throwing if not found. */
 function lookupTextDecoderCommon(handle: bigint): TextDecoderCommon {
@@ -292,7 +294,7 @@ export type TextDecoderHandle = bigint;
 
 /** Handle table for TextDecoder instances */
 const _textDecoderhandles = new Map<bigint, TextDecoder>();
-let _nextTextDecoder = 1n;
+let _nextTextDecoder = privateTableBase(196);
 
 /** Lookup a TextDecoder by handle, throwing if not found. */
 function lookupTextDecoder(handle: bigint): TextDecoder {
@@ -327,7 +329,7 @@ export type TextEncoderCommonHandle = bigint;
 
 /** Handle table for TextEncoderCommon instances */
 const _textEncoderCommonhandles = new Map<bigint, TextEncoderCommon>();
-let _nextTextEncoderCommon = 1n;
+let _nextTextEncoderCommon = privateTableBase(197);
 
 /** Lookup a TextEncoderCommon by handle, throwing if not found. */
 function lookupTextEncoderCommon(handle: bigint): TextEncoderCommon {
@@ -362,7 +364,7 @@ export type TextEncoderHandle = bigint;
 
 /** Handle table for TextEncoder instances */
 const _textEncoderhandles = new Map<bigint, TextEncoder>();
-let _nextTextEncoder = 1n;
+let _nextTextEncoder = privateTableBase(198);
 
 /** Lookup a TextEncoder by handle, throwing if not found. */
 function lookupTextEncoder(handle: bigint): TextEncoder {

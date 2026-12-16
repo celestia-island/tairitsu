@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * fetch glue — implements the `tairitsu-browser:fetch` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(80);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,71 +253,71 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for abort-signal values */
 const _abortSignalHandles = new Map<bigint, AbortSignal>();
-let _nextAbortSignal = 1n;
+let _nextAbortSignal = privateTableBase(81);
 
 /** Handle table for any values */
 const _anyHandles = new Map<bigint, any>();
-let _nextAny = 1n;
+let _nextAny = privateTableBase(82);
 
 /** Handle table for blob values */
 const _blobHandles = new Map<bigint, Blob>();
-let _nextBlob = 1n;
+let _nextBlob = privateTableBase(83);
 
 /** Handle table for document values */
 const _documentHandles = new Map<bigint, Document>();
-let _nextDocument = 1n;
+let _nextDocument = privateTableBase(84);
 
 /** Handle table for event-handler values */
 const _eventHandlerHandles = new Map<bigint, EventHandler>();
-let _nextEventHandler = 1n;
+let _nextEventHandler = privateTableBase(85);
 
 /** Handle table for headers values */
 const _headersHandles = new Map<bigint, Headers>();
-let _nextHeaders = 1n;
+let _nextHeaders = privateTableBase(86);
 
 /** Handle table for number values */
 const _numberHandles = new Map<bigint, number>();
-let _nextNumber = 1n;
+let _nextNumber = privateTableBase(87);
 
 /** Handle table for readable-stream values */
 const _readableStreamHandles = new Map<bigint, ReadableStream>();
-let _nextReadableStream = 1n;
+let _nextReadableStream = privateTableBase(88);
 
 /** Handle table for readable-stream-byob-request values */
 const _readableStreamByobRequestHandles = new Map<bigint, ReadableStreamBYOBRequest>();
-let _nextReadableStreamByobRequest = 1n;
+let _nextReadableStreamByobRequest = privateTableBase(89);
 
 /** Handle table for readable-stream-pair values */
 const _readableStreamPairHandles = new Map<bigint, [ReadableStream, ReadableStream]>();
-let _nextReadableStreamPair = 1n;
+let _nextReadableStreamPair = privateTableBase(90);
 
 /** Handle table for request values */
 const _requestHandles = new Map<bigint, Request>();
-let _nextRequest = 1n;
+let _nextRequest = privateTableBase(91);
 
 /** Handle table for response values */
 const _responseHandles = new Map<bigint, Response>();
-let _nextResponse = 1n;
+let _nextResponse = privateTableBase(92);
 
 /** Handle table for string values */
 const _stringHandles = new Map<bigint, string>();
-let _nextString = 1n;
+let _nextString = privateTableBase(93);
 
 /** Handle table for string-list values */
 const _stringListHandles = new Map<bigint, string[]>();
-let _nextStringList = 1n;
+let _nextStringList = privateTableBase(94);
 
 /** Handle table for url-search-params values */
 const _urlSearchParamsHandles = new Map<bigint, URLSearchParams>();
-let _nextUrlSearchParams = 1n;
+let _nextUrlSearchParams = privateTableBase(95);
 
 /** Handle table for writable-stream values */
 const _writableStreamHandles = new Map<bigint, WritableStream>();
-let _nextWritableStream = 1n;
+let _nextWritableStream = privateTableBase(96);
 
 /** Handle table for xml-http-request-upload values */
 const _xmlHttpRequestUploadHandles = new Map<bigint, XMLHttpRequestUpload>();
-let _nextXmlHttpRequestUpload = 1n;
+let _nextXmlHttpRequestUpload = privateTableBase(97);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -775,7 +777,7 @@ export type FileHandle = bigint;
 
 /** Handle table for File instances */
 const _fileHandles = new Map<bigint, File>();
-let _nextFile = 1n;
+let _nextFile = privateTableBase(98);
 
 /** Lookup a File by handle, throwing if not found. */
 function lookupFile(handle: bigint): File {
@@ -824,7 +826,7 @@ export type FileListHandle = bigint;
 
 /** Handle table for FileList instances */
 const _fileListhandles = new Map<bigint, FileList>();
-let _nextFileList = 1n;
+let _nextFileList = privateTableBase(99);
 
 /** Lookup a FileList by handle, throwing if not found. */
 function lookupFileList(handle: bigint): FileList {
@@ -871,7 +873,7 @@ export type FileReaderHandle = bigint;
 
 /** Handle table for FileReader instances */
 const _fileReaderhandles = new Map<bigint, FileReader>();
-let _nextFileReader = 1n;
+let _nextFileReader = privateTableBase(100);
 
 /** Lookup a FileReader by handle, throwing if not found. */
 function lookupFileReader(handle: bigint): FileReader {
@@ -1065,7 +1067,7 @@ export type FileReaderSyncHandle = bigint;
 
 /** Handle table for FileReaderSync instances */
 const _fileReaderSynchandles = new Map<bigint, FileReaderSync>();
-let _nextFileReaderSync = 1n;
+let _nextFileReaderSync = privateTableBase(101);
 
 /** Lookup a FileReaderSync by handle, throwing if not found. */
 function lookupFileReaderSync(handle: bigint): FileReaderSync {
@@ -1124,7 +1126,7 @@ export type UrlHandle = bigint;
 
 /** Handle table for URL instances */
 const _urlHandles = new Map<bigint, URL>();
-let _nextURL = 1n;
+let _nextURL = privateTableBase(102);
 
 /** Register a new URL and return its handle. */
 function registerURL(obj: URL): bigint {
@@ -1450,7 +1452,7 @@ export type BodyHandle = bigint;
 
 /** Handle table for Body instances */
 const _bodyHandles = new Map<bigint, Body>();
-let _nextBody = 1n;
+let _nextBody = privateTableBase(103);
 
 /** Lookup a Body by handle, throwing if not found. */
 function lookupBody(handle: bigint): Body {
@@ -2077,7 +2079,7 @@ export type FetchLaterResultHandle = bigint;
 
 /** Handle table for FetchLaterResult instances */
 const _fetchLaterResulthandles = new Map<bigint, FetchLaterResult>();
-let _nextFetchLaterResult = 1n;
+let _nextFetchLaterResult = privateTableBase(104);
 
 /** Lookup a FetchLaterResult by handle, throwing if not found. */
 function lookupFetchLaterResult(handle: bigint): FetchLaterResult {
@@ -2243,7 +2245,7 @@ export type ReadableStreamGenericReaderHandle = bigint;
 
 /** Handle table for ReadableStreamGenericReader instances */
 const _readableStreamGenericReaderhandles = new Map<bigint, ReadableStreamGenericReader>();
-let _nextReadableStreamGenericReader = 1n;
+let _nextReadableStreamGenericReader = privateTableBase(105);
 
 /** Lookup a ReadableStreamGenericReader by handle, throwing if not found. */
 function lookupReadableStreamGenericReader(handle: bigint): ReadableStreamGenericReader {
@@ -2346,7 +2348,7 @@ export type ReadableStreamDefaultReaderHandle = bigint;
 
 /** Handle table for ReadableStreamDefaultReader instances */
 const _readableStreamDefaultReaderhandles = new Map<bigint, ReadableStreamDefaultReader>();
-let _nextReadableStreamDefaultReader = 1n;
+let _nextReadableStreamDefaultReader = privateTableBase(106);
 
 /** Lookup a ReadableStreamDefaultReader by handle, throwing if not found. */
 function lookupReadableStreamDefaultReader(handle: bigint): ReadableStreamDefaultReader {
@@ -2419,7 +2421,7 @@ export type ReadableStreamByobReaderHandle = bigint;
 
 /** Handle table for ReadableStreamBYOBReader instances */
 const _readableStreamByobReaderhandles = new Map<bigint, ReadableStreamBYOBReader>();
-let _nextReadableStreamBYOBReader = 1n;
+let _nextReadableStreamBYOBReader = privateTableBase(107);
 
 /** Lookup a ReadableStreamBYOBReader by handle, throwing if not found. */
 function lookupReadableStreamBYOBReader(handle: bigint): ReadableStreamBYOBReader {
@@ -2492,7 +2494,7 @@ export type ReadableStreamDefaultControllerHandle = bigint;
 
 /** Handle table for ReadableStreamDefaultController instances */
 const _readableStreamDefaultControllerhandles = new Map<bigint, ReadableStreamDefaultController>();
-let _nextReadableStreamDefaultController = 1n;
+let _nextReadableStreamDefaultController = privateTableBase(108);
 
 /** Lookup a ReadableStreamDefaultController by handle, throwing if not found. */
 function lookupReadableStreamDefaultController(handle: bigint): ReadableStreamDefaultController {
@@ -2552,7 +2554,7 @@ export type ReadableByteStreamControllerHandle = bigint;
 
 /** Handle table for ReadableByteStreamController instances */
 const _readableByteStreamControllerhandles = new Map<bigint, ReadableByteStreamController>();
-let _nextReadableByteStreamController = 1n;
+let _nextReadableByteStreamController = privateTableBase(109);
 
 /** Lookup a ReadableByteStreamController by handle, throwing if not found. */
 function lookupReadableByteStreamController(handle: bigint): ReadableByteStreamController {
@@ -2624,7 +2626,7 @@ export type ReadableStreamByobRequestHandle = bigint;
 
 /** Handle table for ReadableStreamBYOBRequest instances */
 const _readableStreamByobRequesthandles = new Map<bigint, ReadableStreamBYOBRequest>();
-let _nextReadableStreamBYOBRequest = 1n;
+let _nextReadableStreamBYOBRequest = privateTableBase(110);
 
 /** Lookup a ReadableStreamBYOBRequest by handle, throwing if not found. */
 function lookupReadableStreamBYOBRequest(handle: bigint): ReadableStreamBYOBRequest {
@@ -2777,7 +2779,7 @@ export type WritableStreamDefaultWriterHandle = bigint;
 
 /** Handle table for WritableStreamDefaultWriter instances */
 const _writableStreamDefaultWriterhandles = new Map<bigint, WritableStreamDefaultWriter>();
-let _nextWritableStreamDefaultWriter = 1n;
+let _nextWritableStreamDefaultWriter = privateTableBase(111);
 
 /** Lookup a WritableStreamDefaultWriter by handle, throwing if not found. */
 function lookupWritableStreamDefaultWriter(handle: bigint): WritableStreamDefaultWriter {
@@ -2980,7 +2982,7 @@ export type WritableStreamDefaultControllerHandle = bigint;
 
 /** Handle table for WritableStreamDefaultController instances */
 const _writableStreamDefaultControllerhandles = new Map<bigint, WritableStreamDefaultController>();
-let _nextWritableStreamDefaultController = 1n;
+let _nextWritableStreamDefaultController = privateTableBase(112);
 
 /** Lookup a WritableStreamDefaultController by handle, throwing if not found. */
 function lookupWritableStreamDefaultController(handle: bigint): WritableStreamDefaultController {
@@ -3026,7 +3028,7 @@ export type TransformStreamHandle = bigint;
 
 /** Handle table for TransformStream instances */
 const _transformStreamhandles = new Map<bigint, TransformStream>();
-let _nextTransformStream = 1n;
+let _nextTransformStream = privateTableBase(113);
 
 /** Lookup a TransformStream by handle, throwing if not found. */
 function lookupTransformStream(handle: bigint): TransformStream {
@@ -3075,7 +3077,7 @@ export type TransformStreamDefaultControllerHandle = bigint;
 
 /** Handle table for TransformStreamDefaultController instances */
 const _transformStreamDefaultControllerhandles = new Map<bigint, TransformStreamDefaultController>();
-let _nextTransformStreamDefaultController = 1n;
+let _nextTransformStreamDefaultController = privateTableBase(114);
 
 /** Lookup a TransformStreamDefaultController by handle, throwing if not found. */
 function lookupTransformStreamDefaultController(handle: bigint): TransformStreamDefaultController {
@@ -3134,7 +3136,7 @@ export type ByteLengthQueuingStrategyHandle = bigint;
 
 /** Handle table for ByteLengthQueuingStrategy instances */
 const _byteLengthQueuingStrategyhandles = new Map<bigint, ByteLengthQueuingStrategy>();
-let _nextByteLengthQueuingStrategy = 1n;
+let _nextByteLengthQueuingStrategy = privateTableBase(115);
 
 /** Lookup a ByteLengthQueuingStrategy by handle, throwing if not found. */
 function lookupByteLengthQueuingStrategy(handle: bigint): ByteLengthQueuingStrategy {
@@ -3180,7 +3182,7 @@ export type CountQueuingStrategyHandle = bigint;
 
 /** Handle table for CountQueuingStrategy instances */
 const _countQueuingStrategyhandles = new Map<bigint, CountQueuingStrategy>();
-let _nextCountQueuingStrategy = 1n;
+let _nextCountQueuingStrategy = privateTableBase(116);
 
 /** Lookup a CountQueuingStrategy by handle, throwing if not found. */
 function lookupCountQueuingStrategy(handle: bigint): CountQueuingStrategy {
@@ -3226,7 +3228,7 @@ export type GenericTransformStreamHandle = bigint;
 
 /** Handle table for GenericTransformStream instances */
 const _genericTransformStreamhandles = new Map<bigint, GenericTransformStream>();
-let _nextGenericTransformStream = 1n;
+let _nextGenericTransformStream = privateTableBase(117);
 
 /** Lookup a GenericTransformStream by handle, throwing if not found. */
 function lookupGenericTransformStream(handle: bigint): GenericTransformStream {
@@ -3275,7 +3277,7 @@ export type XmlHttpRequestEventTargetHandle = bigint;
 
 /** Handle table for XMLHttpRequestEventTarget instances */
 const _xmlHttpRequestEventTargethandles = new Map<bigint, XMLHttpRequestEventTarget>();
-let _nextXMLHttpRequestEventTarget = 1n;
+let _nextXMLHttpRequestEventTarget = privateTableBase(118);
 
 /** Lookup a XMLHttpRequestEventTarget by handle, throwing if not found. */
 function lookupXMLHttpRequestEventTarget(handle: bigint): XMLHttpRequestEventTarget {
@@ -3442,7 +3444,7 @@ export type XmlHttpRequestHandle = bigint;
 
 /** Handle table for XMLHttpRequest instances */
 const _xmlHttpRequesthandles = new Map<bigint, XMLHttpRequest>();
-let _nextXMLHttpRequest = 1n;
+let _nextXMLHttpRequest = privateTableBase(119);
 
 /** Lookup a XMLHttpRequest by handle, throwing if not found. */
 function lookupXMLHttpRequest(handle: bigint): XMLHttpRequest {
@@ -3686,7 +3688,7 @@ export type FormDataHandle = bigint;
 
 /** Handle table for FormData instances */
 const _formDatahandles = new Map<bigint, FormData>();
-let _nextFormData = 1n;
+let _nextFormData = privateTableBase(120);
 
 /** Lookup a FormData by handle, throwing if not found. */
 function lookupFormData(handle: bigint): FormData {
@@ -3765,7 +3767,7 @@ export type ProgressEventHandle = bigint;
 
 /** Handle table for ProgressEvent instances */
 const _progressEventhandles = new Map<bigint, ProgressEvent>();
-let _nextProgressEvent = 1n;
+let _nextProgressEvent = privateTableBase(121);
 
 /** Lookup a ProgressEvent by handle, throwing if not found. */
 function lookupProgressEvent(handle: bigint): ProgressEvent {

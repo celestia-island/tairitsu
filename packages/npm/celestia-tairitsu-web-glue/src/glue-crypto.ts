@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * crypto glue — implements the `tairitsu-browser:crypto` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(47);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,15 +253,15 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for any values */
 const _anyHandles = new Map<bigint, any>();
-let _nextAny = 1n;
+let _nextAny = privateTableBase(48);
 
 /** Handle table for string-list values */
 const _stringListHandles = new Map<bigint, string[]>();
-let _nextStringList = 1n;
+let _nextStringList = privateTableBase(49);
 
 /** Handle table for uint8-array values */
 const _uint8ArrayHandles = new Map<bigint, Uint8Array>();
-let _nextUint8Array = 1n;
+let _nextUint8Array = privateTableBase(50);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -367,7 +369,7 @@ export type CryptoKeyHandle = bigint;
 
 /** Handle table for CryptoKey instances */
 const _cryptoKeyhandles = new Map<bigint, CryptoKey>();
-let _nextCryptoKey = 1n;
+let _nextCryptoKey = privateTableBase(51);
 
 /** Lookup a CryptoKey by handle, throwing if not found. */
 function lookupCryptoKey(handle: bigint): CryptoKey {
@@ -432,7 +434,7 @@ export type SubtleCryptoHandle = bigint;
 
 /** Handle table for SubtleCrypto instances */
 const _subtleCryptohandles = new Map<bigint, SubtleCrypto>();
-let _nextSubtleCrypto = 1n;
+let _nextSubtleCrypto = privateTableBase(52);
 
 /** Lookup a SubtleCrypto by handle, throwing if not found. */
 function lookupSubtleCrypto(handle: bigint): SubtleCrypto {

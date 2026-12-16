@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * websockets glue — implements the `tairitsu-browser:websockets` WIT import interfaces.
  *
@@ -241,7 +243,7 @@ export type WsHandle = bigint;
 
 /** Handle table for WebSocket instances */
 const _wsHandles = new Map<bigint, WebSocket>();
-let _nextWs = 1n;
+let _nextWs = privateTableBase(381);
 
 /** Lookup a WebSocket by handle, throwing if not found. */
 function lookupWs(handle: bigint): WebSocket {

@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * permissions glue — implements the `tairitsu-browser:permissions` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(230);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,7 +253,7 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for promise-permission-status values */
 const _promisePermissionStatusHandles = new Map<bigint, Promise<PermissionStatus>>();
-let _nextPromisePermissionStatus = 1n;
+let _nextPromisePermissionStatus = privateTableBase(231);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -283,7 +285,7 @@ export type PermissionsHandle = bigint;
 
 /** Handle table for Permissions instances */
 const _permissionsHandles = new Map<bigint, Permissions>();
-let _nextPermissions = 1n;
+let _nextPermissions = privateTableBase(232);
 
 /** Lookup a Permissions by handle, throwing if not found. */
 function lookupPermissions(handle: bigint): Permissions {
@@ -348,7 +350,7 @@ export type PermissionStatusHandle = bigint;
 
 /** Handle table for PermissionStatus instances */
 const _permissionStatushandles = new Map<bigint, PermissionStatus>();
-let _nextPermissionStatus = 1n;
+let _nextPermissionStatus = privateTableBase(233);
 
 /** Lookup a PermissionStatus by handle, throwing if not found. */
 function lookupPermissionStatus(handle: bigint): PermissionStatus {

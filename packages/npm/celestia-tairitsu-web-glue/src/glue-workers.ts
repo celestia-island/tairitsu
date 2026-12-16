@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * workers glue — implements the `tairitsu-browser:workers` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(382);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,19 +253,19 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for message-event-source values */
 const _messageEventSourcehandles = new Map<bigint, EventTarget>();
-let _nextMessageEventSource = 1n;
+let _nextMessageEventSource = privateTableBase(383);
 
 /** Handle table for message-port values */
 const _messagePortHandles = new Map<bigint, MessagePort>();
-let _nextMessagePort = 1n;
+let _nextMessagePort = privateTableBase(384);
 
 /** Handle table for response values */
 const _responseHandles = new Map<bigint, Response>();
-let _nextResponse = 1n;
+let _nextResponse = privateTableBase(385);
 
 /** Handle table for service-worker values */
 const _serviceWorkerhandles = new Map<bigint, ServiceWorker>();
-let _nextServiceWorker = 1n;
+let _nextServiceWorker = privateTableBase(386);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -401,7 +403,7 @@ export type ServiceWorkerContainerHandle = bigint;
 
 /** Handle table for ServiceWorkerContainer instances */
 const _serviceWorkerContainerhandles = new Map<bigint, ServiceWorkerContainer>();
-let _nextServiceWorkerContainer = 1n;
+let _nextServiceWorkerContainer = privateTableBase(387);
 
 /** Lookup a ServiceWorkerContainer by handle, throwing if not found. */
 function lookupServiceWorkerContainer(handle: bigint): ServiceWorkerContainer {
@@ -610,7 +612,7 @@ export type NavigationPreloadManagerHandle = bigint;
 
 /** Handle table for NavigationPreloadManager instances */
 const _navigationPreloadManagerhandles = new Map<bigint, NavigationPreloadManager>();
-let _nextNavigationPreloadManager = 1n;
+let _nextNavigationPreloadManager = privateTableBase(388);
 
 /** Lookup a NavigationPreloadManager by handle, throwing if not found. */
 function lookupNavigationPreloadManager(handle: bigint): NavigationPreloadManager {
@@ -789,7 +791,7 @@ export type ClientHandle = bigint;
 
 /** Handle table for Client instances */
 const _clientHandles = new Map<bigint, Client>();
-let _nextClient = 1n;
+let _nextClient = privateTableBase(389);
 
 /** Lookup a Client by handle, throwing if not found. */
 function lookupClient(handle: bigint): Client {
@@ -856,7 +858,7 @@ export type WindowClientHandle = bigint;
 
 /** Handle table for WindowClient instances */
 const _windowClienthandles = new Map<bigint, WindowClient>();
-let _nextWindowClient = 1n;
+let _nextWindowClient = privateTableBase(390);
 
 /** Lookup a WindowClient by handle, throwing if not found. */
 function lookupWindowClient(handle: bigint): WindowClient {
@@ -923,7 +925,7 @@ export type ClientsHandle = bigint;
 
 /** Handle table for Clients instances */
 const _clientsHandles = new Map<bigint, Clients>();
-let _nextClients = 1n;
+let _nextClients = privateTableBase(391);
 
 /** Lookup a Clients by handle, throwing if not found. */
 function lookupClients(handle: bigint): Clients {
@@ -974,7 +976,7 @@ export type ExtendableEventHandle = bigint;
 
 /** Handle table for ExtendableEvent instances */
 const _extendableEventhandles = new Map<bigint, ExtendableEvent>();
-let _nextExtendableEvent = 1n;
+let _nextExtendableEvent = privateTableBase(392);
 
 /** Lookup a ExtendableEvent by handle, throwing if not found. */
 function lookupExtendableEvent(handle: bigint): ExtendableEvent {
@@ -1009,7 +1011,7 @@ export type InstallEventHandle = bigint;
 
 /** Handle table for InstallEvent instances */
 const _installEventhandles = new Map<bigint, InstallEvent>();
-let _nextInstallEvent = 1n;
+let _nextInstallEvent = privateTableBase(393);
 
 /** Lookup a InstallEvent by handle, throwing if not found. */
 function lookupInstallEvent(handle: bigint): InstallEvent {
@@ -1044,7 +1046,7 @@ export type FetchEventHandle = bigint;
 
 /** Handle table for FetchEvent instances */
 const _fetchEventhandles = new Map<bigint, FetchEvent>();
-let _nextFetchEvent = 1n;
+let _nextFetchEvent = privateTableBase(394);
 
 /** Lookup a FetchEvent by handle, throwing if not found. */
 function lookupFetchEvent(handle: bigint): FetchEvent {
@@ -1127,7 +1129,7 @@ export type ExtendableMessageEventHandle = bigint;
 
 /** Handle table for ExtendableMessageEvent instances */
 const _extendableMessageEventhandles = new Map<bigint, ExtendableMessageEvent>();
-let _nextExtendableMessageEvent = 1n;
+let _nextExtendableMessageEvent = privateTableBase(395);
 
 /** Lookup a ExtendableMessageEvent by handle, throwing if not found. */
 function lookupExtendableMessageEvent(handle: bigint): ExtendableMessageEvent {
@@ -1205,7 +1207,7 @@ export type CacheHandle = bigint;
 
 /** Handle table for Cache instances */
 const _cacheHandles = new Map<bigint, Cache>();
-let _nextCache = 1n;
+let _nextCache = privateTableBase(396);
 
 /** Lookup a Cache by handle, throwing if not found. */
 function lookupCache(handle: bigint): Cache {
@@ -1460,7 +1462,7 @@ export type CacheStorageHandle = bigint;
 
 /** Handle table for CacheStorage instances */
 const _cacheStoragehandles = new Map<bigint, CacheStorage>();
-let _nextCacheStorage = 1n;
+let _nextCacheStorage = privateTableBase(397);
 
 /** Lookup a CacheStorage by handle, throwing if not found. */
 function lookupCacheStorage(handle: bigint): CacheStorage {
