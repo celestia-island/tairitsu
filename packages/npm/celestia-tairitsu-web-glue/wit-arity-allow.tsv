@@ -12,7 +12,7 @@
 # this package implements (exec-command, request-fullscreen), and the other way round.
 #
 # Why each row is here. All three predate the gate and are not edited by the PR that added
-# this file; the follow-up issue named there fixes the adapters, and each fix retires its row.
+# this file; follow-up issue #260 fixes the adapters, and each fix retires its row.
 #
 # - document.create-element: the WIT declares `(local-name, options)` and the adapter takes
 #   `(localName)`. The trailing `options` is the LAST declared parameter, so the guest cannot

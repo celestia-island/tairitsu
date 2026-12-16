@@ -242,6 +242,70 @@ def test_mirror_interface_declared_by_two_glue_files_is_red(tree: Path) -> None:
     ), output(completed)
 
 
+def test_mirror_export_that_is_not_a_function_names_the_mirror(tree: Path) -> None:
+    # An op whose table entry is not a function has no arity to compare, and the finding
+    # must name the MIRROR's table: the first revision printed the runtime's noun for
+    # both arms (review S2-1 on #261).
+    # MUT: mirror-not-a-function-noun -- hardcoding the runtime's noun in the finding
+    # turns this red
+    patch(
+        mirror_file(tree, "src/glue-dom.ts"),
+        "  getBody() {\n    return globalThis.__storeElement(document.body);\n  },",
+        "  getBody: 42,",
+    )
+    completed = run_gate(tree, "--check", "--mirror")
+    assert completed.returncode == 1, output(completed)
+    assert re.search(
+        r"document\.get-body: the mirror table's 'getBody' is not a function, so it has no "
+        r"arity — an op that cannot be called is not an implementation",
+        output(completed),
+    ), output(completed)
+    assert "the runtime table's" not in output(completed), output(completed)
+
+
+def test_mirror_key_that_is_not_a_glue_specifier_is_red(tree: Path) -> None:
+    # The mirror has no registry reader validating its keys, so the one way an interface
+    # can leave the comparison without moving the compared count is a key spelled wrong
+    # (a missing `@`, a wrong scope): none of its ops is ever looked up and the pin holds
+    # at 324 because they were never counted. The gate must name the key, and this is the
+    # only finding that sees the shape — the control asserts the count pin stayed silent.
+    # MUT: mirror-table-key-finding-dropped -- deleting the `table-key` finding (or
+    # skipping the key silently) leaves this red-free
+    patch(
+        mirror_file(tree, "src/glue-events.ts"),
+        '  "@tairitsu-glue/event": event_exports,',
+        '  "@tairitsu-glue/event": event_exports,\n  "tairitsu-glue/event": event_exports,',
+    )
+    completed = run_gate(tree, "--check", "--mirror")
+    assert completed.returncode == 1, output(completed)
+    assert re.search(
+        r"table-key: tairitsu-glue/event \(published by the mirror's glue-events\.ts but not a "
+        r"@tairitsu-glue/<interface> specifier, so none of its ops can be compared with the "
+        r"world\)",
+        output(completed),
+    ), output(completed)
+    assert "expected 324" not in output(completed), output(completed)
+
+
+def test_list_mirror_prints_the_mirror_allowance_relations(tree: Path) -> None:
+    # `--list --mirror` is how a reviewer diffs a run, so its allowance column must come
+    # from the MIRROR's list: with the runtime's list read instead, the two rows for ops only
+    # the mirror implements (exec-command, request-fullscreen) print `mismatch` and the
+    # command still exits 0 (review S3-1 on #261).
+    # MUT: mirror-list-reads-runtime-allowances -- reading ARITY_ALLOW in the mirror branch
+    # of list_pairs turns this red
+    completed = run_gate(tree, "--list", "--mirror")
+    assert completed.returncode == 0, output(completed)
+    rows = [line.split("\t") for line in completed.stdout.splitlines() if "\t" in line]
+    assert all(len(row) == 5 for row in rows), output(completed)
+    allowed = {f"{row[0]}.{row[1]}": row[4] for row in rows if row[4].startswith("allow-")}
+    assert allowed == {
+        "document.create-element": "allow-impl-lt-wit",
+        "document.exec-command": "allow-impl-lt-wit",
+        "element.request-fullscreen": "allow-impl-lt-wit",
+    }, output(completed)
+    assert not [row for row in rows if row[4] == "mismatch"], output(completed)
+
 def test_mirror_arm_fails_closed_when_the_mirror_is_missing(tree: Path) -> None:
     # A mirror the gate cannot import is not a mirror with zero disagreements. With the
     # source directory gone, `--check --mirror` must refuse (rc 1) and say why, rather

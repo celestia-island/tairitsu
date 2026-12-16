@@ -496,9 +496,10 @@ wit-ops-check:
 # 2, written 3) returned `ok` while detaching nothing.
 #
 # The implementation side is MEASURED, never parsed: the gate imports the runtime modules
-# under node --experimental-strip-types and reads Function.length off the real INTERFACES
-# table. Only the WIT is parsed, and it is small. Parameters that differ are recorded, one
-# direction per line, in packages/browser-glue/wit-arity-allow.tsv.
+# (and, with --mirror, the npm mirror's glue modules) under node --experimental-strip-types
+# and reads Function.length off the real INTERFACES tables. Only the WIT is parsed, and it
+# is small. Parameters that differ are recorded, one direction per line, in
+# packages/browser-glue/wit-arity-allow.tsv (the mirror keeps its own list beside its src/).
 wit-arity-check:
     {{python}} scripts/check_wit_arity.py --check --mirror
     {{python}} scripts/check_wit_arity_inventory.py --check

@@ -829,10 +829,8 @@ class Finding:
         if self.kind == "duplicate-table-key":
             return f"{self.key}: {self.detail}"
         if self.kind == "impl-not-a-function":
-            return (
-                f"{self.key}: the runtime table's {self.detail!r} is not a function, so it has "
-                "no arity — an op that cannot be called is not an implementation"
-            )
+            # The noun (runtime / mirror) is chosen where the finding is raised, by the arm.
+            return f"{self.key}: {self.detail}"
         if self.kind == "wit-unparseable":
             return self.detail
         if self.kind == "table-mismatch":
@@ -1021,7 +1019,14 @@ def compare_arm(
                 continue
             length = exports[export_name]
             if length is None:
-                results.append(Finding("impl-not-a-function", key, export_name))
+                results.append(
+                    Finding(
+                        "impl-not-a-function",
+                        key,
+                        f"the {arm.label} table's {export_name!r} is not a function, so it has "
+                        "no arity — an op that cannot be called is not an implementation",
+                    )
+                )
                 continue
             implemented.add(key)
             compared += 1
