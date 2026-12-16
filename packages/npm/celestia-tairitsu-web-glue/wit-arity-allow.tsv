@@ -1,0 +1,28 @@
+# Adapters in this package whose parameter count differs from the WIT they implement, on
+# purpose or on record. Same format, same direction rule and same ratchet as
+# packages/browser-glue/wit-arity-allow.tsv (the runtime's list): one row per
+# <kebab-interface>.<kebab-op>, TAB relation, TAB reason. 'impl-lt-wit' means the adapter
+# takes FEWER parameters than the WIT declares, 'impl-gt-wit' more; a difference recorded in
+# the OTHER direction is still a finding. A row is STALE — and the gate red — once its counts
+# agree, its op is unimplemented or undeclared, or its interface leaves the table, so this
+# list can only shrink.
+#
+# Read by `scripts/check_wit_arity.py --check --mirror`, the arm `just wit-arity-check` runs.
+# The runtime's list cannot be shared: its stale arm would reject every row for an op only
+# this package implements (exec-command, request-fullscreen), and the other way round.
+#
+# Why each row is here. All three predate the gate and are not edited by the PR that added
+# this file; the follow-up issue named there fixes the adapters, and each fix retires its row.
+#
+# - document.create-element: the WIT declares `(local-name, options)` and the adapter takes
+#   `(localName)`. The trailing `options` is the LAST declared parameter, so the guest cannot
+#   observe its absence. Same shape as the runtime's row for the same op.
+# - element.request-fullscreen: the WIT declares `(self, options)` and the adapter takes
+#   `(self)`; the trailing `options` is the last declared parameter and is never read.
+# - document.exec-command: RECORDS AN EXISTING DEFECT, not a design. The WIT declares
+#   `(command-id, show-ui, value)` and the adapter is written `(commandId, value)`, so jco's
+#   second positional (`show-ui`) binds to the adapter's `value` and the guest's `value` is
+#   dropped. Fixing the adapter's binding makes the counts agree, which retires this row.
+document.create-element	impl-lt-wit	the WIT's trailing `options` is the last declared parameter and is never read; the adapter omits it, which the guest cannot observe (same shape as the runtime's row for this op)
+element.request-fullscreen	impl-lt-wit	the WIT's trailing `options` is the last declared parameter and is never read; the adapter omits it and returns 0 (no promise handle), which the guest cannot observe
+document.exec-command	impl-lt-wit	RECORDS AN EXISTING DEFECT, not designed: the adapter takes (command-id, value) for a (command-id, show-ui, value) declaration, so its `value` binds jco's `show-ui` and the guest's `value` is dropped; fixing the adapter retires this row
