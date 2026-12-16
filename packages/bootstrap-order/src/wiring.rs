@@ -58,12 +58,12 @@ pub const JUST_BIN_ENV: &str = "JUST_BIN";
 ///   JSON dump format", #1633). `--dump-format json` itself exists since
 ///   0.10.4, but the earlier schema was not stable, so the parser below relies
 ///   on the 1.15.0 shape.
-/// * **1.53.0** — this repository's justfile does not PARSE on anything older:
-///   it sets `lists` (`set lists` landed in 1.53.0) and imports with
-///   `import? "./.just/celestia-devtools.just"` (`import?` is newer than the
-///   1.15.0 grammar). A 1.15.0 binary fails with `error: Unknown start of
-///   token: import?` before the gate can say anything useful about versions, so
-///   the floor is raised to the point where `--dump` actually succeeds.
+/// * **1.53.0** — this repository's justfile does not PARSE on anything older.
+///   It imports with `import? "./.just/celestia-devtools.just"` (optional
+///   imports landed in 1.21.0) and sets `lists` (`set lists` landed in
+///   1.53.0). A 1.15.0 binary fails with `error: Unknown start of token:
+///   import?` before the gate can say anything useful about versions, so the
+///   floor is raised to the point where `--dump` actually succeeds.
 pub const MIN_JUST_VERSION: (u64, u64, u64) = (1, 53, 0);
 
 /// How a body line fragment is represented in the dump: literal text, or an
@@ -335,7 +335,7 @@ pub(crate) fn version_problem(version: (u64, u64, u64)) -> Option<String> {
         return None;
     }
     Some(format!(
-        "just {}.{}.{} is older than the minimum {}.{}.{} - the dump format needs 1.15.0 (stabilized there) and THIS justfile needs 1.53.0 (`set lists`, `import?`); older just fails to parse the justfile before any version advice could be printed. Install just >= {}.{}.{}",
+        "just {}.{}.{} is older than the minimum {}.{}.{} - the dump format needs 1.15.0 (stabilized there), optional `import?` needs 1.21.0 and this justfile uses `set lists` (1.53.0), so older just fails to parse the justfile before any version advice could be printed. Install just >= {}.{}.{}",
         version.0, version.1, version.2, MIN_JUST_VERSION.0, MIN_JUST_VERSION.1, MIN_JUST_VERSION.2
         , MIN_JUST_VERSION.0, MIN_JUST_VERSION.1, MIN_JUST_VERSION.2
     ))
