@@ -8,6 +8,12 @@ pub fn init_project(name: &str) -> crate::Result<()> {
     init_project_at(Path::new("."), name)
 }
 
+/// The generated `src/lib.rs`, kept as a checked-in template resource instead
+/// of an inline string: the tests compile and drive these exact bytes
+/// (`include!` in `tests` below), so the scaffold cannot drift from the crates
+/// it targets without a compile error.
+const SCAFFOLD_LIB: &str = include_str!("../../res/scaffold/lib.rs");
+
 /// Scaffold `<dir>/<name>/` with its manifest, `src/lib.rs` and `.gitignore`.
 pub fn init_project_at(dir: &Path, name: &str) -> crate::Result<()> {
     let t = crate::i18n::translations();
@@ -39,6 +45,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 tairitsu-web = {{ version = "{line}", features = ["wit-bindings"] }}
 tairitsu-macros = "{line}"
+tairitsu-hooks = "{line}"
 tairitsu-vdom = "{line}"
 
 [package.metadata.tairitsu]
@@ -63,86 +70,11 @@ panic = "abort"
     std::fs::write(root.join("Cargo.toml"), cargo_toml)?;
 
     pb.set_message(t.cli.init_writing_lib.as_str());
-    // The bootstrap below follows the order the bootstrap-order gate owns
-    // (`packages/bootstrap-order/src/gate.rs`, `STEPS`), and
-    // `the_scaffold_bootstraps_in_the_documented_order` measures this text
-    // with that gate.
-    let lib_rs = r#"use tairitsu_macros::rsx;
-use tairitsu_vdom::{runtime, Signal, VNode, VText};
-use tairitsu_web::{init_runtime, WitPlatform};
-
-fn App() -> VNode {
-    let count = Signal::new(0);
-
-    let count_display = count.clone();
-    let increment = count.clone();
-    let decrement = count.clone();
-
-    rsx! {
-        div {
-            style: "font-family: sans-serif; max-width: 600px; margin: 4rem auto; text-align: center",
-            h1 { "Hello, Tairitsu!" }
-            p { "A full-stack framework powered by the WASM Component Model." }
-            div {
-                style: "margin-top: 2rem",
-                button {
-                    style: "font-size: 1.2rem; padding: 0.5rem 1rem; margin: 0 0.5rem; cursor: pointer",
-                    onclick: move |_| {
-                        let c = decrement.get();
-                        decrement.set(c - 1);
-                    },
-                    "-"
-                }
-                span {
-                    style: "font-size: 1.5rem; margin: 0 1rem",
-                    ..txt(&count_display.get().to_string())
-                }
-                button {
-                    style: "font-size: 1.2rem; padding: 0.5rem 1rem; margin: 0 0.5rem; cursor: pointer",
-                    onclick: move |_| {
-                        let c = increment.get();
-                        increment.set(c + 1);
-                    },
-                    "+"
-                }
-            }
-        }
-    }
-}
-
-fn txt(text: &str) -> Vec<VNode> {
-    vec![VNode::Text(VText::new(text))]
-}
-
-#[export_name = "tairitsu_component_bootstrap"]
-pub extern "C" fn bootstrap() {
-    // 1. Register the app's component BEFORE anything renders. Rendered first
-    //    instead, the frame's signals belong to a throwaway component and
-    //    every later `set` marks a component nothing renders: the update
-    //    disappears, with no error.
-    let component_id = runtime::use_component(App);
-
-    // 2. Render the first frame inside that component, so its signals land in
-    //    the app's slot space.
-    let vnode = runtime::with_component(component_id, App);
-
-    // 3. Mount it and wire the runtime. `mount_vnode_to_app` returns the
-    //    rendered root element, and diff patches are relative to it: pass
-    //    the SAME root to `init_runtime`, otherwise top-level patch indexes
-    //    resolve against the mount parent and every update after the first
-    //    is silently dropped.
-    let platform = WitPlatform::new().expect("Failed to create WitPlatform");
-    let root = platform
-        .mount_vnode_to_app(vnode.clone())
-        .expect("Failed to mount");
-    init_runtime(root);
-
-    // 4. Store the vnode that is on screen as the baseline the first update
-    //    is diffed against.
-    runtime::store_initial_vnode(component_id, vnode);
-}
-"#;
-    std::fs::write(root.join("src").join("lib.rs"), lib_rs)?;
+    // The template's bootstrap follows the order the bootstrap-order gate owns
+    // (`packages/bootstrap-order/src/gate.rs`, `STEPS`);
+    // `the_scaffold_bootstraps_in_the_documented_order` measures its
+    // `bootstrap()` body with that gate.
+    std::fs::write(root.join("src").join("lib.rs"), SCAFFOLD_LIB)?;
 
     let gitignore = "/target
 /dist
@@ -174,10 +106,17 @@ fn published_line() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::BTreeSet;
+    use std::rc::Rc;
+
+    use tairitsu_bootstrap_order::{fn_definitions, gate::STEPS, order_of, render_sequence};
 
     use super::*;
-    use tairitsu_bootstrap_order::{gate::STEPS, order_of, render_sequence};
+
+    // The scaffolded `src/lib.rs`, compiled into this test binary: the exact
+    // bytes `init_project_at` writes are the code these tests drive.
+    include!("../../res/scaffold/lib.rs");
 
     /// A freshly scaffolded project: the generated `src/lib.rs` and its parsed
     /// manifest (the temp dir is returned so it outlives the read).
@@ -190,30 +129,100 @@ mod tests {
         (dir, lib, manifest)
     }
 
+    /// The `bootstrap()` body: the gate's `boot_app` rule measures the body of
+    /// the one definition (`packages/bootstrap-order/src/gate.rs` takes
+    /// `fn_definitions(&source, BOOT_FN).first().body`), never the whole file.
+    fn bootstrap_body(source: &str) -> String {
+        fn_definitions(source, "bootstrap")
+            .expect("the bootstrap entry is readable")
+            .first()
+            .and_then(|definition| definition.body)
+            .expect("the template defines fn bootstrap() with a body")
+            .text(source)
+            .to_string()
+    }
+
+    /// The text nodes of a vnode tree, in order.
+    fn texts(vnode: &tairitsu_vdom::VNode) -> Vec<String> {
+        match vnode {
+            tairitsu_vdom::VNode::Text(text) => vec![text.text.clone()],
+            tairitsu_vdom::VNode::Element(element) => {
+                element.children.iter().flat_map(texts).collect()
+            }
+            tairitsu_vdom::VNode::Fragment(children) => children.iter().flat_map(texts).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Every text an update wrote, including texts nested under `UpdateChild`
+    /// (a patch batch addresses the root and nests the child-level edits).
+    fn updated_texts(patches: &[tairitsu_vdom::Patch]) -> Vec<String> {
+        let mut texts = Vec::new();
+        for patch in patches {
+            match patch {
+                tairitsu_vdom::Patch::UpdateText { text } => texts.push(text.clone()),
+                tairitsu_vdom::Patch::UpdateChild { patches, .. } => {
+                    texts.extend(updated_texts(patches));
+                }
+                _ => {}
+            }
+        }
+        texts
+    }
+
+    /// A click handler as the vdom stores it.
+    type ClickHandler = Rc<RefCell<dyn FnMut(Box<dyn tairitsu_vdom::EventData>)>>;
+
+    /// The click handler of the first element whose text is `label`.
+    fn click_handler(vnode: &tairitsu_vdom::VNode, label: &str) -> Option<ClickHandler> {
+        match vnode {
+            tairitsu_vdom::VNode::Element(element) => {
+                if texts(vnode).iter().any(|text| text == label) {
+                    if let Some(handler) = element.event_handlers.get("click") {
+                        return Some(Rc::clone(handler));
+                    }
+                }
+                element
+                    .children
+                    .iter()
+                    .find_map(|child| click_handler(child, label))
+            }
+            tairitsu_vdom::VNode::Fragment(children) => children
+                .iter()
+                .find_map(|child| click_handler(child, label)),
+            _ => None,
+        }
+    }
+
     /// The generated bootstrap runs the four documented steps, once each, in
-    /// the order `packages/bootstrap-order` owns.
+    /// the order `packages/bootstrap-order` owns: measured over the
+    /// `bootstrap()` body, so a step moved out of the entry does not count.
     ///
     /// MUT:scaffold-order-documented — the measurement is the gate's own
-    /// `order_of`: a template reverted to the pre-#217 shape (render, then
-    /// mount; none of the four steps) measures `(none)`, and a template with
-    /// two steps swapped measures a different sequence. Either reds this.
+    /// `order_of` over the entry body: a template reverted to the pre-#217
+    /// shape (render, then mount; none of the four steps) measures `(none)`, a
+    /// template with two steps swapped measures a different sequence, and the
+    /// four steps moved into a helper `bootstrap()` never calls measure
+    /// `(none)`. Any of them reds this.
     #[test]
     fn the_scaffold_bootstraps_in_the_documented_order() {
         let (_dir, lib, _) = scaffold();
-        let (order, duplicates) = order_of(&lib).unwrap();
+        let body = bootstrap_body(&lib);
+        let (order, duplicates) = order_of(&body).unwrap();
         assert!(duplicates.is_empty(), "a step ran twice: {duplicates:?}");
-        assert_eq!(render_sequence(&order), render_sequence(&STEPS), "{lib}");
+        assert_eq!(render_sequence(&order), render_sequence(&STEPS), "{body}");
     }
 
-    /// The control for the test above: the same measurement refuses both the
-    /// pre-#217 bootstrap and an all-four-steps-but-tail-swapped bootstrap, so
-    /// the equality there discriminates the order and not the presence of the
-    /// step names.
+    /// The control for the test above: the same measurement refuses the
+    /// pre-#217 bootstrap, an all-four-steps-but-tail-swapped bootstrap, and
+    /// the four steps moved out of `bootstrap()` into a helper it never calls.
+    /// So the equality there discriminates the order inside the entry body,
+    /// not the presence of the step names somewhere in the file.
     ///
     /// MUT:scaffold-order-negative-control — a fixture rebuilt in the
-    /// documented order, or a measurement that returned one sequence for both
-    /// shapes, reds the `(none)` equality or the `assert_ne!`; a presence-only
-    /// check would keep the positive test green on the tail-swapped shape.
+    /// documented order, a measurement over the whole file instead of the
+    /// entry body (the moved-out shape then reads `STEPS`), or one sequence
+    /// for two shapes, reds the `(none)` equality or the `assert_ne!` here.
     #[test]
     fn the_broken_bootstrap_shapes_measure_as_a_different_order() {
         // The scaffold as it shipped before #235: render first, mount after.
@@ -225,17 +234,74 @@ mod tests {
                 let _root = platform.mount_vnode_to_app(app).expect("Failed to mount");
             }
         "#;
-        let (order, _) = order_of(pre_217).unwrap();
+        let (order, _) = order_of(&bootstrap_body(pre_217)).unwrap();
         assert_eq!(render_sequence(&order), "(none)");
 
         // Every step present, the two tail steps exchanged.
         let tail_swapped = format!(
-            "fn f() {{ runtime::{}(a); runtime::{}(a, b); mount(c); {}(d); runtime::{}(a, e); }}",
+            "fn bootstrap() {{ runtime::{}(a); runtime::{}(a, b); mount(c); {}(d); runtime::{}(a, e); }}",
             STEPS[0], STEPS[1], STEPS[3], STEPS[2]
         );
-        let (order, _) = order_of(&tail_swapped).unwrap();
+        let (order, _) = order_of(&bootstrap_body(&tail_swapped)).unwrap();
         assert_eq!(order.len(), STEPS.len(), "{tail_swapped}");
         assert_ne!(order, STEPS, "{tail_swapped}");
+
+        // All four steps present, in a helper `bootstrap()` never calls.
+        let moved_out = format!(
+            "fn bootstrap() {{ let platform = WitPlatform::new(); }}\nfn helper() {{ runtime::{}(a); runtime::{}(a, b); {}(d); runtime::{}(a, e); }}",
+            STEPS[0], STEPS[1], STEPS[2], STEPS[3]
+        );
+        let (order, _) = order_of(&bootstrap_body(&moved_out)).unwrap();
+        assert_eq!(render_sequence(&order), "(none)");
+    }
+
+    /// The generated counter moves: the first frame's signal lives in the app
+    /// component's hook slot and is handed back on the re-render, so the
+    /// click's `set` marks the app dirty and lands the new text as a patch.
+    ///
+    /// MUT:scaffold-use-signal-hook-slot — reverting the template's
+    /// `use_signal(|| 0i32)` to a plain `Signal::new(0)` rebuilds the signal at
+    /// 0 on the re-render: the diff against the stored "0" is empty (no
+    /// `UpdateText` patch, stored vnode still "0"), and the patch assertion
+    /// reds.
+    #[test]
+    fn the_scaffold_counter_moves_after_a_click() {
+        let component = tairitsu_vdom::runtime::use_component(App);
+        let first = tairitsu_vdom::runtime::with_component(component, App);
+        assert!(
+            texts(&first).contains(&"0".to_string()),
+            "the first frame shows the initial count: {first:?}"
+        );
+        tairitsu_vdom::runtime::store_initial_vnode(component, first.clone());
+
+        let batches: Rc<RefCell<Vec<Vec<tairitsu_vdom::Patch>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&batches);
+        tairitsu_vdom::runtime::set_apply_patches_callback(move |_, patches| {
+            sink.borrow_mut().push(patches)
+        });
+
+        let click = click_handler(&first, "+").expect("the first frame has the + click handler");
+        let event = tairitsu_vdom::MouseEvent::default();
+        click.borrow_mut()(Box::new(event));
+        tairitsu_vdom::runtime::flush_render();
+
+        let text_patches: Vec<String> = batches
+            .borrow()
+            .iter()
+            .flat_map(|patches| updated_texts(patches))
+            .collect();
+        assert_eq!(
+            text_patches,
+            vec!["1".to_string()],
+            "the click's set must reach the host as a text patch"
+        );
+        let now = tairitsu_vdom::runtime::get_current_vnode(component)
+            .expect("the re-render stored the new vnode");
+        assert!(
+            texts(&now).contains(&"1".to_string()),
+            "the stored vnode reads 1: {now:?}"
+        );
     }
 
     /// Every crate the template imports is declared in the manifest, and the

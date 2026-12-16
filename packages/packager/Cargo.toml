@@ -59,8 +59,14 @@ zip = { workspace = true, optional = true }
 [dev-dependencies]
 
 # The scaffold tests measure the generated bootstrap with the gate that owns
-# the documented order (issue #235).
+# the documented order (issue #235), and compile the scaffold's `src/lib.rs`
+# template (`include!` in utils/init.rs) against the same four crates the
+# generated manifest declares.
 tairitsu-bootstrap-order = { path = "../bootstrap-order" }
+tairitsu-hooks = { workspace = true }
+tairitsu-macros = { workspace = true }
+tairitsu-vdom = { workspace = true }
+tairitsu-web = { path = "../web", features = ["wit-bindings"] }
 tempfile = { workspace = true }
 [features]
 default = ["tokio", "native", "cli", "dev-server", "ssr", "icon-fetch", "debug-api", "debug-browser", "vtty", "visual-diff", "test-runner"]
