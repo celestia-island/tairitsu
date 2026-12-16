@@ -25,15 +25,16 @@ interface webgl {
 
     /// `canvas.getContext(kind)` for an `html-canvas-element` handle, with
     /// `kind` naming the context string the DOM takes: `0` = `"webgl"`,
-    /// `1` = `"webgl2"`. Anything else answers `none`.
+    /// `1` = `"webgl2"`. Any other `kind` answers `none` before the canvas is
+    /// looked at.
     ///
     /// `none` is the DOM's `null`: the browser refused the context (no WebGL on
     /// this machine, one context per canvas per type, a lost context) or the
-    /// element is not a canvas (its `getContext` is not a function). A `canvas`
-    /// handle that is not a live element handle is refused before the DOM is
-    /// touched — the host throws, like every other element-taking op; it is not
-    /// an arm of this `none`. Asking twice for the same kind answers the SAME
-    /// handle — a canvas holds one context per kind.
+    /// element is not a canvas (its `getContext` is not a function). With a
+    /// known `kind`, a `canvas` handle that is not a live element handle is
+    /// refused before the DOM is touched — the host throws, like every other
+    /// element-taking op; it is not an arm of this `none`. Asking twice for the
+    /// same kind answers the SAME handle — a canvas holds one context per kind.
     get-context: func(canvas: u64, kind: u8) -> option<context-handle>;
 
     // -- framebuffer ---------------------------------------------------------
@@ -86,7 +87,9 @@ interface webgl {
     /// linked program has no such active attribute (the DOM's own answer).
     get-attrib-location: func(self: context-handle, program: object-handle, name: string) -> s32;
     /// `getUniformLocation(program, name)`: `none` when the location does not
-    /// exist — passing that `none` on to a `uniform*` op is the DOM's no-op.
+    /// exist. The `uniform*` ops take a plain `object-handle`, so a guest that
+    /// wants the DOM's no-op for a missing location skips the call itself; a
+    /// handle that is not a live one makes the host throw.
     get-uniform-location: func(self: context-handle, program: object-handle, name: string) -> option<object-handle>;
 
     // -- buffers and attributes ----------------------------------------------

@@ -526,6 +526,10 @@ test("get-context refuses a foreign or dead canvas handle with a throw (not a no
     const ctx = glue.getContext(canvas, 1);
     assert.throws(() => glue.getContext(0n, 1), /Element handle 0 not found/, "a dead handle is refused");
     assert.throws(() => glue.getContext(ctx, 1), /wrong segment/, "a webgl handle is not an element handle");
+    // Precedence, as the WIT doc states it: an unknown kind answers `none`
+    // BEFORE the canvas is looked at — even for a dead or foreign handle.
+    assert.equal(glue.getContext(0n, 2), undefined, "an unknown kind answers none without looking at the canvas");
+    assert.equal(glue.getContext(ctx, 7), undefined, "an unknown kind answers none for a foreign handle too");
   });
 });
 test("read-pixels-rgba-u8 refuses a negative size instead of clamping it silently", () => {
