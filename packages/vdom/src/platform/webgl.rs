@@ -1,14 +1,14 @@
-//! WebGL host operations — the Rust face of the handwritten 'webgl' WIT interface.
+//! WebGL host operations — the Rust face of the handwritten `webgl` WIT interface.
 //!
-//! Why this is a trait beside CanvasOps and not a Platform supertrait: the canvas
-//! 2D path is universal (every host can draw a rectangle), WebGL is not — an SSR
-//! or test platform has no GL at all. A consumer that needs it bounds on
-//! 'P: Platform + WebGLOps'; a platform without WebGL simply does not implement
+//! Why this is a trait beside `CanvasOps` and not a `Platform` supertrait: the
+//! canvas 2D path is universal (every host can draw a rectangle), WebGL is not —
+//! an SSR or test platform has no GL at all. A consumer that needs it bounds on
+//! `P: Platform + WebGLOps`; a platform without WebGL simply does not implement
 //! this trait, and nothing fails open into a silent no-op default.
 //!
-//! Floats stay floats end to end (f32, GL's own width): the generated
-//! _domain-canvas.wit maps GLfloat to u64 (issue #216), which is why the
-//! interface is handwritten (packages/browser-worlds/wit/handwritten/webgl.wit).
+//! Floats stay floats end to end (`f32`, GL's own width): the generated
+//! `_domain-canvas.wit` maps `GLfloat` to `u64` (issue #216), which is why the
+//! interface is handwritten (`packages/browser-worlds/wit/handwritten/webgl.wit`).
 //! The op set is the initial subset: clear, compile + link a program, upload one
 //! vertex buffer, draw, read the framebuffer back.
 
@@ -22,9 +22,9 @@ pub type WebGLObject = u64;
 /// Which context to ask a canvas for (canvas.getContext(kind)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WebGLContextKind {
-    /// The 'webgl' context kind (a WebGL 1 context).
+    /// The `webgl` context kind (a WebGL 1 context).
     Webgl,
-    /// The 'webgl2' context kind.
+    /// The `webgl2` context kind.
     Webgl2,
 }
 

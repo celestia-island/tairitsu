@@ -182,7 +182,7 @@ WIT_INTERFACE_RE = re.compile(r"^interface\s+([a-z0-9-]+)\s*\{", re.MULTILINE)
 # A blind spot, stated rather than assumed away: a func head at COLUMN 0 (no indentation)
 # is invisible to this pattern, and the ops gate line-anchored reader does not see it
 # either - so declaration-disagreement cannot fire for that shape, because both readers
-# miss the same func. What covers it is the pair of exact count pins (609 declared, 329
+# miss the same func. What covers it is the pair of exact count pins (644 declared, 364
 # compared): a func that silently leaves the world moves a number and reds. That is a
 # backstop, not a detection of the shape.
 WIT_FUNC_HEAD_RE = re.compile(r"^[ \t]+([a-z0-9][a-z0-9-]*)\s*:\s*func\b", re.MULTILINE)

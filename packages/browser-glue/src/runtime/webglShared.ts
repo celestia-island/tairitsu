@@ -11,13 +11,13 @@
  * is read, and `__lookupElement` refuses ours.
  *
  * Identity reuse goes through `__nodeIdentity` (object -> the last handle a
- * store gave it), restricted to handles from THIS table's own segment — the
- * other stores ignore handles minted here for the same reason. A repeated
- * `get-context` for the same canvas and kind answers the same number (the DOM
- * holds one context per kind; the guest caches by the raw number). An object
- * that was first stored as a node or an element keeps that number for that
- * domain and gets a webgl-segment number here; one object can carry several
- * numbers across the domains, never two in the same domain.
+ * store gave it), restricted to handles from THIS table's own segment — every
+ * store (`helpers.ts`, `canvasShared.ts`, this file) only reuses a handle from
+ * its own slice and mints (then re-registers itself) when it finds another
+ * domain's number. A repeated `get-context` for the same canvas and kind
+ * answers the same number (the DOM holds one context per kind; the guest
+ * caches by the raw number), as long as no other domain stored the same object
+ * in between (real GL objects never are).
  */
 
 import { HANDLE_SEGMENTS, handleSegment, lookupIn } from "./handleSegments";

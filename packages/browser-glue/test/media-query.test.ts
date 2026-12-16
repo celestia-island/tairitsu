@@ -609,7 +609,7 @@ function runGateAgainst(mutate) {
       copy(join(runtimeDir, `${name[1]}.ts`), join(root, "packages", "browser-glue", "src", "runtime", `${name[1]}.ts`));
     }
     // ALL composed WIT files: the gate resolves a wired interface's declaration
-    // by name across the whole world, and the 31 wired interfaces are spread
+    // by name across the whole world, and the 32 wired interfaces are spread
     // over ten domain files (`document` -> _domain-svg.wit, `node` ->
     // _domain-dom.wit, …). Copying only the two files this change edits left
     // 170 unrelated findings, so the gate exited 1 before any mutation was

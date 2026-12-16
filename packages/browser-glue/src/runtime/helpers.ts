@@ -1,4 +1,4 @@
-import { requireSegment } from "./handleSegments.ts";
+import { HANDLE_SEGMENTS, handleSegment, requireSegment } from "./handleSegments.ts";
 import { CANVAS_CONTEXT_HANDLE_BIT, installGlobalDelegates } from "./instance.ts";
 
 installGlobalDelegates();
@@ -82,12 +82,13 @@ globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L
   // nobody can remove (live count 1 -> 2 -> flat at 2, and one click then fires
   // the handler twice); with it the count stays at 1.
   const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
-  // The identity hit must come from THIS segment. A draw context carries a
-  // canvas-segment number (bit 31, `canvasShared.ts`); re-using it here would
-  // file the context under the element table and hand the guest a number the
-  // 27 direct readers would answer as an Element — the exact shape the canvas
-  // table exists to end. MUT:canvas-identity-store-both-ways
-  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) === 0n) {
+  // The identity hit must come from THIS segment (the element/node slice):
+  // `__nodeIdentity` is shared with every other store, so a draw context
+  // (canvas segment, bit 31), a WebGL object (segment 15) or any other table's
+  // number must not be answered here — re-using it would file the object under
+  // the element table and hand the guest a number the 27 direct readers would
+  // answer as an Element. MUT:canvas-identity-store-both-ways
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.element) {
     // One object, one NUMBER — and both tables name it. The number may have
     // been minted by the node/text adapter (an element first reached through
     // `node-list.item`), and 27 readers outside this file read
@@ -116,9 +117,10 @@ globalThis.__storeNode = function (node: Node | null) {
   // would hand the guest a number that resolves to nothing.
   if (!node) return undefined;
   const known = isIdentityKey(node) ? globalThis.__nodeIdentity.get(node) : undefined;
-  // Same segment rule as `__storeElement`: a canvas draw context is not a
-  // node, and its bit-31 number must not be answered as one. MUT:canvas-identity-store-both-ways
-  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) === 0n) return known;
+  // Same segment rule as `__storeElement`: only an element/node-segment
+  // number is answered as a node — a canvas context or a WebGL object is not.
+  // MUT:canvas-identity-store-both-ways
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.element) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__nodeHandles.set(handle, node);
   if (isIdentityKey(node)) globalThis.__nodeIdentity.set(node, handle);
@@ -128,9 +130,11 @@ globalThis.__storeNode = function (node: Node | null) {
 globalThis.__storeText = function (text: Text | null) {
   if (!text) return undefined;
   // Same reverse table as `__storeNode`: a Text is a Node, so one object must
-  // never answer with two handles just because a different op reached it first.
+  // never answer with two handles just because a different op reached it first —
+  // and only an element/node-segment number is reused (a WebGL or canvas handle
+  // is not a Text handle).
   const known = isIdentityKey(text) ? globalThis.__nodeIdentity.get(text) : undefined;
-  if (known !== undefined) return known;
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.element) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__textHandles.set(handle, text);
   if (isIdentityKey(text)) globalThis.__nodeIdentity.set(text, handle);
@@ -223,7 +227,7 @@ export function storeElement(el: any) { // ts-escape-ok: retires with L40
   // directly, and a future realm that keeps the twins would too), so it
   // cannot lean on the global copy having re-pointed the identity table.
   // MUT:canvas-identity-store-both-ways
-  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) === 0n) {
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.element) {
     globalThis.__elementHandles.set(known, el);
     return known;
   }
@@ -239,7 +243,7 @@ export function storeNode(node: Node | null) {
   if (!node) return undefined;
   const known = isIdentityKey(node) ? globalThis.__nodeIdentity.get(node) : undefined;
   // Same segment rule as the global copy above (MUT:canvas-identity-store-both-ways).
-  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) === 0n) return known;
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.element) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__nodeHandles.set(handle, node);
   if (isIdentityKey(node)) globalThis.__nodeIdentity.set(node, handle);
@@ -249,7 +253,7 @@ export function storeNode(node: Node | null) {
 export function storeText(text: Text | null) {
   if (!text) return undefined;
   const known = isIdentityKey(text) ? globalThis.__nodeIdentity.get(text) : undefined;
-  if (known !== undefined) return known;
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.element) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__textHandles.set(handle, text);
   if (isIdentityKey(text)) globalThis.__nodeIdentity.set(text, handle);

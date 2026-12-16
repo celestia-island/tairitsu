@@ -477,6 +477,32 @@ test("a webgl object first reached as a NODE still answers a handle its own tabl
   });
 });
 
+test("a node store on a GL object answers an element-segment handle, not the webgl number", () => {
+  // The reverse direction of the identity table: after the webgl store put its
+  // segment-15 number into `__nodeIdentity`, the element/node stores must NOT
+  // reuse it (they would answer a number `__lookupNode` then refuses). Each
+  // store reuses only its own segment and re-registers itself. (R1 round-2
+  // finding: the element store's old bit-31-clear test let segment 15 through.)
+  // MUT:element-store-reuses-webgl-number
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, gl, calls } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    (gl as unknown as { nodeType: number }).nodeType = 1;
+    const asNode = globalThis.__storeNode(gl as unknown as Node);
+    assert.notEqual(asNode, ctx, "the node store must not answer the webgl-segment number");
+    assert.equal(handleSegment(asNode), HANDLE_SEGMENTS.element, "the node store mints in the element segment");
+    assert.equal(globalThis.__lookupNode(asNode), gl, "the answered node handle resolves through __lookupNode");
+    // The text store has the same rule (a Text is a Node; it must not adopt a
+    // webgl-segment number either).
+    (gl as unknown as { nodeType: number; data: string }).data = "gl";
+    const asText = globalThis.__storeText(gl as unknown as Text);
+    assert.equal(handleSegment(asText), HANDLE_SEGMENTS.element, "the text store mints in the element segment");
+    glue.clear(ctx, 0x4000);
+    assert.deepEqual(calls.filter(([n]) => n === "clear"), [["clear", 0x4000]], "the webgl handle still resolves after the node store");
+  });
+});
 test("read-pixels-rgba-u8 refuses a negative size instead of clamping it silently", () => {
   // The WIT contract is width * height * 4 bytes; a clamped buffer with an
   // unclamped DOM call would be two different rectangles in one op (R1 finding).
