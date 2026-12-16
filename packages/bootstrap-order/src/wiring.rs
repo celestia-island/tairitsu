@@ -761,7 +761,7 @@ fn body_tokens(script: &str) -> Vec<BodyToken> {
 /// just an argument (`echo then <cmd>`) is not at a command position and is
 /// not a keyword either.
 const LEADING_KEYWORDS: &[&str] = &[
-    "then", "else", "do", "if", "elif", "while", "until", "for", "!", "{", "time",
+    "then", "else", "do", "if", "elif", "while", "until", "for", "{",
 ];
 
 /// The example-test recipe's body rule. The recipe is a guarded shell line (a
@@ -769,14 +769,16 @@ const LEADING_KEYWORDS: &[&str] = &[
 /// token for token like the two exact-command recipes; what is pinned is that
 /// the command survives in the body as a command of its own: a proper shell
 /// word scan (quotes respected, `#` comments dropped, operators kept) finds
-/// the tokens of `expected_command` starting at a command position - the start
-/// of the script, after a separator, or after a leading keyword that is itself
-/// at a command position - and their status is the recipe's: after them comes
-/// nothing, or separators and then `else` / `fi` / `}` / `done` / `esac`. A
-/// body that echoes the command, comments it out behind a `# then`, makes
-/// `then` an argument, or chains it with `|| true` / `| cat` / `; true` is
-/// refused. This is a text pin on just's own dump, not an execution proof: a
-/// guard such as `if false; then <cmd>; fi` would still pass it.
+/// the tokens of `expected_command` starting at a command position the shell
+/// runs unconditionally - the start of the script, after `;` / a newline / `(`,
+/// or after a leading keyword at such a position (`&&`, `||`, `|` and `&`
+/// make the next command contingent, so a command behind one is refused) - and
+/// their status is the recipe's: after them comes nothing, or separators and
+/// then `else` / `fi` / `}` / `done` / `esac`. A body that echoes the command,
+/// comments it out behind a `# then`, makes `then` an argument, or chains it
+/// with `|| true` / `| cat` / `; true` / `true || <cmd>` is refused. This is a
+/// text pin on just's own dump, not an execution proof: a guard such as
+/// `if false; then <cmd>; fi` would still pass it.
 fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for (index, line) in recipe.body.iter().enumerate() {
@@ -814,9 +816,13 @@ fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String>
         _ => None,
     };
     let mut command_position = true;
+    let mut eligible = true;
     for index in 0..tokens.len() {
         match &tokens[index] {
-            BodyToken::Operator(_) => command_position = true,
+            BodyToken::Operator(operator) => {
+                command_position = true;
+                eligible = !matches!(operator.as_str(), "&&" | "||" | "|" | "&");
+            }
             BodyToken::Word(word) => {
                 if !command_position {
                     continue;
@@ -825,6 +831,9 @@ fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String>
                     continue;
                 }
                 command_position = false;
+                if !eligible {
+                    continue;
+                }
                 let end = index + wanted.len();
                 if end > tokens.len() {
                     continue;
@@ -857,7 +866,7 @@ fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String>
         }
     }
     vec![format!(
-        "justfile: the `{}` recipe body must still run `{expected_command}` as a command of its own whose status is the recipe's (at a command position - the start, after a separator, or after a leading keyword - and followed by nothing or, after separators, by `else` / `fi` / `}}` / `done` / `esac`); the guarded recipe runs the pin inside its membership check, so a body that replaces, comments out, echoes or chains the command is refused, found {:?}",
+        "justfile: the `{}` recipe body must still run `{expected_command}` as a command of its own whose status is the recipe's (at a command position the shell runs unconditionally - the start, after `;` / a newline / `(`, or after a leading keyword - not behind `&&` / `||` / `|` / `&`, and followed by nothing or, after separators, by `else` / `fi` / `}}` / `done` / `esac`); the guarded recipe runs the pin inside its membership check, so a body that replaces, comments out, echoes or chains the command is refused, found {:?}",
         recipe.name, script
     )]
 }

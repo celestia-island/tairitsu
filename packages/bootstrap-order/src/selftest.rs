@@ -1682,6 +1682,50 @@ mod tests {
                     ]]);
                 }),
             ),
+            // MUT:wiring-example-test-body-contingent-or — `true || <cmd>; fi`
+            // never runs the command; a `||` before it makes the position
+            // contingent, so the body is refused even though the command stands
+            // after a keyword-free operator.
+            (
+                "wiring-example-test-body-contingent-or",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([["if true || cargo test --package tairitsu-website --test bootstrap_order; then echo x; fi"]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-contingent-and — `false && <cmd>` never
+            // runs it either: the same contingent position behind `&&`.
+            (
+                "wiring-example-test-body-contingent-and",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "false && cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-piped-into — `<cmd> | cat` was refused as
+            // a successor; `echo x | <cmd>` must be refused as a predecessor too
+            // (the status is the pipeline's, not the command's).
+            (
+                "wiring-example-test-body-piped-into",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([["echo x | cargo test --package tairitsu-website --test bootstrap_order; fi"]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-negated — `! <cmd>; fi` inverts the
+            // status; `!` is not a keyword that keeps a command position, so the
+            // command after it is not at an eligible position.
+            (
+                "wiring-example-test-body-negated",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "! cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
         ];
         for (id, expected, mutate) in cases {
             let mut dump = baseline.clone();
