@@ -96,7 +96,7 @@ test("the loader source carries no empty catch block (G2-W3 ③)", async () => {
   const source = await readFile(TEMPLATE, "utf8");
   // `catch (e) {}` / `catch {}` with a body that is only whitespace is the
   // shape that swallowed instantiation errors; its absence is the source-level
-  // half of the W3 contract (the boot-runtime half is in boot-runtime.test.mjs).
+  // half of the W3 contract (the boot-runtime half is in boot-runtime.test.ts).
   assert.equal(
     /catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(source),
     false,

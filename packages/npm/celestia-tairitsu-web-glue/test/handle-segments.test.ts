@@ -33,7 +33,7 @@
  * `MUT:mirror-remove-listener-arity` (`remove-event-listener` is a two-parameter
  * WIT op; jco binds positionally, so `tsc` cannot see this one).
  *
- * Run with: node --experimental-strip-types --test test/handle-segments.test.mjs
+ * Run with: node --experimental-strip-types --test test/handle-segments.test.ts
  */
 
 import assert from "node:assert/strict";

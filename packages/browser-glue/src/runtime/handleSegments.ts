@@ -75,8 +75,8 @@
  * 15 was the last bit-31-clean id, so a package that adds a SHARED table has
  * none left: it must widen the segment field (a runtime change, with every
  * slice's budget) — never take from 17–31. The mirror's
- * `test/handle-segments.test.mjs` `MUT:mirror-segments-avoid-bit31` pins its own
- * rows stay bit-31-clean.
+ * `packages/npm/celestia-tairitsu-web-glue/test/handle-segments.test.ts`
+ * `MUT:mirror-segments-avoid-bit31` pins its own rows stay bit-31-clean.
  *
  * Overflow of one counter is a real, bounded failure mode and worth stating
  * exactly: a counter that mints its whole slice's worth of handles (134M) wraps

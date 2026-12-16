@@ -17,7 +17,7 @@
 // strips the TypeScript). `window` does not exist in Node, so each test
 // installs a recording stand-in and takes it back down again.
 //
-// Run with: npm run test   (or: node --test "test/**/*.test.mjs")
+// Run with: npm run test   (or: node --experimental-strip-types --test "test/**/*.test.ts")
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
