@@ -264,12 +264,13 @@ const elementHandleOfNode = (node: any): bigint | undefined => {
 /**
  * Reuse the handle `node` is stored under in the named table, or store it fresh.
  *
- * `segment` is which slice of the number space that table mints in
+ * `segment` is which slice of the number space `nextKey`'s counter mints in
  * (`handle-segments.ts`). It is a parameter, not a lookup from `tableKey`, so
- * this one mint site cannot fall out of step with the readers of the three
- * tables it serves: `__nodeListHandles` reuses the runtime's `nodeList` slice
- * (the runtime mints into the same table), while `__fileListHandles` and
- * `__validityStateHandles` are mirror-only tables and take their local rows.
+ * one mint site serving three counters cannot disagree with itself; which
+ * slice each caller passes is pinned per call site in
+ * `test/handle-segments.test.mjs`, because a wrong argument here is otherwise
+ * invisible (the number still round-trips through THIS helper — it is the
+ * READER of the table it landed in that refuses it).
  */
 const inputHandleIn = (
   tableKey: string,

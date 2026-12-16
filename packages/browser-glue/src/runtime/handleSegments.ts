@@ -54,6 +54,26 @@
  * `MUT:segment-covers-every-counter`, which asserts the exception explicitly
  * instead of excluding it silently.
  *
+ * ALLOCATION TABLE (the registry for slices this module does NOT own). Bit 31
+ * is not "slice 16", it is the high bit of the segment id: EVERY id 16–31 sets
+ * it, and the runtime's element/node lookups test that bit rather than the
+ * slice (`helpers.ts` `__lookupElement` / `__lookupNode`, `canvasShared.ts`).
+ * So 17–31 are NOT free slices — a number minted there would be answered as a
+ * canvas context and fall past the wrong-segment guard. That is why the npm
+ * mirror package (`packages/npm/celestia-tairitsu-web-glue`) allocates its own
+ * rows in the bit-31-clean band 10–14 (#251):
+ *
+ *   0–9   runtime tables            `HANDLE_SEGMENTS` below
+ *   10–14 mirror-local tables       NOT here; `MIRROR_SEGMENTS` in the mirror
+ *   15    reserved                  not allocated
+ *   16    canvas / bit 31           `CANVAS_CONTEXT_HANDLE_BIT`
+ *   17–31 free ids, BIT 31 SET      must NOT be allocated (canvas bit)
+ *
+ * A second package that adds a table takes from 15 first, or opens the next
+ * bit-31-clean number — never from 17–31. The mirror's
+ * `test/handle-segments.test.mjs` `MUT:mirror-segments-avoid-bit31` pins its own
+ * rows stay bit-31-clean.
+ *
  * Overflow of one counter is a real, bounded failure mode and worth stating
  * exactly: a counter that mints its whole slice's worth of handles (134M) wraps
  * into the NEXT slice's numbers. The reader for the ORIGINAL table then refuses

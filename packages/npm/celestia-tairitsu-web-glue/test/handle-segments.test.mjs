@@ -26,6 +26,13 @@
  * and every shared row's number; the mirror-only rows (`MIRROR_SEGMENTS`) are
  * pinned to their literal numbers so a local edit cannot pass unchecked.
  *
+ * And the three pins that close the ways a correct-looking table can still be
+ * wrong: `MUT:mirror-segments-avoid-bit31` (bit 31 of the handle is the canvas
+ * bit, so ids 16–31 are NOT free), `MUT:mirror-segment-mint-sites-read-back`
+ * (the three mint sites that are not a table's first mint), and
+ * `MUT:mirror-remove-listener-arity` (`remove-event-listener` is a two-parameter
+ * WIT op; jco binds positionally, so `tsc` cannot see this one).
+ *
  * Run with: node --experimental-strip-types --test test/handle-segments.test.mjs
  */
 
@@ -111,7 +118,7 @@ globalThis.__storeText = globalThis.__storeNode;
 
 const { platformHelpers_exports, htmlCanvasElement_exports, canvasRect_exports, canvasFillStrokeStyles_exports } =
   await import("../src/glue-platform.ts");
-const { element_exports, node_exports, nonElementParentNode_exports } = await import(
+const { element_exports, node_exports, parentNode_exports, nonElementParentNode_exports } = await import(
   "../src/glue-dom.ts"
 );
 const { observers_exports, mutationRecord_exports } = await import("../src/glue-observers.ts");
@@ -208,17 +215,17 @@ test("MUT:mirror-segments-reconciled — the mirror resolves the runtime's rows 
     );
   }
 
-  // The mirror-only rows: their own slices, from 17 up, distinct from every
-  // runtime row and from each other. Pinned literally so a local edit (or a
-  // swap of two) is red here.
+  // The mirror-only rows: the free band 10..15, distinct from every runtime
+  // row and from each other. Pinned literally so a local edit (or a swap of
+  // two) is red here.
   assert.deepEqual(
     { ...MIRROR_SEGMENTS },
     {
-      canvasCtx: 17n,
-      mql: 18n,
-      fileList: 19n,
-      validityState: 20n,
-      webSocket: 21n,
+      canvasCtx: 10n,
+      mql: 11n,
+      fileList: 12n,
+      validityState: 13n,
+      webSocket: 14n,
     },
     "MUT:mirror-segments-reconciled — the mirror-only segments must keep their pinned numbers",
   );
@@ -230,8 +237,8 @@ test("MUT:mirror-segments-reconciled — the mirror resolves the runtime's rows 
       `MUT:mirror-segments-reconciled — ${name} must not shadow a runtime segment name`,
     );
     assert.ok(
-      value >= 17n,
-      `MUT:mirror-segments-reconciled — mirror-only segment ${name} must be 17 or above`,
+      value >= 10n && value < 16n,
+      `MUT:mirror-segments-reconciled — mirror-only segment ${name} must be in the free band 10..15, not ${value}`,
     );
     assert.equal(
       runtimeValues.includes(value),
@@ -310,6 +317,32 @@ function mintNodeList() {
   const nodeHandle = plantElement({ childNodes: { length: 0 } });
   globalThis.__nodeHandles.set(nodeHandle, { childNodes: { length: 0 } });
   return node_exports.getChildNodes(nodeHandle);
+}
+
+/** `parent-node.querySelector-all` — the SECOND `__nextNodeList` mint site.
+ *  It had no driver, so a wrong segment argument here stayed green (M15). */
+function mintNodeListViaQuerySelectorAll() {
+  const hostHandle = plantElement({
+    querySelectorAll: () => ({ length: 3 }),
+  });
+  return parentNode_exports.querySelectorAll(hostHandle, ".probe");
+}
+
+/** `resize-observer-entry.get-content-box-size` — the THIRD
+ *  `__nextResizeObserverSizeHandle` reset site (M16). */
+function mintResizeObserverSizeViaContentBox() {
+  const entryHandle = entryHandleFor({
+    borderBoxSize: [{}],
+    contentBoxSize: [{ inlineSize: 7, blockSize: 9 }],
+  });
+  return resizeObserverEntry_exports.getContentBoxSize(entryHandle)[0];
+}
+
+/** `html-input-element.get-labels` — the `inputHandleIn` call site whose
+ *  segment ARGUMENT is what M9 changed (the helper itself is shared). */
+function mintNodeListViaGetLabels() {
+  const inputHandle = plantElement({ labels: { length: 2 } });
+  return htmlInputElement_exports.getLabels(inputHandle);
 }
 
 function mintEvent() {
@@ -586,7 +619,94 @@ const MINT_ROWS = [
   },
 ];
 
-test("MUT:mirror-segment-first-handles-distinct — every shared table's first handle is its own number", async () => {
+/** MINT_ROWS_EXTRA: the init / reset sites that are NOT the one-per-table first mint — a second
+ *  `__nextNodeList` literal, the third `__nextResizeObserverSizeHandle` literal,
+ *  and the `inputHandleIn` call site whose segment is an ARGUMENT. Each is
+ *  driven here and read back through the table's own reader, so a wrong
+ *  segment in the literal or argument cannot stay green (M9 / M15 / M16). */
+const MINT_ROWS_EXTRA = [
+  {
+    segment: "nodeList",
+    label: "parent-node.querySelector-all",
+    reset: () => {
+      delete globalThis.__nodeListHandles;
+      delete globalThis.__nextNodeList;
+    },
+    mint: mintNodeListViaQuerySelectorAll,
+    read: (h) => nodeList_exports.getLength(h),
+    expectReading: 3,
+    first: () => segmentBase(0n, "nodeList"),
+    counterAfter: () => segmentBase(0n, "nodeList") + 1n,
+  },
+  {
+    segment: "resizeObserverSize",
+    label: "resize-observer-entry.get-content-box-size",
+    reset: () => {
+      delete globalThis.__resizeObserverSizeHandles;
+      delete globalThis.__nextResizeObserverSizeHandle;
+      delete globalThis.__resizeObserverEntryHandles;
+    },
+    mint: mintResizeObserverSizeViaContentBox,
+    read: (h) => resizeObserverSize_exports.getInlineSize(h),
+    expectReading: 7,
+    first: () => segmentBase(0n, "resizeObserverSize"),
+    counterAfter: () => segmentBase(0n, "resizeObserverSize") + 1n,
+  },
+  {
+    segment: "nodeList",
+    label: "html-input-element.get-labels (inputHandleIn segment argument)",
+    reset: () => {
+      delete globalThis.__nodeListHandles;
+      delete globalThis.__nextNodeList;
+    },
+    mint: mintNodeListViaGetLabels,
+    read: (h) => nodeList_exports.getLength(h),
+    expectReading: 2,
+    first: () => segmentBase(0n, "nodeList"),
+    counterAfter: () => segmentBase(0n, "nodeList") + 1n,
+  },
+];
+
+test("MUT:mirror-segment-mint-sites-read-back — each extra mint site lands in its own slice and its table's reader accepts it", async () => {
+  resetAll();
+  for (const site of MINT_ROWS_EXTRA) {
+    await site.reset();
+    const handle = site.mint();
+    assert.equal(
+      handleSegment(handle),
+      SEGMENTS[site.segment],
+      `MUT:mirror-segment-mint-sites-read-back — ${site.label} minted outside the ${site.segment} slice`,
+    );
+    assert.equal(
+      site.read(handle),
+      site.expectReading,
+      `MUT:mirror-segment-mint-sites-read-back — ${site.segment}'s own reader did not accept the handle ${site.label} minted`,
+    );
+  }
+});
+
+test("MUT:mirror-segments-avoid-bit31 — no mirror row sets CANVAS_CONTEXT_HANDLE_BIT, so the runtime cannot answer it as canvas", () => {
+  const CANVAS_CONTEXT_HANDLE_BIT = 1n << 31n;
+  // The runtime tests the BIT, not the slice id: every segment id 16..31 sets
+  // handle bit 31, so `__lookupElement` / `__lookupNode` (helpers.ts) and
+  // `canvasShared.ts:109` would read such a number as a canvas context and
+  // answer "not found" instead of the wrong-segment sentence.
+  assert.equal(
+    segmentBase(0n, "canvas"),
+    CANVAS_CONTEXT_HANDLE_BIT,
+    "MUT:mirror-segments-avoid-bit31 — the canvas slice IS bit 31; the check below is the real one",
+  );
+  for (const name of Object.keys(MIRROR_SEGMENTS)) {
+    const base = segmentBase(0n, name);
+    assert.equal(
+      base & CANVAS_CONTEXT_HANDLE_BIT,
+      0n,
+      `MUT:mirror-segments-avoid-bit31 — segment ${name} (base ${base}) sets handle bit 31; a runtime element reader would answer it as canvas, past the wrong-segment guard`,
+    );
+  }
+});
+
+test("MUT:mirror-segment-first-handles-distinct — one mint per shared table, each its own number", async () => {
   resetAll();
   const minted = [];
   for (const row of MINT_ROWS) {
@@ -618,9 +738,9 @@ test("MUT:mirror-segment-first-handles-distinct — every shared table's first h
   );
 });
 
-test("MUT:mirror-segment-reset-into-own-segment — every init / reset point writes its own segment", async () => {
+test("MUT:mirror-segment-reset-into-own-segment — every init / reset point (all 15 literals + all 3 inputHandleIn call sites) writes its own segment", async () => {
   resetAll();
-  for (const row of MINT_ROWS) {
+  for (const row of [...MINT_ROWS, ...MINT_ROWS_EXTRA]) {
     await row.reset();
     const handle = row.mint();
     const counterName = ALL_COUNTERS[row.segment];
@@ -724,7 +844,7 @@ const READERS = [
   { segment: "event", table: "__eventHandles", label: "eventTarget.preventDefault", call: (h) => eventTarget_exports.preventDefault(h) },
   { segment: "event", table: "__eventHandles", label: "eventTarget.stopPropagation", call: (h) => eventTarget_exports.stopPropagation(h) },
   // ---- glue-events: listener handle
-  { segment: "listener", table: "__listenerHandles", label: "eventTarget.removeEventListener", call: (h) => eventTarget_exports.removeEventListener(EL, "click", h) },
+  { segment: "listener", table: "__listenerHandles", label: "eventTarget.removeEventListener", call: (h) => eventTarget_exports.removeEventListener(EL, h) },
   // ---- glue-html: the 3 __mqlHandles reads + the element chokepoint
   { segment: "mql", table: "__mqlHandles", label: "mediaQueryList.getMedia", call: (h) => mediaQueryList_exports.getMedia(h) },
   { segment: "mql", table: "__mqlHandles", label: "mediaQueryList.getMatches", call: (h) => mediaQueryList_exports.getMatches(h) },
@@ -793,6 +913,50 @@ test("MUT:mirror-segment-guard-outranks-table-content — a PLANTED foreign hand
       globalThis[reader.table].delete(foreign);
     }
   }
+});
+
+test("MUT:mirror-remove-listener-arity — removeEventListener is the WIT's two parameters and it detaches the listener", () => {
+  resetAll();
+  // `remove-event-listener: func(target: node-handle, listener-id: u64)` — TWO
+  // parameters, and jco passes exactly two. Declaring a third binds `undefined`
+  // and the host lookup never matches: the call reports success while nothing
+  // is detached. The id carries the type back through `__listenerHandles`.
+  // MUT:mirror-remove-listener-arity
+  assert.equal(
+    eventTarget_exports.removeEventListener.length,
+    2,
+    "MUT:mirror-remove-listener-arity — removeEventListener must declare exactly the WIT's two parameters",
+  );
+  const attached = [];
+  const detached = [];
+  const element = {
+    addEventListener(type, listener, capture) {
+      attached.push([type, listener, capture]);
+    },
+    removeEventListener(type, listener) {
+      detached.push([type, listener]);
+    },
+  };
+  const elementHandle = plantElement(element);
+  const listenerHandle = eventTarget_exports.addEventListener(elementHandle, "click", false);
+  assert.equal(typeof listenerHandle, "bigint", "addEventListener must return a listener id");
+  assert.equal(attached.length, 1, "the host must have been asked to attach once");
+  assert.equal(
+    globalThis.__listenerHandles.has(listenerHandle),
+    true,
+    "the listener id must be in the listener table before removal",
+  );
+  eventTarget_exports.removeEventListener(elementHandle, listenerHandle);
+  assert.equal(
+    globalThis.__listenerHandles.has(listenerHandle),
+    false,
+    "MUT:mirror-remove-listener-arity — a two-argument removeEventListener must detach the listener that id names",
+  );
+  assert.deepEqual(
+    detached,
+    [["click", attached[0][1]]],
+    "MUT:mirror-remove-listener-arity — the host must be told the listener's own type and handler",
+  );
 });
 
 test("MUT:mirror-segment-not-found-stays-a-miss — an in-segment number that is not in the table keeps the reader's default", () => {

@@ -382,24 +382,32 @@ export const eventTarget_exports = {
 
   /**
    * Remove an event listener from an element.
+   *
+   * `remove-event-listener` is a TWO-parameter WIT op — `(target, listener-id)`
+   * (`packages/browser-worlds/wit/events.wit`) — and jco calls it with exactly
+   * those two. This used to declare three `(target, eventType, listenerHandle)`:
+   * the listener id bound to `eventType`, `listenerHandle` was always
+   * `undefined`, and the call reported success while nothing was detached (the
+   * same shape the runtime's `eventTarget.ts` had; the general mirror scan is
+   * tracked in #253). The event type is the host's own bookkeeping in
+   * `__listenerHandles`, read back from the id rather than passed.
    * @param target Handle to the element
-   * @param eventType Event type
-   * @param listenerHandle Handle to the listener
+   * @param listenerId Handle to the listener, as returned by addEventListener
    */
-  removeEventListener(target: bigint, eventType: string, listenerHandle: bigint): void {
+  removeEventListener(target: bigint, listenerId: bigint): void {
     // Handle SEGMENTS (issue #251): the wrong-segment refusal is a contract
     // violation, not a lookup failure this op recovers from, so it is raised
     // BEFORE the try below. Inside, the catch would fold the guard's sentence
     // into a console line and the caller would get a silent no-op — the exact
     // shape a test could not tell from "this listener is not tracked".
-    requireSegment(listenerHandle, "listener");
+    requireSegment(listenerId, "listener");
     try {
       const element = globalThis.__lookupElement(target);
-      const listenerInfo = lookupIn(globalThis.__listenerHandles, listenerHandle, "listener");
+      const listenerInfo = lookupIn(globalThis.__listenerHandles, listenerId, "listener");
 
-      if (listenerInfo && listenerInfo.element === element && listenerInfo.type === eventType) {
-        element.removeEventListener(eventType, listenerInfo.listener);
-        globalThis.__listenerHandles.delete(listenerHandle);
+      if (listenerInfo && listenerInfo.element === element) {
+        element.removeEventListener(listenerInfo.type, listenerInfo.listener);
+        globalThis.__listenerHandles.delete(listenerId);
       }
     } catch (error) {
       console.error(`Error removing event listener: ${error}`);

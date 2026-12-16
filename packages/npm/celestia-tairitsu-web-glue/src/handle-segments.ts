@@ -42,24 +42,43 @@ export { TABLE_SEGMENT_STRIDE, handleSegment, HANDLE_SEGMENTS };
 export type { HandleSegmentName };
 
 /**
- * Segments for the tables the runtime's table has no row for.
+ * The segment id has FIVE bits of the handle (27–31), and bit 31 of that field is
+ * the same bit as #248's `CANVAS_CONTEXT_HANDLE_BIT`. So the ids 16–31 are not
+ * free: every one of them sets handle bit 31, and the runtime tests THAT BIT, not
+ * the whole slice, to decide a number is a canvas context
+ * (`helpers.ts` `__lookupElement` / `__lookupNode`, `canvasShared.ts:109`).
+ * A mirror row up there would be answered as canvas — falling past the runtime's
+ * wrong-segment guard into a "not found" — which is exactly the confusion the
+ * guard exists to remove. Measured: `segmentBase(0n, seg) & CANVAS_CONTEXT_HANDLE_BIT`
+ * is non-zero for every id from 16 to 31.
  *
- * Numbering: 0–9 are the runtime's ten counters and 16 is `canvas` (bit 31, the
- * slice #248 reserves), so a mirror-local row starts at 17 — the first id that
- * cannot collide with either of the runtime's ranges. The keys are deliberately
- * NOT the runtime's names (`canvasCtx`, not `canvas`; `mql`, not
- * `mediaQueryList`): these are DIFFERENT globalThis tables than the runtime's
- * `__canvasContextHandles` / `__mediaQueryListHandles`, and #249's invariant is
- * one slice per TABLE, so two tables must not mint the same numbers even when
- * they hold the same kind of object. A mirror-minted handle is refused by every
- * runtime reader as the wrong segment, and those two tables' handles are refused
- * here.
+ * The free range is therefore 10–15: above the runtime's ten counters (0–9) and
+ * below `canvas` (16). `test/handle-segments.test.mjs` pins that this whole table
+ * stays bit-31-clean, so a future row added at 16+ reds the suite.
+ *
+ * The keys are deliberately NOT the runtime's names (`canvasCtx`, not `canvas`;
+ * `mql`, not `mediaQueryList`): these are DIFFERENT globalThis tables than the
+ * runtime's `__canvasContextHandles` / `__mediaQueryListHandles`, and #249's
+ * invariant is one slice per TABLE, so two tables must not mint the same numbers
+ * even when they hold the same kind of object. A mirror-minted handle is refused
+ * by every runtime reader as the wrong segment, and those two tables' handles are
+ * refused here.
  */
 export const MIRROR_SEGMENTS = {
   /** `__canvasCtxHandles`: 2D contexts from `html-canvas-element.get-context`. */
-  canvasCtx: 17n,
+  canvasCtx: 10n,
   /** `__mqlHandles`: `window.matchMedia` results for `media-query-list`. */
-  mql: 18n,
+  mql: 11n,
+  /** `__fileListHandles`: `HTMLInputElement.files`, minted by `getFiles`. */
+  fileList: 12n,
+  /**
+   * `__validityStateHandles`: `HTMLInputElement.validity`, minted by
+   * `getValidity`. Kept OUT of the element slice on purpose — the WIT
+   * `get-validity` contract flattens a nullable ValidityState to `u64` and uses
+   * `0n` (an element-slice number) for "none", so a real handle must not be a
+   * number an element could also be named by.
+   */
+  validityState: 13n,
   /**
    * `__wsConns`: sockets from `platform-helpers.connect-web-socket`. The runtime
    * keeps a socket in `__elementHandles` (`__storeElement`), so this table is
@@ -71,17 +90,7 @@ export const MIRROR_SEGMENTS = {
    * so there is no READER guard site for it; the row exists so the numbers it
    * MINTS cannot collide with a table that has one.
    */
-  webSocket: 21n,
-  /** `__fileListHandles`: `HTMLInputElement.files`, minted by `getFiles`. */
-  fileList: 19n,
-  /**
-   * `__validityStateHandles`: `HTMLInputElement.validity`, minted by
-   * `getValidity`. Kept OUT of the element slice on purpose — the WIT
-   * `get-validity` contract flattens a nullable ValidityState to `u64` and uses
-   * `0n` (an element-slice number) for "none", so a real handle must not be a
-   * number an element could also be named by.
-   */
-  validityState: 20n,
+  webSocket: 14n,
 } as const;
 
 /** The names a segment can be referred to by: the runtime's plus this one's. */
