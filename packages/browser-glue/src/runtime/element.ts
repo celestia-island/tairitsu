@@ -1,3 +1,16 @@
+import { lookupIn } from "./handleSegments.ts";
+
+/**
+ * Read one `__elementHandles` entry, refusing a number another table minted.
+ *
+ * This table is segment 0 (`handleSegments.ts`) and doubles as the runtime's
+ * generic host-object store, so every legitimate entry here passes the guard
+ * unchanged; only a number from another table's slice is refused.
+ */
+function elementOf(handle: bigint) {
+  return lookupIn(globalThis.__elementHandles, handle, "element");
+}
+
 export const element_exports = {
   setAttribute(self: bigint, qualifiedName: string, value: string) {
     const name =
@@ -14,7 +27,12 @@ export const element_exports = {
     globalThis.__lookupElement(self).removeAttribute(name);
   },
   getBoundingClientRect(element: bigint) {
-    const el = globalThis.__elementHandles.get(element);
+    // Segment-guarded read (issue #249): before the per-table segments every
+    // counter started at the instance seed, so `getBoundingClientRect` fed a
+    // node-list handle answered `{0,0,0,0}` — a wrong-table HIT that looked
+    // exactly like "this element has no box". The guard refuses it instead.
+    // MUT:segment-element-direct-reads
+    const el = elementOf(element);
     if (!el) {
       return { x: 0, y: 0, width: 0, height: 0 };
     }

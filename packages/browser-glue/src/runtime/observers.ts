@@ -1,7 +1,12 @@
 
+import { lookupIn } from "./handleSegments.ts";
+
 export const observers_exports = {
   getBoundingClientRect(element: bigint) {
-    const el = globalThis.__elementHandles.get(element);
+    // Segment-guarded read (issue #249): a node-list / event number used to
+    // answer `{0,0,0,0}` here, which is indistinguishable from "no box".
+    // MUT:segment-element-direct-reads
+    const el = lookupIn(globalThis.__elementHandles, element, "element");
     if (!el) {
       return { x: 0, y: 0, width: 0, height: 0 };
     }

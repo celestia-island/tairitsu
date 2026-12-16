@@ -1,3 +1,4 @@
+import { lookupIn } from "./handleSegments.ts";
 import { installGlobalDelegates } from "./instance.ts";
 
 // W4: listener/event tables belong to the current instance (see instance.ts).
@@ -219,7 +220,12 @@ export const eventTarget_exports = {
   removeEventListener(target: bigint, listenerId: bigint): void {
     try {
       const element = globalThis.__lookupElement(target);
-      const listenerInfo = globalThis.__listenerHandles.get(listenerId);
+      // Listener ids are minted into the LISTENER segment (issue #249), so an
+      // element / event / node-list number is refused here rather than being
+      // reported as "not tracked" — the two refusals mean different things
+      // (wrong table vs an id this host never issued), and the guest's error
+      // message has to say which. MUT:segment-listener-guard
+      const listenerInfo = lookupIn(globalThis.__listenerHandles, listenerId, "listener");
       if (!listenerInfo) {
         throw new Error("listener " + listenerId + " is not tracked by this host");
       }
@@ -244,11 +250,11 @@ export const eventTarget_exports = {
     }
   },
   preventDefault(event: bigint): void {
-    const ev = globalThis.__eventHandles.get(event);
+    const ev = lookupIn(globalThis.__eventHandles, event, "event");
     if (ev) ev.preventDefault();
   },
   stopPropagation(event: bigint): void {
-    const ev = globalThis.__eventHandles.get(event);
+    const ev = lookupIn(globalThis.__eventHandles, event, "event");
     if (ev) ev.stopPropagation();
   },
 };

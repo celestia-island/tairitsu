@@ -27,6 +27,7 @@ register("./ts-resolve-hook.ts", import.meta.url);
 // Real handle tables + `__storeElement` / `__storeNode` / `__lookupElement` /
 // `__lookupNode` (the copy the generated glue modules call).
 const { lookupElement: moduleLookupElement } = await import("../src/runtime/helpers.ts");
+const { segmentBase } = await import("../src/runtime/handleSegments.ts");
 
 const { INTERFACES } = await import("../src/runtime/registry.ts");
 const { node_exports } = await import("../src/runtime/node.ts");
@@ -318,7 +319,19 @@ test("MUT:element-lookup-copies-agree — the two lookupElement copies answer id
   const commentHandle = globalThis.__storeNode({ nodeType: 8, data: "c", length: 1 });
   const documentHandle = globalThis.__storeNode({ nodeType: 9, nodeName: "#document", childNodes: [] });
   const fragmentHandle = globalThis.__storeNode({ nodeType: 11, nodeName: "#document-fragment", childNodes: [] });
-  const missingHandle = 0xfeed_facen;
+  // A number no handle of this instance names, but still in the element/node
+  // SEGMENT: a sentinel outside the slice would be refused by the segment guard
+  // and the equality below would stop testing what it names (both copies still
+  // agree, but on the wrong refusal). `0xfeed_facen` is `>= 2^27`, i.e.
+  // segment 31 — see `handleSegments.ts`.
+  const missingHandle = 0x07fe_facen;
+  // A handle from ANOTHER table's segment — the node-list slice. Both copies
+  // must refuse it with the segment sentence, not with the "not found" shape
+  // they use for an in-segment miss: deleting either copy's `requireSegment`
+  // leaves the other cases below green, because those all live in the
+  // element/node slice and a missing guard simply falls through to "not found".
+  // MUT:segment-element-twin-guard
+  const foreignHandle = segmentBase(0n, "nodeList") + 1n;
 
   assert.equal(
     moduleLookupElement(elementHandle),
@@ -333,6 +346,29 @@ test("MUT:element-lookup-copies-agree — the two lookupElement copies answer id
     ["a fragment handle", fragmentHandle],
     ["an unknown handle", missingHandle],
   ];
+  // The foreign-segment handle is judged separately: its expected refusal is the
+  // SEGMENT sentence (not "Element handle N not found"), and it is the only case
+  // here that reaches `requireSegment` at all.
+  {
+    const expected = `handle ${foreignHandle} is not an element/node handle (wrong segment)`;
+    const outcome = (lookup: (h: bigint) => unknown) => {
+      try {
+        return { resolved: lookup(foreignHandle) };
+      } catch (error) {
+        return { refused: (error as Error).message };
+      }
+    };
+    assert.deepEqual(
+      outcome(moduleLookupElement),
+      { refused: expected },
+      "MUT:segment-element-twin-guard — the module copy must refuse a foreign-segment handle by segment",
+    );
+    assert.deepEqual(
+      outcome(globalThis.__lookupElement),
+      { refused: expected },
+      "MUT:segment-element-twin-guard — the global copy must refuse a foreign-segment handle by segment",
+    );
+  }
   for (const [label, handle] of cases) {
     const outcome = (lookup: (h: bigint) => unknown) => {
       try {
@@ -372,7 +408,10 @@ test("MUT:d8-result-error-is-thrown-with-payload — a failed event-target impor
     if (error instanceof Error) throw error;
     return error;
   };
-  const missing = 0xdead_beefn; // never stored: the lookup fails
+  // Not stored anywhere, and inside the element/node slice of the handle space
+  // so the failure is the lookup's own "not found" — the number the assert below
+  // names. MUT:d8-result-error-is-thrown-with-payload
+  const missing = 0x07ad_beefn;
   let thrown: unknown;
   try {
     eventTarget_exports.addEventListener(missing, "click", false);

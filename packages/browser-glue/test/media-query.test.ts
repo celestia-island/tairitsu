@@ -205,17 +205,37 @@ test("match-media: handle names a live list, and both declared getters read it",
   assert.equal(mediaQueryList_exports.getMatches(handle), true, "matches must track the preference");
 });
 
-test("match-media: each call mints its own handle, and an unknown handle throws", () => {
+test("match-media: each call mints its own handle, and an unknown handle throws", async () => {
   installDom();
   const a = window_exports.matchMedia("(min-width: 600px)");
   const b = window_exports.matchMedia("(min-width: 600px)");
   assert.notEqual(a, b, "two lists are two handles even for the same query");
   assert.equal(mediaQueryList_exports.getMedia(a), "(min-width: 600px)");
 
+  // A handle from the query's OWN segment that names nothing: the table miss.
+  // The number has to be one this table could have minted — every reader now
+  // refuses a foreign segment before it reads the table (issue #249), so a bare
+  // `999_999n` would exercise the segment guard instead of the stale-handle
+  // path this test names. The guard's own direction is the next assertion.
+  const { currentInstance } = await import(join(PKG, "src", "runtime", "instance.ts"));
+  const counters = currentInstance().counters;
+  const stale = counters.nextMediaQueryListHandle + 1_000n;
   assert.throws(
-    () => mediaQueryList_exports.getMatches(999_999n),
+    () => mediaQueryList_exports.getMatches(stale),
     /MediaQueryList handle/,
     "a stale handle must fail loudly, not read as false",
+  );
+  // The other direction, one table over: an ELEMENT-segment number is refused
+  // as the wrong segment rather than resolved as a query-list miss. Matched on
+  // `error.message` EXACTLY (not by regex): a pattern loose enough to also match
+  // the table-miss text would make this line green with the guard gone.
+  // MUT:segment-media-query-guard
+  const foreignHandle = counters.nextHandle;
+  assert.throws(
+    () => mediaQueryList_exports.getMatches(foreignHandle),
+    (error: Error) =>
+      error.message === `handle ${foreignHandle} is not a media-query-list handle (wrong segment)`,
+    "MUT:segment-media-query-guard — a number another table minted is refused by SEGMENT, not as a table miss",
   );
 });
 

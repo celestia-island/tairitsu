@@ -10,9 +10,16 @@
  * them with the ordinary pointer-event getters.
  */
 
-/** The host-side DOM event behind a `pointer-event-handle`. */
+import { lookupIn } from "./handleSegments.ts";
+
+/**
+ * The host-side DOM event behind a `pointer-event-handle`.
+ *
+ * Same contract as `mouseEvent.ts`'s helper: `{}` for a table miss, a
+ * wrong-segment refusal for a number another table minted (issue #249).
+ */
 function eventOf(self: bigint): Partial<PointerEvent> {
-  return globalThis.__eventHandles?.get(self) ?? {};
+  return lookupIn(globalThis.__eventHandles, self, "event") ?? {};
 }
 
 /**
