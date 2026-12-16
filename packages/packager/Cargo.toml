@@ -58,6 +58,9 @@ wit-parser = { workspace = true }
 zip = { workspace = true, optional = true }
 [dev-dependencies]
 
+# The scaffold tests measure the generated bootstrap with the gate that owns
+# the documented order (issue #235).
+tairitsu-bootstrap-order = { path = "../bootstrap-order" }
 tempfile = { workspace = true }
 [features]
 default = ["tokio", "native", "cli", "dev-server", "ssr", "icon-fetch", "debug-api", "debug-browser", "vtty", "visual-diff", "test-runner"]
