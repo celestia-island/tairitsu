@@ -1059,10 +1059,18 @@ const SRC_DIR = new URL("../src/", import.meta.url);
 /** Any declaration of a `_next*` counter, with or without a type annotation. */
 const PRIVATE_DECL = /^\s*(?:let|var|const)\s+(_next\w+)\s*(?::\s*[^=]+)?=\s*(.+?);\s*$/;
 const PRIVATE_BASE = /^privateTableBase\((\d+)\)$/;
-/** A re-assignment of a private counter (`_nextX = …`, `+=`, `-=`); not `++`, not `globalThis.__nextX`. */
-const PRIVATE_RESEED = /^\s*(_next\w+)\s*(?:-|\+)?=(?!=)/;
 /**
- * The three `number` counters of glue-platform.ts are the `s32` / `u32` timer and
+ * Any assignment INTO a `_next*` name, wherever it sits in the line (`=`, `+=`,
+ * `-=`, …): `if (x) _nextX = 1n;`, `{ _nextX += 1n }` and `foo(); _nextX = 1n;`
+ * all match. Not `++`, not `==`/`>=`, not a property (`globalThis.__nextX`).
+ * Whether a match is the declaration or a re-seed is decided by what precedes it
+ * on its line, in `scanPrivateDeclarations`.
+ */
+const PRIVATE_ASSIGN = /(?<![\w.$])(_next\w+)\s*(?:[-+*/%&|^]|&&|\|\||\?\?)?=(?!=)/g;
+/** The one import line every seeded file carries. */
+const PRIVATE_IMPORT = /^import \{ privateTableBase \} from "\.\/handle-segments\.ts";$/gm;
+/**
+* The three `number` counters of glue-platform.ts are the `s32` / `u32` timer and
  * animation ids of the WIT's timer-callbacks / animation-callbacks interfaces:
  * returned to the guest, but not `u64` handles and outside this number space.
  */
@@ -1072,29 +1080,48 @@ const NON_HANDLE_COUNTERS = new Set(["_nextIntervalId", "_nextTimeoutId", "_next
 function scanPrivateDeclarations() {
   const rows = [];
   const reseeded = [];
+  const importsMissing = [];
   for (const file of readdirSync(SRC_DIR).filter((f) => /^glue-.*\.ts$/.test(f)).sort()) {
     const text = readFileSync(new URL(file, SRC_DIR), "utf8");
-    for (const [i, line] of text.split("\n").entries()) {
+    const lines = text.split("\n");
+    for (const [i, line] of lines.entries()) {
       const decl = PRIVATE_DECL.exec(line);
       if (decl) {
         if (NON_HANDLE_COUNTERS.has(decl[1])) continue;
         const base = PRIVATE_BASE.exec(decl[2]);
         rows.push({ file, counter: decl[1], at: `${file}:${i + 1}`, init: decl[2], index: base ? BigInt(base[1]) : null });
-        continue;
       }
-      const reseed = PRIVATE_RESEED.exec(line);
-      if (reseed && !NON_HANDLE_COUNTERS.has(reseed[1])) reseeded.push(`${file}:${i + 1}: ${line.trim()}`);
     }
+    // Re-seeds: every assignment into a `_next*` name that is not its declaration.
+    for (const m of text.matchAll(PRIVATE_ASSIGN)) {
+      if (NON_HANDLE_COUNTERS.has(m[1])) continue;
+      const lineStart = text.lastIndexOf("\n", m.index - 1) + 1;
+      if (/^\s*(?:let|var|const)\s+$/.test(text.slice(lineStart, m.index))) continue;
+      const at = `${file}:${text.slice(0, m.index).split("\n").length}`;
+      reseeded.push(`${at}: ${text.slice(lineStart, text.indexOf("\n", m.index)).trim()}`);
+    }
+    const imports = (text.match(PRIVATE_IMPORT) ?? []).length;
+    if (rows.some((r) => r.file === file) && imports !== 1) importsMissing.push(`${file}: ${imports} import line(s)`);
   }
-  return { rows, reseeded };
+  return { rows, reseeded, importsMissing };
 }
 
-test("MUT:private-table-source-shape — every private counter initialises at its own privateTableBase(i) and nothing ever re-seeds one", () => {
-  const { rows, reseeded } = scanPrivateDeclarations();
+test("MUT:private-table-source-shape — every private counter initialises at its own privateTableBase(i), its file imports it, and nothing ever re-seeds one", () => {
+  const { rows, reseeded, importsMissing } = scanPrivateDeclarations();
+  assert.deepEqual(
+    importsMissing,
+    [],
+    "MUT:private-table-source-shape — a file seeded from privateTableBase carries no exactly-one import of it (@ts-nocheck hides the missing name from tsc; the module throws ReferenceError at load)",
+  );
   assert.deepEqual(
     reseeded,
     [],
     "MUT:private-table-source-shape — a private counter is re-assigned; the initialiser is the only seed a private table has, so a re-seed at `1n` reopens #254 unseen",
+  );
+  assert.equal(
+    new Set(rows.map((r) => r.file)).size,
+    20,
+    "MUT:private-table-source-shape — 20 files carry the private counters (issue #254)",
   );
   assert.equal(
     rows.length,
@@ -1122,6 +1149,20 @@ test("MUT:private-table-source-shape — every private counter initialises at it
     [],
     "MUT:private-table-source-shape — two private tables share one sub-slice, so their numbers coincide again",
   );
+});
+
+test("MUT:private-table-modules-load — every seeded glue module evaluates, so its privateTableBase import is really there", async () => {
+  // The structural half of the import check above: `@ts-nocheck` keeps tsc from
+  // seeing a missing name, and esbuild bundles a free identifier without a word,
+  // so the first thing that notices a deleted import is the module's own load.
+  // MUT:private-table-modules-load
+  const files = [...new Set(scanPrivateDeclarations().rows.map((r) => r.file))];
+  for (const file of files) {
+    await assert.doesNotReject(
+      () => import(new URL(file, SRC_DIR)),
+      `MUT:private-table-modules-load — ${file} did not evaluate: a seeded file without its privateTableBase import throws ReferenceError at load`,
+    );
+  }
 });
 
 // ------
