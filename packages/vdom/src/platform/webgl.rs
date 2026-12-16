@@ -9,8 +9,8 @@
 //! Floats stay floats end to end (`f32`, GL's own width): the generated
 //! `_domain-canvas.wit` maps `GLfloat` to `u64` (issue #216), which is why the
 //! interface is handwritten (`packages/browser-worlds/wit/handwritten/webgl.wit`).
-//! The op set is the initial subset: clear, compile + link a program, upload one
-//! vertex buffer, draw, read the framebuffer back.
+//! The op set is the initial subset: clear, compile + link a program, upload
+//! vertex / index buffers, draw, read the framebuffer back.
 
 use crate::platform::dom::DomOps;
 

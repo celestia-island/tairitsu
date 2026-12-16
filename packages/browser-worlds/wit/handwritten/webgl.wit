@@ -5,7 +5,7 @@
 /// cannot carry `0.2`, a clip-space coordinate or a normalised colour channel —
 /// every real shader call needs fractions. Here the float parameters are `f32`,
 /// GL's own width, and the op set is what a first real consumer needs: clear the
-/// canvas, compile and link a program, upload one vertex buffer, draw it, read
+/// canvas, compile and link a program, upload vertex / index buffers, draw, read
 /// the framebuffer back. Every op is WebGL 1 shaped and runs unchanged on a
 /// `webgl2` context.
 ///

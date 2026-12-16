@@ -1200,7 +1200,7 @@ def list_pairs(only_compared: bool = False) -> int:
     Without the flag the unimplemented ops are listed too, which is useful for diffing
     the world but is NOT the number EXPECTED_ARITY_COMPARED holds — that distinction is
     why this flag exists (the how-to-update note used to point at the full listing,
-    which yields 609 rather than 329).
+    which yields 644 rather than 364).
     """
     wired = check_wit_ops.wired_interfaces()
     implementations = implementation_arities(REGISTRY)
