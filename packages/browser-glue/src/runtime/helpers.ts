@@ -81,7 +81,12 @@ globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L
   // nobody can remove (live count 1 -> 2 -> flat at 2, and one click then fires
   // the handler twice); with it the count stays at 1.
   const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
-  if (known !== undefined) {
+  // The identity hit must come from THIS segment. A draw context carries a
+  // canvas-segment number (bit 31, '+BT+'canvasShared.ts'+BT+'); re-using it here would
+  // file the context under the element table and hand the guest a number the
+  // 27 direct readers would answer as an Element — the exact shape the canvas
+  // table exists to end. MUT:canvas-identity-store-both-ways
+  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) === 0n) {
     // One object, one NUMBER — and both tables name it. The number may have
     // been minted by the node/text adapter (an element first reached through
     // `node-list.item`), and 27 readers outside this file read
@@ -110,7 +115,9 @@ globalThis.__storeNode = function (node: Node | null) {
   // would hand the guest a number that resolves to nothing.
   if (!node) return undefined;
   const known = isIdentityKey(node) ? globalThis.__nodeIdentity.get(node) : undefined;
-  if (known !== undefined) return known;
+  // Same segment rule as '+BT+'__storeElement'+BT+': a canvas draw context is not a
+  // node, and its bit-31 number must not be answered as one. MUT:canvas-identity-store-both-ways
+  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) === 0n) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__nodeHandles.set(handle, node);
   if (isIdentityKey(node)) globalThis.__nodeIdentity.set(node, handle);
@@ -188,6 +195,10 @@ export function storeElement(el: any) { // ts-escape-ok: retires with L40
   // hit registration included.
   if (!el) return undefined;
   const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
+  // No canvas-segment check here on purpose: the global copy above has already
+  // re-pointed the identity table at an element-segment number for any object
+  // that reached both stores, so this twin can only ever see an
+  // element-segment hit (measured: removing the check changes no outcome).
   if (known !== undefined) {
     globalThis.__elementHandles.set(known, el);
     return known;
@@ -203,6 +214,8 @@ export function storeNode(node: Node | null) {
   // the WeakMap key guard.
   if (!node) return undefined;
   const known = isIdentityKey(node) ? globalThis.__nodeIdentity.get(node) : undefined;
+  // No canvas-segment check here on purpose — same reasoning as the twin
+  // storeElement above.
   if (known !== undefined) return known;
   const handle = globalThis.__nextHandle++;
   globalThis.__nodeHandles.set(handle, node);

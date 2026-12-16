@@ -47,9 +47,10 @@ the adapter would answer *"is installed but exports no render()"* forever — a 
 error naming the wrong cause. An island the host does not install answers a named `err`,
 never an empty render. The default is **emitted
 from the registry** (`registryInterfaceNames()`), and the test in
-`packages/browser-glue/test/instance.test.ts` asserts the emitted list against the registry's keys, the shim list against the
-six modules, and the count against 31 — so a hand edit of the emitter's map, a
-dropped interface or a new one without a matching registry entry all fail. The
+`packages/browser-glue/test/instance.test.ts` re-emits into a fresh directory and
+compares the emitted list with the registry's keys, the shim list with the six
+modules, and the count with 31 — so a hand edit of the emitter's map, a dropped
+interface or a new one without a matching registry entry all fail. The
 data file itself is a build artifact; it is not shipped as a source of truth.
 
 ## Denial semantics

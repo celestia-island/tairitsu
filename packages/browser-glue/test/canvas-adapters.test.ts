@@ -103,6 +103,8 @@ function exportsOf(iface) {
  * really drove it, and `getContext` answers the SAME object for a repeated id,
  * which is the DOM contract the handle identity relies on.
  */
+const { CANVAS_CONTEXT_HANDLE_BIT } = await import(join(PKG, "src", "runtime", "instance.ts"));
+
 function fakeCanvas() {
   const calls = [];
   const context = {
@@ -293,6 +295,63 @@ test("a context first reached as a NODE still answers a handle its own table res
   assert.deepEqual(calls, [["fillRect", 1, 2, 3, 4]], "the answered handle must drive the canvas");
 });
 
+
+test("a draw context stored as a node or element keeps its own segment number", async () => {
+  // The mirror of the identity-reuse case above: `__nodeIdentity` is shared,
+  // so a context that reaches `__storeElement` / `__storeNode` (a future
+  // adapter, or a guest passing the wrong kind) already has a CANVAS-segment
+  // number. Answering it here would file the context under the element
+  // table, where the 27 direct readers would paint it as an Element — the
+  // shape the dedicated canvas table exists to end.
+  // MUT:canvas-identity-store-both-ways
+  const canvasGlue = exportsOf("html-canvas-element");
+  const { element, context } = fakeCanvas();
+  const canvasHandle = globalThis.__storeElement(element);
+  const contextHandle = canvasGlue.getContext(canvasHandle, "2d", undefined);
+
+  const asElement = globalThis.__storeElement(context as unknown as Element);
+  assert.notEqual(asElement, contextHandle, "storing the context as an element must not answer the canvas number");
+  assert.equal(
+    (asElement as bigint) & CANVAS_CONTEXT_HANDLE_BIT,
+    0n,
+    "the element answer must sit in the element segment",
+  );
+  assert.equal(
+    globalThis.__elementHandles.get(contextHandle),
+    undefined,
+    "the canvas number must never be filed under the element table",
+  );
+
+  // The node store gets a FRESH context whose identity still points at its
+  // canvas handle — after the element pass above, the identity table would
+  // already name the element answer and the node guard would be unexercised.
+  // MUT:canvas-identity-store-both-ways (node direction)
+  const { element: element2, context: context2 } = fakeCanvas();
+  const canvasHandle2 = globalThis.__storeElement(element2);
+  const contextHandle2 = canvasGlue.getContext(canvasHandle2, "2d", undefined);
+  const asNode = globalThis.__storeNode(context2 as unknown as Node);
+  assert.notEqual(asNode, contextHandle2, "storing the context as a node must not answer the canvas number");
+  assert.equal((asNode as bigint) & CANVAS_CONTEXT_HANDLE_BIT, 0n);
+  assert.equal(
+    globalThis.__nodeHandles.get(contextHandle2),
+    undefined,
+    "the canvas number must never be filed under the node table",
+  );
+
+  // Both copies agree, as everywhere else in this file. The twins carry no
+  // canvas-segment check of their own: by the time a twin runs, the global
+  // store has already re-pointed the identity table at an element-segment
+  // number, so the twin can only ever see an element-segment hit.
+  const { storeElement: moduleStoreElement, storeNode: moduleStoreNode } = await import(
+    join(PKG, "src", "runtime", "helpers.ts")
+  );
+  assert.equal(moduleStoreElement(context as unknown as Element), asElement);
+  assert.equal(moduleStoreNode(context2 as unknown as Node), asNode);
+
+  // And the context still resolves through its own table.
+  assert.equal(globalThis.__canvasContextHandles.get(contextHandle), context);
+});
+
 test("get-context answers ONE handle for one context, so the guest can cache it", () => {
   // The guest holds the number in `wit_platform.rs`'s `CanvasContext` (a u64) and
   // calls back with it. A fresh number per call would leave it unable to tell two
@@ -389,24 +448,30 @@ test("a context handle and an element handle never resolve into each other's tab
   // The guard is the ONLY thing that refuses here: give the element handle a
   // live entry in the context table, so only the segment bit can still say
   // no. Without the guard this call would drive the canvas.
-  globalThis.__canvasContextHandles.set(canvasHandle, context);
-  assert.throws(
-    () => rectGlue.fillRect(canvasHandle, 0, 0, 1, 1),
-    /is not a canvas context handle \(wrong segment\)/,
-    "a live entry under an element-segment number must still be refused",
-  );
-  globalThis.__canvasContextHandles.delete(canvasHandle);
+  try {
+    globalThis.__canvasContextHandles.set(canvasHandle, context);
+    assert.throws(
+      () => rectGlue.fillRect(canvasHandle, 0, 0, 1, 1),
+      /is not a canvas context handle \(wrong segment\)/,
+      "a live entry under an element-segment number must still be refused",
+    );
+  } finally {
+    globalThis.__canvasContextHandles.delete(canvasHandle);
+  }
 
   // The mirror direction: the element lookup refuses a context handle by its
   // segment too, and the same structural overlap proves that guard is live.
   // MUT:canvas-segment-guard-element
-  globalThis.__elementHandles.set(contextHandle, element);
-  assert.throws(
-    () => globalThis.__lookupElement(contextHandle),
-    /Element handle .* not found/,
-    "a context-segment number must not resolve as an element even with a live entry",
-  );
-  globalThis.__elementHandles.delete(contextHandle);
+  try {
+    globalThis.__elementHandles.set(contextHandle, element);
+    assert.throws(
+      () => globalThis.__lookupElement(contextHandle),
+      /Element handle .* not found/,
+      "a context-segment number must not resolve as an element even with a live entry",
+    );
+  } finally {
+    globalThis.__elementHandles.delete(contextHandle);
+  }
 
   // The context still resolves through its own table.
   rectGlue.fillRect(contextHandle, 2, 3, 4, 5);
@@ -476,9 +541,6 @@ test("a disposed instance stops resolving its canvas contexts", async () => {
   // instance seed, and the canvas counter must reset INTO ITS OWN SEGMENT. A
   // bare-seed reset would put the next context back in the element segment.
   // MUT:canvas-counter-segment-reset
-  const { CANVAS_CONTEXT_HANDLE_BIT } = await import(
-    join(PKG, "src", "runtime", "instance.ts")
-  );
   assert.equal(
     withInstance(instance, () => globalThis.__nextCanvasContext),
     instance.seed | CANVAS_CONTEXT_HANDLE_BIT,
