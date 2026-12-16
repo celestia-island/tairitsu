@@ -44,7 +44,7 @@ fn run(args: &[&str], root: &Path) -> Output {
 
 /// The recipe block for `head` in the justfile, by indentation: the head line
 /// and every following indented line. The printed `--print-wiring` output must
-/// equal this byte-for-byte.
+/// equal this block line for line, ignoring the body indentation.
 fn recipe_block(justfile: &str, head: &str) -> String {
     let lines: Vec<&str> = justfile.lines().collect();
     let start = lines
@@ -63,6 +63,27 @@ fn recipe_block(justfile: &str, head: &str) -> String {
         }
     }
     block
+}
+
+/// A block without body indentation: the head line as written, then every body
+/// line with its leading whitespace removed and trailing whitespace kept.
+///
+/// MUT:wiring-print-indent - `--print-wiring` renders whatever indent the
+/// justfile pins (or four spaces when it pins none), so comparing raw bytes
+/// would red a perfectly healthy tab-indented justfile. The recipe NAME,
+/// dependencies and body tokens are still compared exactly.
+fn without_body_indent(block: &str) -> String {
+    let mut lines = block.lines();
+    let mut out = String::new();
+    if let Some(head) = lines.next() {
+        out.push_str(head);
+        out.push('\n');
+    }
+    for line in lines {
+        out.push_str(line.trim_start());
+        out.push('\n');
+    }
+    out
 }
 
 #[test]
@@ -110,9 +131,9 @@ fn the_real_just_dump_drives_the_wiring_and_print_wiring_matches_the_justfile() 
     );
     let head = printed.lines().next().expect("printed recipe has a head");
     assert_eq!(
-        recipe_block(&justfile, head),
-        printed,
-        "--print-wiring must equal the justfile recipe block byte-for-byte"
+        without_body_indent(&recipe_block(&justfile, head)),
+        without_body_indent(&printed),
+        "--print-wiring must equal the justfile recipe block apart from body indentation"
     );
     let checked = run(&["--check"], root);
     assert!(

@@ -179,7 +179,12 @@ test-full: build-test-wasm test-unit test-unit-dynamic test-integration
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
 # Run all checks (cargo check + run examples)
-test:
+#
+# The two bootstrap-order recipes are dependencies (not body steps) so that
+# `just test` — what .github/workflows/test.yml runs — executes the gate and the
+# real-just integration test. Wiring into `ci` alone would leave both unrun on
+# GitHub; the gate refuses either closure losing them.
+test: bootstrap-order-check bootstrap-order-wiring-test
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     @echo "Running comprehensive checks..."
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

@@ -4,8 +4,15 @@
 //! The gate asks two questions of the recipe graph just gives it:
 //!
 //! 1. `bootstrap-order-check` and `bootstrap-order-wiring-test` are in the
-//!    transitive dependency closure of `ci`;
+//!    transitive dependency closure of `ci` and of `test` (the recipe CI runs);
 //! 2. each body is exactly one line whose shell tokens are its `WIRING*_COMMAND`.
+//!
+//! A recipe's BODY is not the whole story: just also honours `attributes`
+//! (`[script('/bin/true')]`, `[confirm(..)]`, `[working-directory(..)]`, an
+//! os-gate such as `[windows]`), a `shebang` body and the file-level
+//! `settings.shell`. Any of those can make just run something else while the
+//! body still reads like the gate, so the gate recipe must carry NO attribute,
+//! no shebang, and the justfile must run under a POSIX `sh`/`bash` with `-c`.
 //!
 //! The graph comes from just's own parser. Its JSON dump format was declared
 //! stable in just 1.15.0 (the `--dump-format json` flag itself exists since
@@ -25,6 +32,10 @@ pub const WIRING_RECIPE: &str = "bootstrap-order-check";
 
 /// The aggregate recipe that must reach the gate.
 pub const CI_RECIPE: &str = "ci";
+
+/// The recipe `.github/workflows/test.yml` runs. Wiring into `ci` alone would
+/// mean the gate never runs on GitHub, so both closures are required.
+pub const TEST_RECIPE: &str = "test";
 
 /// The exact argv the wiring recipe must run.
 pub const WIRING_COMMAND: &str = "cargo run --quiet --package tairitsu-bootstrap-order -- --check";
@@ -60,12 +71,25 @@ pub struct Recipe {
     pub dependencies: Vec<String>,
     pub parameters: usize,
     pub quiet: bool,
+    /// The attribute list as just serialized it (a bare string for a bare
+    /// attribute, an object for one with arguments). Empty means none.
+    pub attributes: Vec<Value>,
+    /// A body whose first line starts with `#!` is run by that interpreter, not
+    /// by the shell, so the body text says nothing about what executes.
+    pub shebang: bool,
 }
 
 /// The recipe graph keyed by recipe name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecipeGraph {
     pub recipes: BTreeMap<String, Recipe>,
+    /// `settings.shell` from the dump: `None` when the justfile sets no shell
+    /// (just's own default), `Some((command, arguments))` otherwise.
+    pub shell: Option<(String, Vec<String>)>,
+    /// `settings.indentation`: the recipe-body indent just was told to use, or
+    /// `None` when the justfile leaves it free (just then accepts any single
+    /// consistent indent, including a tab).
+    pub indentation: Option<String>,
 }
 
 /// Parse and validate one recipe from the dump.
@@ -146,13 +170,83 @@ fn parse_recipe(key: &str, value: &Value) -> Result<Recipe, String> {
         .get("quiet")
         .and_then(Value::as_bool)
         .ok_or_else(|| format!("just dump: recipe `{key}` has no boolean `quiet` field"))?;
+    let attributes_value = object
+        .get("attributes")
+        .ok_or_else(|| format!("just dump: recipe `{key}` has no `attributes` field"))?;
+    let attributes = attributes_value
+        .as_array()
+        .ok_or_else(|| format!("just dump: recipe `{key}` field `attributes` is not an array"))?;
+    let shebang = object
+        .get("shebang")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| format!("just dump: recipe `{key}` has no boolean `shebang` field"))?;
     Ok(Recipe {
         name: name.to_string(),
         body,
         dependencies,
         parameters: parameters_array.len(),
         quiet,
+        attributes: attributes.clone(),
+        shebang,
     })
+}
+
+fn parse_shell(settings: Option<Value>) -> Result<Option<(String, Vec<String>)>, String> {
+    let Some(object) = parse_settings(settings)? else {
+        return Ok(None);
+    };
+    let Some(shell) = object.get("shell") else {
+        return Ok(None);
+    };
+    if shell.is_null() {
+        return Ok(None);
+    }
+    let shell = shell
+        .as_object()
+        .ok_or_else(|| "just dump: `settings.shell` is not a JSON object".to_string())?;
+    let command = shell
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "just dump: `settings.shell` has no string `command`".to_string())?;
+    let arguments = shell
+        .get("arguments")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "just dump: `settings.shell` has no `arguments` array".to_string())?
+        .iter()
+        .map(|argument| {
+            argument.as_str().map(str::to_string).ok_or_else(|| {
+                "just dump: `settings.shell.arguments` holds a non-string entry".to_string()
+            })
+        })
+        .collect::<Result<Vec<String>, String>>()?;
+    Ok(Some((command.to_string(), arguments)))
+}
+
+fn parse_settings(
+    settings: Option<Value>,
+) -> Result<Option<serde_json::Map<String, Value>>, String> {
+    let Some(settings) = settings else {
+        return Ok(None);
+    };
+    if settings.is_null() {
+        return Ok(None);
+    }
+    settings
+        .as_object()
+        .cloned()
+        .map(Some)
+        .ok_or_else(|| "just dump: `settings` is not a JSON object".to_string())
+}
+
+fn parse_indentation(settings: Option<Value>) -> Result<Option<String>, String> {
+    let Some(object) = parse_settings(settings)? else {
+        return Ok(None);
+    };
+    match object.get("indentation") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err("just dump: `settings.indentation` is not a string".to_string()),
+    }
 }
 
 /// Parse the complete `just --dump --dump-format json` output.
@@ -176,7 +270,22 @@ pub(crate) fn parse_dump(text: &str) -> Result<RecipeGraph, String> {
     for (key, value) in recipes_object {
         recipes.insert(key.clone(), parse_recipe(key, value)?);
     }
-    Ok(RecipeGraph { recipes })
+    // `settings` is required: without it the shell the body runs under is
+    // unknown, and assuming a default is exactly the fail-open this gate is
+    // meant to close.
+    let settings = Some(
+        object
+            .get("settings")
+            .ok_or_else(|| "just dump: has no `settings` field".to_string())?
+            .clone(),
+    );
+    let shell = parse_shell(settings.clone())?;
+    let indentation = parse_indentation(settings)?;
+    Ok(RecipeGraph {
+        recipes,
+        shell,
+        indentation,
+    })
 }
 
 /// Parse `just --version`'s first line: `just <major>.<minor>.<patch>`.
@@ -416,10 +525,59 @@ fn recipe_problems(
                     recipe.parameters
                 ));
             }
+            // A gate recipe carries no attribute. The allowlist is empty on
+            // purpose: `[script(/bin/true)]` replaces the body outright,
+            // `[confirm(..)]` refuses to run non-interactively,
+            // `[working-directory(..)]` runs it elsewhere, and an os gate such
+            // as `[windows]` decides at parse time whether the recipe exists -
+            // each of those keeps the body text intact while just runs
+            // something else (or nothing).
+            if !recipe.attributes.is_empty() {
+                problems.push(format!(
+                    "justfile: the `{recipe_name}` recipe carries {} attribute(s) {} - a gate recipe carries no attribute: `[script(..)]` replaces the body, `[confirm(..)]` refuses to run, `[working-directory(..)]` runs elsewhere, and an os gate hides the recipe",
+                    recipe.attributes.len(),
+                    recipe
+                        .attributes
+                        .iter()
+                        .map(|attribute| attribute.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if recipe.shebang {
+                problems.push(format!(
+                    "justfile: the `{recipe_name}` recipe body starts with `#!` - just runs a shebang body through that interpreter, so the body tokens are not the command that executes"
+                ));
+            }
             problems.extend(body_problems(recipe, expected_command));
         }
     }
     problems
+}
+
+/// The shell a justfile recipe body runs under.
+///
+/// `None` means the justfile sets no `shell`, which is just's own default
+/// (`sh -cu`); that is accepted. When `shell` IS set it must still be a POSIX
+/// shell invoked with `-c`, so `set shell := ["true", "-c"]` and
+/// `["bash", "-cu"]` are refusals: both keep the body text but change what runs.
+pub(crate) fn shell_problem(shell: Option<&(String, Vec<String>)>) -> Option<String> {
+    let (command, arguments) = shell?;
+    let name = Path::new(command)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(command.as_str());
+    if !matches!(name, "sh" | "bash") {
+        return Some(format!(
+            "justfile: `settings.shell` is `{command}` - the gate command must run under a POSIX `sh` or `bash`, because any other interpreter executes the body text as its own language"
+        ));
+    }
+    if arguments.len() != 1 || arguments[0] != "-c" {
+        return Some(format!(
+            "justfile: `settings.shell` arguments are {arguments:?} - the gate command must run as `{command} -c <line>`; extra or different shell flags change how the body is interpreted"
+        ));
+    }
+    None
 }
 
 fn reachable_from(graph: &RecipeGraph, start: &str) -> (BTreeSet<String>, BTreeSet<String>) {
@@ -443,6 +601,9 @@ fn reachable_from(graph: &RecipeGraph, start: &str) -> (BTreeSet<String>, BTreeS
 /// The wiring problems of a recipe graph, independent of how it was loaded.
 pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
     let mut problems = Vec::new();
+    if let Some(problem) = shell_problem(graph.shell.as_ref()) {
+        problems.push(problem);
+    }
     if let Some(ci) = graph.recipes.get(CI_RECIPE) {
         if ci.parameters != 0 {
             problems.push(format!(
@@ -476,6 +637,22 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
             "justfile: no `{CI_RECIPE}` recipe - the gate cannot be wired into a normal verification pass"
         ));
     }
+    // `ci` is the local aggregate; `.github/workflows/test.yml` runs `just test`.
+    // Wiring only into `ci` leaves the gate unrun on GitHub.
+    if graph.recipes.contains_key(TEST_RECIPE) {
+        let (reachable, _) = reachable_from(graph, TEST_RECIPE);
+        for recipe in [WIRING_RECIPE, WIRING_TEST_RECIPE] {
+            if !reachable.contains(recipe) {
+                problems.push(format!(
+                    "justfile: `{recipe}` is not reachable from `{TEST_RECIPE}` through the dependency closure - the workflow at .github/workflows/test.yml runs `just {TEST_RECIPE}`, so the gate would never run on GitHub; put it in the `{TEST_RECIPE}` dependencies (directly or through another recipe)"
+                ));
+            }
+        }
+    } else {
+        problems.push(format!(
+            "justfile: no `{TEST_RECIPE}` recipe - .github/workflows/test.yml runs `just {TEST_RECIPE}`, so the gate has no CI entry point"
+        ));
+    }
     problems.extend(recipe_problems(
         graph,
         WIRING_RECIPE,
@@ -505,7 +682,15 @@ pub fn wiring_problems_at(root: &Path) -> Vec<String> {
 
 /// Render the wiring recipe exactly as the graph has it. The integration test
 /// reconciles this output byte-for-byte with the repo justfile.
-pub(crate) fn print_wiring_from_graph(graph: &RecipeGraph) -> Result<String, String> {
+///
+/// `indent` is the justfile's own body indent when `settings.indentation` pins
+/// one; otherwise `None` and four spaces are used. The integration test reads
+/// the justfile's real indent and passes it, so a tab-indented (or otherwise
+/// re-indented) block reconciles instead of reddening on the printer.
+pub(crate) fn print_wiring_with_indent(
+    graph: &RecipeGraph,
+    indent: Option<&str>,
+) -> Result<String, String> {
     let recipe = graph.recipes.get(WIRING_RECIPE).ok_or_else(|| {
         format!(
             "justfile: no `{WIRING_RECIPE}` recipe in the dump to print - `bootstrap-order --check` reports the wiring refusal"
@@ -528,6 +713,10 @@ pub(crate) fn print_wiring_from_graph(graph: &RecipeGraph) -> Result<String, Str
         output.push_str(&recipe.dependencies.join(" "));
     }
     output.push('\n');
+    let indent = indent
+        .map(str::to_string)
+        .or_else(|| graph.indentation.clone())
+        .unwrap_or_else(|| "    ".to_string());
     for (index, line) in recipe.body.iter().enumerate() {
         let text = literal_line(line).ok_or_else(|| {
             format!(
@@ -535,15 +724,29 @@ pub(crate) fn print_wiring_from_graph(graph: &RecipeGraph) -> Result<String, Str
                 index + 1
             )
         })?;
-        output.push_str("    ");
+        output.push_str(&indent);
         output.push_str(&text);
         output.push('\n');
     }
     Ok(output)
 }
 
+/// Render the wiring recipe with the justfile's configured indent (or four
+/// spaces when the justfile leaves indentation free).
+pub fn print_wiring_from_graph(graph: &RecipeGraph) -> Result<String, String> {
+    print_wiring_with_indent(graph, None)
+}
+
 /// Print the wiring recipe from just's own dump.
+///
+/// The indent is `settings.indentation` when the justfile pins one, else four
+/// spaces. The gate never reads the justfile's text: the recipe NAME, its
+/// dependencies and every body token come from just's dump, and the printer
+/// only decides how deep to indent the block it writes out. The integration
+/// test reconciles the result with the real justfile token-wise, so a
+/// tab-indented justfile is not a false red.
 pub fn print_wiring(root: &Path) -> Result<String, String> {
     let graph = load_recipe_graph(root)?;
-    print_wiring_from_graph(&graph)
+    let indent = graph.indentation.clone();
+    print_wiring_with_indent(&graph, indent.as_deref())
 }

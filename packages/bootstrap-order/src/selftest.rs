@@ -987,17 +987,21 @@ mod tests {
             "the unmutated fixture must be accepted"
         );
         let cases: Vec<(&str, &str, DumpMutation)> = vec![
-            // MUT:wiring-ci-dep-removed — dropping the gate from `ci`'s dependencies must red: the transitive closure no longer reaches it.
+            // MUT:wiring-ci-dep-removed — dropping the gate from BOTH `ci` and
+            // `test` must red: the ci closure no longer reaches it (either one
+            // alone still reaches it, which is the point of requiring both).
             (
                 "wiring-ci-dep-removed",
                 "not reachable from `ci` through the dependency closure",
                 Box::new(|dump| {
-                    let dependencies = dump["recipes"]["ci"]["dependencies"]
-                        .as_array_mut()
-                        .expect("ci dependencies");
-                    dependencies.retain(|dependency| {
-                        dependency["recipe"] != "bootstrap-order-check"
-                    });
+                    for aggregate in ["ci", "test"] {
+                        let dependencies = dump["recipes"][aggregate]["dependencies"]
+                            .as_array_mut()
+                            .expect("aggregate dependencies");
+                        dependencies.retain(|dependency| {
+                            dependency["recipe"] != "bootstrap-order-check"
+                        });
+                    }
                 }),
             ),
             // MUT:wiring-recipe-renamed — renaming the gate recipe must red: the dump no longer names bootstrap-order-check.
@@ -1176,6 +1180,7 @@ mod tests {
                 "wiring-mapped-argument",
                 "not reachable from `ci` through the dependency closure",
                 Box::new(|dump| {
+                    dump["recipes"]["test"]["dependencies"] = serde_json::json!([]);
                     dump["recipes"]["ci"]["dependencies"] = serde_json::json!([{
                         "arguments": ["bootstrap-order-check"],
                         "recipe": "wit-sync-check",
@@ -1259,17 +1264,20 @@ mod tests {
                         serde_json::json!(5);
                 }),
             ),
-            // MUT:wiring-ci-wiring-test-dep-removed — dropping the real-just test recipe from ci must red too: ci must reach both wiring recipes.
+            // MUT:wiring-ci-wiring-test-dep-removed — dropping the real-just test
+            // recipe from both aggregates must red too: ci must reach both.
             (
                 "wiring-ci-wiring-test-dep-removed",
                 "`bootstrap-order-wiring-test` is not reachable from `ci` through the dependency closure",
                 Box::new(|dump| {
-                    let dependencies = dump["recipes"]["ci"]["dependencies"]
-                        .as_array_mut()
-                        .expect("ci dependencies");
-                    dependencies.retain(|dependency| {
-                        dependency["recipe"] != "bootstrap-order-wiring-test"
-                    });
+                    for aggregate in ["ci", "test"] {
+                        let dependencies = dump["recipes"][aggregate]["dependencies"]
+                            .as_array_mut()
+                            .expect("aggregate dependencies");
+                        dependencies.retain(|dependency| {
+                            dependency["recipe"] != "bootstrap-order-wiring-test"
+                        });
+                    }
                 }),
             ),
             // MUT:wiring-test-body-changed — the real-just test recipe body must keep its exact tokens; dropping --ignored must red.
@@ -1311,6 +1319,140 @@ mod tests {
                 Box::new(|dump| {
                     dump["recipes"]["bootstrap-order-check"]["quiet"] =
                         serde_json::json!("yes");
+                }),
+            ),
+            // MUT:wiring-attributes-missing — a recipe without `attributes` is a
+            // schema refusal, not an empty list.
+            (
+                "wiring-attributes-missing",
+                "has no `attributes` field",
+                Box::new(|dump| {
+                    let _ = dump["recipes"]["bootstrap-order-check"]
+                        .as_object_mut()
+                        .expect("gate recipe")
+                        .remove("attributes");
+                }),
+            ),
+            // MUT:wiring-shebang-missing — a recipe without `shebang` is a
+            // schema refusal too.
+            (
+                "wiring-shebang-missing",
+                "has no boolean `shebang` field",
+                Box::new(|dump| {
+                    let _ = dump["recipes"]["bootstrap-order-check"]
+                        .as_object_mut()
+                        .expect("gate recipe")
+                        .remove("shebang");
+                }),
+            ),
+            // MUT:wiring-attrib-script — `[script('/bin/true')]` replaces the body
+            // with an interpreter call: the gate would not run at all.
+            (
+                "wiring-attrib-script",
+                "carries 1 attribute(s)",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-check"]["attributes"] = serde_json::json!([{
+                        "script": {"command": "/bin/true", "arguments": []}
+                    }]);
+                }),
+            ),
+            // MUT:wiring-attrib-confirm — `[confirm(..)]` refuses to run without
+            // an interactive answer, so a non-interactive run exits non-zero.
+            (
+                "wiring-attrib-confirm",
+                "carries 1 attribute(s)",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-check"]["attributes"] =
+                        serde_json::json!([{"confirm": "sure?"}]);
+                }),
+            ),
+            // MUT:wiring-attrib-os — an os gate plus a second attribute: just
+            // decides at parse time whether the recipe even exists.
+            (
+                "wiring-attrib-os",
+                "carries 2 attribute(s)",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-check"]["attributes"] =
+                        serde_json::json!(["windows", {"no-exit-message": true}]);
+                }),
+            ),
+            // MUT:wiring-shebang — a `#!` body is run by that interpreter, so the
+            // body text is not the command.
+            (
+                "wiring-shebang",
+                "body starts with `#!`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-check"]["shebang"] =
+                        serde_json::Value::Bool(true);
+                }),
+            ),
+            // MUT:wiring-settings-shell — `set shell := ["true", "-c"]` keeps the
+            // body text and runs a different program.
+            (
+                "wiring-settings-shell",
+                "must run under a POSIX `sh` or `bash`",
+                Box::new(|dump| {
+                    dump["settings"]["shell"] =
+                        serde_json::json!({"command": "true", "arguments": ["-c"]});
+                }),
+            ),
+            // MUT:wiring-settings-shell-flags — a POSIX shell with an extra flag
+            // (`-cu`) still changes how the body is interpreted.
+            (
+                "wiring-settings-shell-flags",
+                "must run as `bash -c <line>`",
+                Box::new(|dump| {
+                    dump["settings"]["shell"] =
+                        serde_json::json!({"command": "bash", "arguments": ["-cu"]});
+                }),
+            ),
+            // MUT:wiring-settings-missing — a dump without `settings` is a schema
+            // refusal rather than an assumed default shell.
+            (
+                "wiring-settings-missing",
+                "has no `settings` field",
+                Box::new(|dump| {
+                    let _ = dump.as_object_mut().expect("object").remove("settings");
+                }),
+            ),
+            // MUT:wiring-test-closure-dep-removed — `ci` alone is not enough:
+            // .github/workflows/test.yml runs `just test`, so dropping the gate
+            // from `test` must red while `ci` still carries it.
+            (
+                "wiring-test-closure-dep-removed",
+                "not reachable from `test` through the dependency closure",
+                Box::new(|dump| {
+                    let dependencies = dump["recipes"]["test"]["dependencies"]
+                        .as_array_mut()
+                        .expect("test dependencies");
+                    dependencies
+                        .retain(|dependency| dependency["recipe"] != "bootstrap-order-check");
+                }),
+            ),
+            // MUT:wiring-test-closure-wiring-test-dep-removed — the CI closure
+            // rule applies to the real-just test recipe too.
+            (
+                "wiring-test-closure-wiring-test-dep-removed",
+                "`bootstrap-order-wiring-test` is not reachable from `test` through the dependency closure",
+                Box::new(|dump| {
+                    let dependencies = dump["recipes"]["test"]["dependencies"]
+                        .as_array_mut()
+                        .expect("test dependencies");
+                    dependencies.retain(|dependency| {
+                        dependency["recipe"] != "bootstrap-order-wiring-test"
+                    });
+                }),
+            ),
+            // MUT:wiring-test-missing — without a `test` recipe the workflow at
+            // .github/workflows/test.yml has nothing to run.
+            (
+                "wiring-test-missing",
+                "no `test` recipe",
+                Box::new(|dump| {
+                    let _ = dump["recipes"]
+                        .as_object_mut()
+                        .expect("recipes")
+                        .remove("test");
                 }),
             ),
         ];
@@ -1394,6 +1536,28 @@ mod tests {
         assert!(
             printed.starts_with(&format!("@{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n")),
             "MUT:wiring-at-prefix-print: got {printed:?}"
+        );
+    }
+
+    /// MUT:wiring-print-indent — --print-wiring must render the justfile's own
+    /// body indent. A tab-indented recipe (legal when `settings.indentation` is
+    /// unset) printed as four spaces would red the byte reconciliation against
+    /// a perfectly healthy justfile.
+    #[test]
+    fn print_wiring_follows_the_requested_indent() {
+        let graph = parse_dump(include_str!("../tests/fixtures/justfile.dump.json"))
+            .expect("fixture parses");
+        let tabbed = crate::wiring::print_wiring_with_indent(&graph, Some("\t")).expect("renders");
+        assert_eq!(
+            tabbed,
+            format!("{WIRING_RECIPE}:\n\t{WIRING_COMMAND}\n"),
+            "MUT:wiring-print-indent: a tab indent must be rendered as a tab"
+        );
+        let pinned = print_wiring_from_graph(&graph).expect("renders");
+        assert_eq!(
+            pinned,
+            format!("{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n"),
+            "MUT:wiring-print-indent: the default render is four spaces"
         );
     }
 
@@ -1585,10 +1749,12 @@ mod tests {
         let mut dump: serde_json::Value =
             serde_json::from_str(include_str!("../tests/fixtures/justfile.dump.json"))
                 .expect("fixture is JSON");
-        let dependencies = dump["recipes"]["ci"]["dependencies"]
-            .as_array_mut()
-            .expect("ci dependencies");
-        dependencies.retain(|dependency| dependency["recipe"] != "bootstrap-order-check");
+        for aggregate in ["ci", "test"] {
+            let dependencies = dump["recipes"][aggregate]["dependencies"]
+                .as_array_mut()
+                .expect("aggregate dependencies");
+            dependencies.retain(|dependency| dependency["recipe"] != "bootstrap-order-check");
+        }
         let script = fake_just_with_dump(&dir, "just 1.59.0", &dump.to_string());
         let report = with_just_env(Some(&script), None, || {
             crate::gate::check(std::path::Path::new(REPO_ROOT))
