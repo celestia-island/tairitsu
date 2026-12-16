@@ -38,7 +38,7 @@ const WIT_FILE = join(REPO, "packages", "browser-worlds", "wit", "composed", "_h
 
 // Exactly what the page runs, in the order `runtime/index.ts` imports them.
 await import(join(PKG, "src", "runtime", "handles.ts"));
-await import(join(PKG, "src", "runtime", "helpers.ts"));
+const helpers = await import(join(PKG, "src", "runtime", "helpers.ts"));
 const { INTERFACES } = await import(join(PKG, "src", "runtime", "registry.ts"));
 const { CANVAS_CONTEXT_HANDLE_BIT, createInstance, disposeInstance, withInstance: runWith } = await import(
   join(PKG, "src", "runtime", "instance.ts"),
@@ -340,6 +340,8 @@ test("a null mint (lost context) answers WEBGL_NO_OBJECT, which the next op refu
     const ctx = glue.getContext(canvas, 1);
     assert.equal(glue.isContextLost(ctx), true);
     assert.equal(glue.createShader(ctx, 0x8b31), WEBGL_NO_OBJECT);
+    assert.equal(glue.createProgram(ctx), WEBGL_NO_OBJECT, "create-program answers the same none");
+    assert.equal(glue.createBuffer(ctx), WEBGL_NO_OBJECT, "create-buffer answers the same none");
     assert.equal(WEBGL_NO_OBJECT, 0n);
     assert.throws(() => glue.compileShader(ctx, WEBGL_NO_OBJECT), /wrong segment/, "the none must be loud at its next use");
   });
@@ -477,30 +479,53 @@ test("a webgl object first reached as a NODE still answers a handle its own tabl
   });
 });
 
-test("a node store on a GL object answers an element-segment handle, not the webgl number", () => {
-  // The reverse direction of the identity table: after the webgl store put its
-  // segment-15 number into `__nodeIdentity`, the element/node stores must NOT
-  // reuse it (they would answer a number `__lookupNode` then refuses). Each
-  // store reuses only its own segment and re-registers itself. (R1 round-2
-  // finding: the element store's old bit-31-clear test let segment 15 through.)
-  // MUT:element-store-reuses-webgl-number
+// Every element/node/text store — the globals the glue modules see AND the
+// module twins in `helpers.ts` — must refuse to adopt a webgl-segment number.
+// Each runs on a FRESH GL object that only the webgl store has seen, so a
+// store's own guard is what decides the answer (no earlier node store in the
+// same test can mask it — R2 round-3 finding).
+const IDENTITY_STORES: [string, (obj: unknown) => bigint | undefined][] = [
+  ["__storeElement", (o) => globalThis.__storeElement(o as Node)],
+  ["__storeNode", (o) => globalThis.__storeNode(o as Node)],
+  ["__storeText", (o) => globalThis.__storeText(o as Text)],
+  ["helpers.storeElement", (o) => helpers.storeElement(o as Node)],
+  ["helpers.storeNode", (o) => helpers.storeNode(o as Node)],
+  ["helpers.storeText", (o) => helpers.storeText(o as Text)],
+];
+for (const [label, store] of IDENTITY_STORES) {
+  test(`${label} on a GL object answers an element-segment handle, not the webgl number`, () => {
+    // MUT:element-store-reuses-webgl-number
+    withInstance(() => {
+      const glue = exportsOf();
+      const { element, gl, calls } = fakeWebGLCanvas();
+      const canvas = globalThis.__storeElement(element);
+      const ctx = glue.getContext(canvas, 1);
+      // The GL context object carries what each store needs (nodeType for
+      // element/node, data for text) and has NEVER been stored by them.
+      const obj = gl as unknown as { nodeType: number; tagName: string; data: string };
+      obj.nodeType = 1;
+      obj.tagName = "CANVAS";
+      obj.data = "gl";
+      const h = store(obj);
+      assert.notEqual(h, ctx, `${label} must not answer the webgl-segment number`);
+      assert.equal(handleSegment(h as bigint), HANDLE_SEGMENTS.element, `${label} mints in the element segment`);
+      assert.equal(globalThis.__nodeIdentity.get(gl), h, `${label} re-registers itself in the identity table`);
+      glue.clear(ctx, 0x4000);
+      assert.deepEqual(calls.filter(([n]) => n === "clear"), [["clear", 0x4000]], "the webgl handle still resolves after the store");
+    });
+  });
+}
+
+test("get-context refuses a foreign or dead canvas handle with a throw (not a none arm)", () => {
+  // The WIT doc says a non-live element handle is refused; `none` is only the
+  // DOM's null. Pinned so the doc and the adapter cannot drift (R2 round-3).
   withInstance(() => {
     const glue = exportsOf();
-    const { element, gl, calls } = fakeWebGLCanvas();
+    const { element } = fakeWebGLCanvas();
     const canvas = globalThis.__storeElement(element);
     const ctx = glue.getContext(canvas, 1);
-    (gl as unknown as { nodeType: number }).nodeType = 1;
-    const asNode = globalThis.__storeNode(gl as unknown as Node);
-    assert.notEqual(asNode, ctx, "the node store must not answer the webgl-segment number");
-    assert.equal(handleSegment(asNode), HANDLE_SEGMENTS.element, "the node store mints in the element segment");
-    assert.equal(globalThis.__lookupNode(asNode), gl, "the answered node handle resolves through __lookupNode");
-    // The text store has the same rule (a Text is a Node; it must not adopt a
-    // webgl-segment number either).
-    (gl as unknown as { nodeType: number; data: string }).data = "gl";
-    const asText = globalThis.__storeText(gl as unknown as Text);
-    assert.equal(handleSegment(asText), HANDLE_SEGMENTS.element, "the text store mints in the element segment");
-    glue.clear(ctx, 0x4000);
-    assert.deepEqual(calls.filter(([n]) => n === "clear"), [["clear", 0x4000]], "the webgl handle still resolves after the node store");
+    assert.throws(() => glue.getContext(0n, 1), /Element handle 0 not found/, "a dead handle is refused");
+    assert.throws(() => glue.getContext(ctx, 1), /wrong segment/, "a webgl handle is not an element handle");
   });
 });
 test("read-pixels-rgba-u8 refuses a negative size instead of clamping it silently", () => {
