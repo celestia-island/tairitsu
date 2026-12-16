@@ -3,9 +3,13 @@
 //!
 //! The gate asks two questions of the recipe graph just gives it:
 //!
-//! 1. `bootstrap-order-check` and `bootstrap-order-wiring-test` are in the
-//!    transitive dependency closure of `ci` and of `test` (the recipe CI runs);
-//! 2. each body is exactly one line whose shell tokens are its `WIRING*_COMMAND`.
+//! 1. `bootstrap-order-check`, `bootstrap-order-wiring-test` and
+//!    `bootstrap-order-example-test` are in the transitive dependency closure
+//!    of `ci` and of `test` (the recipe CI runs);
+//! 2. the first two bodies are exactly one line whose shell tokens are their
+//!    `WIRING*_COMMAND`. The third body is a guarded shell line (the CI
+//!    workflow strips the example out of the workspace), so only its shape is
+//!    pinned: no parameter, dependency, attribute or shebang.
 //!
 //! A recipe's BODY is not the whole story: just also honours `attributes`
 //! (`[script('/bin/true')]`, `[confirm(..)]`, `[working-directory(..)]`, an
@@ -48,6 +52,14 @@ pub const WIRING_TEST_RECIPE: &str = "bootstrap-order-wiring-test";
 /// The exact argv the real-just integration test recipe must run.
 pub const WIRING_TEST_COMMAND: &str =
     "cargo test --package tairitsu-bootstrap-order --test just_dump -- --ignored";
+
+/// The recipe that must run the example's behavioural pin (#236). Its BODY is
+/// not pinned token for token like the two above: it guards the test with a
+/// `cargo metadata` membership check, because the CI workflow strips
+/// `examples/website` out of the workspace before `just test`. What the gate
+/// pins is that both aggregates reach it and that just runs it as a plain
+/// shell recipe.
+pub const WIRING_EXAMPLE_RECIPE: &str = "bootstrap-order-example-test";
 
 /// Environment variable overriding the `just` binary.
 pub const JUST_BIN_ENV: &str = "JUST_BIN";
@@ -561,10 +573,13 @@ fn body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String> {
     problems
 }
 
-fn recipe_problems(
+/// The shape every wiring recipe must have, whatever its body: present, no
+/// parameters (an aggregate names it bare), no dependencies (just runs them
+/// first), no attribute (`[script(..)]` replaces the body, `[confirm(..)]`
+/// refuses a non-interactive run, an os gate hides the recipe), no shebang.
+fn recipe_shape_problems(
     graph: &RecipeGraph,
     recipe_name: &str,
-    expected_command: &str,
     missing_role: &str,
     parameter_role: &str,
 ) -> Vec<String> {
@@ -616,8 +631,23 @@ fn recipe_problems(
                     "justfile: the `{recipe_name}` recipe body starts with `#!` - just runs a shebang body through that interpreter, so the body tokens are not the command that executes"
                 ));
             }
-            problems.extend(body_problems(recipe, expected_command));
         }
+    }
+    problems
+}
+
+/// [`recipe_shape_problems`] plus the body rule: exactly one literal line
+/// whose shell tokens are `expected_command`.
+fn recipe_problems(
+    graph: &RecipeGraph,
+    recipe_name: &str,
+    expected_command: &str,
+    missing_role: &str,
+    parameter_role: &str,
+) -> Vec<String> {
+    let mut problems = recipe_shape_problems(graph, recipe_name, missing_role, parameter_role);
+    if let Some(recipe) = graph.recipes.get(recipe_name) {
+        problems.extend(body_problems(recipe, expected_command));
     }
     problems
 }
@@ -699,8 +729,15 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
                 "justfile: `{WIRING_TEST_RECIPE}` is not reachable from `{CI_RECIPE}` through the dependency closure - the real-just integration test would not run in `just ci`; put `{WIRING_TEST_RECIPE}` in the `{CI_RECIPE}` dependencies (directly or through another recipe)"
             ));
         }
+        if !reachable.contains(WIRING_EXAMPLE_RECIPE) {
+            problems.push(format!(
+                "justfile: `{WIRING_EXAMPLE_RECIPE}` is not reachable from `{CI_RECIPE}` through the dependency closure - the example's behavioural pin would not run in `just ci`; put `{WIRING_EXAMPLE_RECIPE}` in the `{CI_RECIPE}` dependencies (directly or through another recipe)"
+            ));
+        }
         for name in missing {
-            if (name == WIRING_RECIPE || name == WIRING_TEST_RECIPE)
+            if (name == WIRING_RECIPE
+                || name == WIRING_TEST_RECIPE
+                || name == WIRING_EXAMPLE_RECIPE)
                 && !graph.recipes.contains_key(&name)
             {
                 continue;
@@ -718,10 +755,10 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
     // Wiring only into `ci` leaves the gate unrun on GitHub.
     if graph.recipes.contains_key(TEST_RECIPE) {
         let (reachable, _) = reachable_from(graph, TEST_RECIPE);
-        for recipe in [WIRING_RECIPE, WIRING_TEST_RECIPE] {
+        for recipe in [WIRING_RECIPE, WIRING_TEST_RECIPE, WIRING_EXAMPLE_RECIPE] {
             if !reachable.contains(recipe) {
                 problems.push(format!(
-                    "justfile: `{recipe}` is not reachable from `{TEST_RECIPE}` through the dependency closure - the workflow at .github/workflows/test.yml runs `just {TEST_RECIPE}`, so the gate would never run on GitHub; put it in the `{TEST_RECIPE}` dependencies (directly or through another recipe)"
+                    "justfile: `{recipe}` is not reachable from `{TEST_RECIPE}` through the dependency closure - the workflow at .github/workflows/test.yml runs `just {TEST_RECIPE}`, so it would never be reached on GitHub; put it in the `{TEST_RECIPE}` dependencies (directly or through another recipe)"
                 ));
             }
         }
@@ -743,6 +780,12 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
         WIRING_TEST_COMMAND,
         "the real-just integration test cannot be run by ci",
         "it must be a plain recipe so `ci` runs it with no arguments",
+    ));
+    problems.extend(recipe_shape_problems(
+        graph,
+        WIRING_EXAMPLE_RECIPE,
+        "the example's behavioural pin cannot be run by hand, by test or by ci",
+        "it must be a plain recipe so `test` and `ci` run it with no arguments",
     ));
     problems
 }

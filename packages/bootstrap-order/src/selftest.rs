@@ -1500,6 +1500,84 @@ mod tests {
                         .remove("test");
                 }),
             ),
+            // MUT:wiring-ci-example-test-dep-removed — dropping the example
+            // test recipe from BOTH aggregates must red: the ci closure no
+            // longer reaches it (the `test` edge alone still reaches it, which
+            // is the point of requiring both).
+            (
+                "wiring-ci-example-test-dep-removed",
+                "`bootstrap-order-example-test` is not reachable from `ci` through the dependency closure",
+                Box::new(|dump| {
+                    for aggregate in ["ci", "test"] {
+                        let dependencies = dump["recipes"][aggregate]["dependencies"]
+                            .as_array_mut()
+                            .expect("aggregate dependencies");
+                        dependencies.retain(|dependency| {
+                            dependency["recipe"] != "bootstrap-order-example-test"
+                        });
+                    }
+                }),
+            ),
+            // MUT:wiring-test-closure-example-test-dep-removed — the test
+            // closure rule applies to the example test recipe too: dropped
+            // from `test` while `ci` still names it directly must red.
+            (
+                "wiring-test-closure-example-test-dep-removed",
+                "`bootstrap-order-example-test` is not reachable from `test` through the dependency closure",
+                Box::new(|dump| {
+                    let dependencies = dump["recipes"]["test"]["dependencies"]
+                        .as_array_mut()
+                        .expect("test dependencies");
+                    dependencies.retain(|dependency| {
+                        dependency["recipe"] != "bootstrap-order-example-test"
+                    });
+                }),
+            ),
+            // MUT:wiring-example-test-recipe-missing — a dump without the
+            // example test recipe is a refusal, never an empty shape.
+            (
+                "wiring-example-test-recipe-missing",
+                "no `bootstrap-order-example-test` recipe in the dump",
+                Box::new(|dump| {
+                    let _ = dump["recipes"]
+                        .as_object_mut()
+                        .expect("recipes")
+                        .remove("bootstrap-order-example-test");
+                }),
+            ),
+            // MUT:wiring-example-test-parameters — a parameterised example test
+            // recipe cannot be run bare by `test` or `ci`.
+            (
+                "wiring-example-test-parameters",
+                "`bootstrap-order-example-test` recipe takes 1 parameter",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["parameters"]
+                        .as_array_mut()
+                        .expect("parameters")
+                        .push(serde_json::json!({"name": "x"}));
+                }),
+            ),
+            // MUT:wiring-example-test-recipe-deps — a dependency on the example
+            // test recipe runs first; the pin can be intact and still not be
+            // the only thing executed.
+            (
+                "wiring-example-test-recipe-deps",
+                "`bootstrap-order-example-test` recipe has 1 dependency(ies)",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["dependencies"] =
+                        serde_json::json!([{"arguments": [], "recipe": "wit-sync-check", "star": null}]);
+                }),
+            ),
+            // MUT:wiring-example-test-attrib-os — an os gate decides at parse
+            // time whether the example test recipe exists on this platform.
+            (
+                "wiring-example-test-attrib-os",
+                "`bootstrap-order-example-test` recipe carries 1 attribute(s)",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["attributes"] =
+                        serde_json::json!(["windows"]);
+                }),
+            ),
         ];
         for (id, expected, mutate) in cases {
             let mut dump = baseline.clone();
@@ -1521,8 +1599,8 @@ mod tests {
     /// just's quiet `@` marker is accepted on a body line, and --print-wiring
     /// renders the quiet recipe with its `@` head.
     ///
-    /// MUT:wiring-transitive-dep — ci -> ci-route -> both wiring recipes must
-    /// be accepted (a direct-dependency-only closure would refuse it).
+    /// MUT:wiring-transitive-dep — ci -> ci-route -> all three wiring recipes
+    /// must be accepted (a direct-dependency-only closure would refuse it).
     /// MUT:wiring-at-prefix-body — a body line whose quiet marker is `@` is
     /// still the same shell tokens.
     /// MUT:wiring-at-prefix-print — a quiet recipe renders with `@` in
@@ -1535,7 +1613,8 @@ mod tests {
             "body": [["echo route"]],
             "dependencies": [
                 {"arguments": [], "recipe": "bootstrap-order-check", "star": null},
-                {"arguments": [], "recipe": "bootstrap-order-wiring-test", "star": null}
+                {"arguments": [], "recipe": "bootstrap-order-wiring-test", "star": null},
+                {"arguments": [], "recipe": "bootstrap-order-example-test", "star": null}
             ],
             "doc": null,
             "name": "ci-route",
@@ -1554,7 +1633,7 @@ mod tests {
         assert_eq!(
             refusal_of(&dump),
             Ok(()),
-            "MUT:wiring-transitive-dep: ci -> ci-route -> wiring recipes must be accepted"
+            "MUT:wiring-transitive-dep: ci -> ci-route -> all three wiring recipes must be accepted"
         );
 
         // MUT:wiring-at-prefix-body — the quiet marker is not a shell token.
@@ -1842,6 +1921,35 @@ mod tests {
             report.problems.iter().any(|problem| problem
                 .contains("not reachable from `ci` through the dependency closure")),
             "MUT:wiring-check-entry-ci-closure: got {:?}",
+            report.problems
+        );
+    }
+
+    /// MUT:wiring-check-entry-test-closure-example — a fake just returning
+    /// valid JSON with `bootstrap-order-example-test` removed from `test`
+    /// must make `check(root)` report the closure refusal through the real
+    /// entry point: `just bootstrap-order-check` is what reddens on that cut.
+    #[cfg(unix)]
+    #[test]
+    fn check_refuses_test_missing_example_test_through_the_entry_point() {
+        let dir = temp_dir("test-missing-example-test");
+        let mut dump: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/justfile.dump.json"))
+                .expect("fixture is JSON");
+        let dependencies = dump["recipes"]["test"]["dependencies"]
+            .as_array_mut()
+            .expect("test dependencies");
+        dependencies.retain(|dependency| dependency["recipe"] != "bootstrap-order-example-test");
+        let script = fake_just_with_dump(&dir, "just 1.59.0", &dump.to_string());
+        let report = with_just_env(Some(&script), None, || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            report.problems.iter().any(|problem| problem.contains(
+                "`bootstrap-order-example-test` is not reachable from `test` through the dependency closure"
+            )),
+            "MUT:wiring-check-entry-test-closure-example: got {:?}",
             report.problems
         );
     }

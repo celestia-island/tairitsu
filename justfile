@@ -184,7 +184,7 @@ test-full: build-test-wasm test-unit test-unit-dynamic test-integration
 # `just test` — what .github/workflows/test.yml runs — reaches the gate, the
 # real-just integration test and the example's behavioural pin. Wiring into
 # `ci` alone would leave all three unrun on GitHub; the gate refuses either
-# closure losing the first two, and the third is held by this line alone.
+# closure losing any of the three.
 test: bootstrap-order-check bootstrap-order-wiring-test bootstrap-order-example-test npm-glue-test
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     @echo "Running comprehensive checks..."
