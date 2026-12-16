@@ -242,6 +242,27 @@ def test_mirror_interface_declared_by_two_glue_files_is_red(tree: Path) -> None:
     ), output(completed)
 
 
+def test_runtime_export_that_is_not_a_function_names_the_runtime(tree: Path) -> None:
+    # The other half of the arm noun: the finding takes its noun from the arm, so the
+    # RUNTIME table must say "the runtime table's". Hardcoding either arm's noun turns
+    # one of the two controls red (review S2-1 on #261).
+    # MUT: runtime-not-a-function-noun -- hardcoding the mirror's noun in the finding
+    # turns this red while the mirror-side control stays green
+    patch(
+        tree / "packages" / "browser-glue" / "src" / "runtime" / "document.ts",
+        "  getBody() {\n    return globalThis.__storeElement(document.body);\n  },",
+        "  getBody: 42,",
+    )
+    completed = run_gate(tree, "--check")
+    assert completed.returncode == 1, output(completed)
+    assert re.search(
+        r"document\.get-body: the runtime table's 'getBody' is not a function, so it has no "
+        r"arity — an op that cannot be called is not an implementation",
+        output(completed),
+    ), output(completed)
+    assert "the mirror table's" not in output(completed), output(completed)
+
+
 def test_mirror_export_that_is_not_a_function_names_the_mirror(tree: Path) -> None:
     # An op whose table entry is not a function has no arity to compare, and the finding
     # must name the MIRROR's table: the first revision printed the runtime's noun for
@@ -268,7 +289,7 @@ def test_mirror_key_that_is_not_a_glue_specifier_is_red(tree: Path) -> None:
     # can leave the comparison without moving the compared count is a key spelled wrong
     # (a missing `@`, a wrong scope): none of its ops is ever looked up and the pin holds
     # at 324 because they were never counted. The gate must name the key, and this is the
-    # only finding that sees the shape — the control asserts the count pin stayed silent.
+    # only finding that sees the shape — the control asserts BOTH count pins stayed silent.
     # MUT: mirror-table-key-finding-dropped -- deleting the `table-key` finding (or
     # skipping the key silently) leaves this red-free
     patch(
@@ -284,7 +305,11 @@ def test_mirror_key_that_is_not_a_glue_specifier_is_red(tree: Path) -> None:
         r"world\)",
         output(completed),
     ), output(completed)
-    assert "expected 324" not in output(completed), output(completed)
+    # The count pins speak through these two phrases; either firing (whatever its numbers
+    # are) is what "the pin stayed silent" means here. A literal "expected 324" would not
+    # go red for a pin whose expected value was edited (review S3-2 on #261).
+    assert "implemented ops, expected" not in output(completed), output(completed)
+    assert "are on file, expected" not in output(completed), output(completed)
 
 
 def test_list_mirror_prints_the_mirror_allowance_relations(tree: Path) -> None:
@@ -305,6 +330,7 @@ def test_list_mirror_prints_the_mirror_allowance_relations(tree: Path) -> None:
         "element.request-fullscreen": "allow-impl-lt-wit",
     }, output(completed)
     assert not [row for row in rows if row[4] == "mismatch"], output(completed)
+
 
 def test_mirror_arm_fails_closed_when_the_mirror_is_missing(tree: Path) -> None:
     # A mirror the gate cannot import is not a mirror with zero disagreements. With the
