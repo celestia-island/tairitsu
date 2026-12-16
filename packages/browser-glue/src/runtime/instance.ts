@@ -30,6 +30,12 @@ export interface InstanceTables {
   nodeListHandles: Map<bigint, unknown>;
   cssStyleDeclarationHandles: Map<bigint, unknown>;
   mediaQueryListHandles: Map<bigint, unknown>;
+  // Canvas DRAW CONTEXTS (`canvasShared.ts`): a `CanvasRenderingContext2D` is
+  // reached by three WIT interfaces at once (`canvas-rect`,
+  // `canvas-fill-stroke-styles`, and the `get-context` that minted it), so it
+  // cannot ride the element table without every element reader in
+  // `platformHelpers.ts` answering a context as if it were an Element.
+  canvasContextHandles: Map<bigint, unknown>;
   // `add-listener` handlers by (list handle → callback id) and the id `onchange`
   // is bound to, so `removeListener` / `dispose` can detach what was attached.
   mediaQueryListListeners: Map<bigint, Map<bigint, (event: MediaQueryListEvent) => void>>;
@@ -90,6 +96,7 @@ export class TairitsuInstance {
     nodeListHandles: new Map(),
     cssStyleDeclarationHandles: new Map(),
     mediaQueryListHandles: new Map(),
+    canvasContextHandles: new Map(),
     mediaQueryListListeners: new Map(),
     mediaQueryListOnchange: new Map(),
     listenerHandles: new Map(),
@@ -124,6 +131,7 @@ export class TairitsuInstance {
     nextNodeList: this.seed,
     nextCssStyleDeclarationHandle: this.seed,
     nextMediaQueryListHandle: this.seed,
+    nextCanvasContext: this.seed,
     nextListenerHandle: this.seed,
     nextEventHandle: this.seed,
   };
@@ -312,6 +320,7 @@ const TABLE_NAMES = [
   "__nodeListHandles",
   "__cssStyleDeclarationHandles",
   "__mediaQueryListHandles",
+  "__canvasContextHandles",
   "__mediaQueryListListeners",
   "__mediaQueryListOnchange",
   "__listenerHandles",
@@ -335,6 +344,7 @@ const COUNTER_NAMES = [
   "__nextNodeList",
   "__nextCssStyleDeclarationHandle",
   "__nextMediaQueryListHandle",
+  "__nextCanvasContext",
   "__nextListenerHandle",
   "__nextEventHandle",
 ] as const;

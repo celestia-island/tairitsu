@@ -116,6 +116,34 @@ const WIRED = {
     module: "islandMarkdown",
     unwired: [],
   },
+  // The canvas host path. A component that draws imports all three
+  // unconditionally: `get-context` mints the handle and the other two take it as
+  // their `self` (see canvas-adapters.test.ts for the behaviour side and the
+  // context table the three of them share).
+  "html-canvas-element": {
+    wit: "_domain-html.wit",
+    module: "htmlCanvasElement",
+    // OffscreenCanvas is a handle type this runtime has no table for; the stub
+    // carries its full declared parameter list and throws not-implemented.
+    unwired: ["transfer-control-to-offscreen"],
+  },
+  "canvas-rect": {
+    wit: "_domain-html.wit",
+    module: "canvasRect",
+    unwired: [],
+  },
+  "canvas-fill-stroke-styles": {
+    wit: "_domain-html.wit",
+    module: "canvasFillStrokeStyles",
+    // The generative half, each needing an opaque CanvasGradient / CanvasPattern
+    // handle table on both sides of the boundary.
+    unwired: [
+      "create-linear-gradient",
+      "create-radial-gradient",
+      "create-conic-gradient",
+      "create-pattern",
+    ],
+  },
 };
 
 /** Function names declared by an interface in the composed WIT. */

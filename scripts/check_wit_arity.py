@@ -132,7 +132,7 @@ NODE_TIMEOUT_SECONDS = 180
 #
 # HOW TO UPDATE (a deliberate edit, never a blind bump):
 #   1. EXPECTED_ARITY_COMPARED = `python3 scripts/check_wit_arity.py --list-compared | wc -l`
-#      (310 today). NOT `--list`: that prints every declared op including the ~280 nobody
+#      (329 today). NOT `--list`: that prints every declared op including the ~280 nobody
 #      implements, and its count is not the number this pin holds.
 #      EXPECTED_ARITY_ALLOWED  = `grep -cv '^#' packages/browser-glue/wit-arity-allow.tsv`.
 #      The failing finding prints both numbers too, so a mismatch is self-describing;
@@ -143,7 +143,17 @@ NODE_TIMEOUT_SECONDS = 180
 # one op (`render`), the adapter exports it, and the two counts move together — a
 # declared op nobody implements would have moved `--list` (589 -> 590) without moving
 # this pin, which is the distinction the two numbers exist to make.
-EXPECTED_ARITY_COMPARED = 310
+# 310 -> 329 when the canvas host path was wired (issue #237): `html-canvas-element`
+# declares 8 ops and exports 8 (6 call through, 2 are stubs), `canvas-rect` declares 3
+# and exports 3, `canvas-fill-stroke-styles` declares 8 and exports 8 (four call
+# through to the context, four are full-signature stubs that throw `not-implemented`).
+# The stubs are full-signature ON PURPOSE: the ops gate counts an EXPORTED key as
+# implemented, so they are NOT in `wit-op-allow.tsv` (it would call the row stale), and
+# an arity allowance would claim a deliberate shortfall this code does not have. The
+# known gap is pinned by `test/canvas-adapters.test.ts` instead. 8 + 3 + 8 = 19, and
+# every digit of the difference is accounted for here. EXPECTED_ARITY_ALLOWED stays 3:
+# no allowance was added.
+EXPECTED_ARITY_COMPARED = 329
 EXPECTED_ARITY_ALLOWED = 3
 
 # A reason shorter than this is a placeholder, and a placeholder is how an allowance list
@@ -160,7 +170,7 @@ WIT_INTERFACE_RE = re.compile(r"^interface\s+([a-z0-9-]+)\s*\{", re.MULTILINE)
 # A blind spot, stated rather than assumed away: a func head at COLUMN 0 (no indentation)
 # is invisible to this pattern, and the ops gate line-anchored reader does not see it
 # either - so declaration-disagreement cannot fire for that shape, because both readers
-# miss the same func. What covers it is the pair of exact count pins (590 declared, 310
+# miss the same func. What covers it is the pair of exact count pins (609 declared, 329
 # compared): a func that silently leaves the world moves a number and reds. That is a
 # backstop, not a detection of the shape.
 WIT_FUNC_HEAD_RE = re.compile(r"^[ \t]+([a-z0-9][a-z0-9-]*)\s*:\s*func\b", re.MULTILINE)

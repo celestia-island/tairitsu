@@ -1,0 +1,91 @@
+/**
+ * The canvas draw-context table, and the one identity rule the whole canvas
+ * host path shares.
+ *
+ * A canvas holds ONE rendering context per context type, and every `getContext`
+ * call for a live type returns that same object. So `html-canvas-element`,
+ * `canvas-rect` and `canvas-fill-stroke-styles` are three WIT interfaces over
+ * ONE host object: `get-context` mints the handle, and `fill-rect` /
+ * `clear-rect` / `set-fill-style` receive it back as their `self`.
+ *
+ * That multi-interface reach is why the context cannot ride
+ * `__elementHandles`: 27 readers `get` that table DIRECTLY (`element.ts:17`,
+ * `observers.ts:4`, and 25 in `platformHelpers.ts` — the count `helpers.ts:89`
+ * carries) and would answer a `CanvasRenderingContext2D` as if it were an
+ * Element (`getBoundingClientRect` -> {0,0,0,0}, contenteditable ops -> a silent
+ * no-op). A dedicated table keeps every element lookup honest and still resolves
+ * across all three adapters.
+ *
+ * Per instance, like every other handle table (W4): a destroyed instance's
+ * contexts stop resolving, and the counter is seeded from the instance id so two
+ * instances never mint the same number for different objects.
+ *
+ * Identity is kept in `__nodeIdentity` (object -> the ONE handle it has), this
+ * runtime's reverse table for exactly this problem: the guest caches by the raw
+ * number (`wit_platform.rs`'s `CanvasContext` is a `u64`), so a repeated
+ * `get-context` that minted a fresh number would leave the guest unable to tell
+ * two calls apart and would grow the forward table on every render.
+ */
+
+/**
+ * The draw-context members this slice drives, spelled structurally.
+ *
+ * Deliberately NOT lib.dom's `CanvasRenderingContext2D`: three of these take or
+ * return a `CanvasImageSource` / `CanvasGradient` / `CanvasPattern`, and the WIT
+ * sides are opaque handles, so an intersection with lib.dom would demand
+ * conversions that do not exist.
+ */
+export interface CanvasContext2D {
+  strokeStyle: string;
+  fillStyle: string;
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): unknown;
+  createRadialGradient(
+    x0: number,
+    y0: number,
+    r0: number,
+    x1: number,
+    y1: number,
+    r1: number,
+  ): unknown;
+  createConicGradient(startAngle: number, x: number, y: number): unknown;
+  createPattern(image: unknown, repetition: string): unknown;
+  clearRect(x: number, y: number, w: number, h: number): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  strokeRect(x: number, y: number, w: number, h: number): void;
+}
+
+/**
+ * Mint (or re-use) the handle for a canvas draw context.
+ *
+ * Re-use is the point: `fill-rect`, `clear-rect` and `set-fill-style` all name
+ * the SAME context, so a second `get-context` must answer with the handle the
+ * guest already holds rather than a number naming a second entry.
+ */
+export function storeCanvasContext(context: unknown): bigint {
+  const key = context as object;
+  const known = globalThis.__nodeIdentity.get(key);
+  if (known !== undefined) {
+    // Re-register the forward entry: the identity table is a WeakMap, and a hit
+    // whose forward entry was dropped would answer with a dead handle.
+    globalThis.__canvasContextHandles.set(known, context);
+    return known;
+  }
+  const handle = globalThis.__nextCanvasContext++;
+  globalThis.__canvasContextHandles.set(handle, context);
+  globalThis.__nodeIdentity.set(key, handle);
+  return handle;
+}
+
+/**
+ * Resolve a canvas context handle, throwing when it is not live in this instance.
+ *
+ * Loud on purpose: a handle that resolved to the wrong table would make a canvas
+ * op read as an Element and silently do nothing.
+ */
+export function lookupCanvasContext(handle: bigint): CanvasContext2D {
+  const context = globalThis.__canvasContextHandles?.get(handle);
+  if (context === undefined) {
+    throw new Error("CanvasContext handle " + handle + " not found");
+  }
+  return context as CanvasContext2D;
+}
