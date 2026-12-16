@@ -76,8 +76,12 @@ WHAT THIS GATE DOES NOT DO
   which are allowed to be missing", and this gate builds on the same wiring helper rather
   than keeping a second copy of it.
 * It does not scan the second, published implementation under
-  packages/npm/celestia-tairitsu-web-glue/ (tracked in #219). That is a known uncovered
-  surface, stated in the PR body rather than assumed away.
+  packages/npm/celestia-tairitsu-web-glue/ (tracked in #253; #219 was closed for a
+  different reason and did not cover the mirror half). That is a known uncovered
+  surface, stated in the PR body rather than assumed away. The mirror's
+  `event-target.remove-event-listener` really did declare three parameters for the
+  WIT's two; that one adapter is fixed in #251 and pinned by
+  `MUT:mirror-remove-listener-arity`, but the gate still cannot see the rest.
 * The read audit hooks io.open / builtins.open, which is where Path.read_text and
   Path.read_bytes land. A read through os.open + os.read would not be recorded, so "this
   gate reads no runtime source" is a claim about the open/read_text path that a

@@ -30,6 +30,11 @@ import test from "node:test";
 
 globalThis.__elementHandles = new Map();
 
+// Handle SEGMENTS (issue #251): an "unknown handle" probe has to sit in the
+// ELEMENT slice, or the guard refuses it as a foreign table's number instead
+// of the reader answering its absent default.
+const { SEGMENTS, handleSegment, segmentBase } = await import("../src/handle-segments.ts");
+
 const glue = await import("../src/glue-html.ts");
 const { INTERFACES, htmlOptionElement_exports } = glue;
 
@@ -70,7 +75,8 @@ test("the registry binds the table under the interface's name", () => {
 });
 
 test("an unknown handle reads as absent and takes no write", () => {
-  const unknown = 987654321n;
+  const unknown = segmentBase(0n, "element") + 999_999n;
+  assert.equal(handleSegment(unknown), SEGMENTS.element, "the probe must be in the element slice");
   const expected = {
     getDisabled: false,
     getForm: undefined,

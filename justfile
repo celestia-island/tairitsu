@@ -184,7 +184,7 @@ test-full: build-test-wasm test-unit test-unit-dynamic test-integration
 # `just test` — what .github/workflows/test.yml runs — executes the gate and the
 # real-just integration test. Wiring into `ci` alone would leave both unrun on
 # GitHub; the gate refuses either closure losing them.
-test: bootstrap-order-check bootstrap-order-wiring-test
+test: bootstrap-order-check bootstrap-order-wiring-test npm-glue-test
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     @echo "Running comprehensive checks..."
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -269,7 +269,7 @@ wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
 # CI checks (format check + clippy + test)
-ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
+ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test wasip2-closure-check browser-glue-test npm-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
 
 # ------
@@ -396,6 +396,18 @@ bootstrap-order-wiring-test:
 # --experimental-strip-types resolves the TS sources through the repo hook).
 browser-glue-test:
     cd packages/browser-glue && node --experimental-strip-types --test "test/**/*.test.ts"
+
+# The npm mirror glue is a second copy of those readers (#251), so
+# `browser-glue-test` never sees it: its guard matrix and its WIT arity pin
+# (`MUT:mirror-remove-listener-arity` — jco binds positionally, so the check is
+# `Function.length` in the suite, not something tsc can see) live in this package
+# only. The suite runs with no node_modules; the typecheck is the one gate that
+# reads the two sources without `@ts-nocheck` (`glue-node-list.ts`,
+# `handle-segments.ts`), and it uses the browser-glue workspace's tsc when
+# `just init` has run, else npx the way `build-glue-runtime` fetches esbuild.
+npm-glue-test:
+    cd packages/npm/celestia-tairitsu-web-glue && node --experimental-strip-types --test "test/**/*.test.mjs"
+    cd packages/npm/celestia-tairitsu-web-glue && if [ -x ../../browser-glue/node_modules/.bin/tsc ]; then ../../browser-glue/node_modules/.bin/tsc --noEmit -p tsconfig.json; else npx --yes -p typescript@6.0.3 tsc --noEmit -p tsconfig.json; fi
 
 # Stage 3: the library-facing host client (load a component, call it
 # synchronously). Its contract — fail-closed load, W6 capability enforcement, the
