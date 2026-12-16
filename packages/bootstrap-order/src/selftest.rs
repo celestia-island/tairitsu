@@ -1622,6 +1622,66 @@ mod tests {
                         serde_json::json!([["variable", "python"]]);
                 }),
             ),
+            // MUT:wiring-example-test-body-comment-keyword-then — a `# then <cmd>;
+            // fi` body is only a comment: the `#` starts a word comment, the
+            // command is not at a command position, and the body must be refused
+            // (counting the literal word `then` behind a `#` accepted it once).
+            (
+                "wiring-example-test-body-comment-keyword-then",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "# then cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-echo-then-comment — `echo ok # then <cmd>;
+            // fi` runs only `echo ok`; the commented keyword must not make the
+            // command look like it stands at a command position.
+            (
+                "wiring-example-test-body-echo-then-comment",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "echo ok # then cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-comment-then — the comment form without
+            // the trailing `fi` must be refused as well.
+            (
+                "wiring-example-test-body-comment-then",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "# then cargo test --package tairitsu-website --test bootstrap_order"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-keyword-argument — `echo then <cmd>` puts
+            // `then` at an ARGUMENT position; it is not a keyword there, so the
+            // command is not at a command position and the body must be refused.
+            (
+                "wiring-example-test-body-keyword-argument",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "echo then cargo test --package tairitsu-website --test bootstrap_order"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-trailing-true — `<cmd>; true` runs the
+            // test and then overwrites its status; the successor after the
+            // separators is `true`, not `else` / `fi`, so the body is refused.
+            (
+                "wiring-example-test-body-trailing-true",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "if true; then cargo test --package tairitsu-website --test bootstrap_order; true; fi"
+                    ]]);
+                }),
+            ),
         ];
         for (id, expected, mutate) in cases {
             let mut dump = baseline.clone();
@@ -1704,6 +1764,20 @@ mod tests {
         assert!(
             printed.starts_with(&format!("@{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n")),
             "MUT:wiring-at-prefix-print: got {printed:?}"
+        );
+
+        // MUT:wiring-example-test-body-comment-after — a trailing `# comment`
+        // between the command and `fi` is skipped, not read as a word: with the
+        // `#` branch removed this healthy shape is refused.
+        let mut dump = fixture_dump();
+        dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+            "if true; then cargo test --package tairitsu-website --test bootstrap_order # ok",
+            "fi"
+        ]]);
+        assert_eq!(
+            refusal_of(&dump),
+            Ok(()),
+            "MUT:wiring-example-test-body-comment-after: a trailing comment must not refuse the body"
         );
 
         // MUT:wiring-settings-indentation-absent — a just 1.53.0 dump predates

@@ -10,7 +10,7 @@
 //!    `WIRING*_COMMAND`. The third body is a guarded shell line (the CI
 //!    workflow strips the example out of the workspace), so it is pinned as a
 //!    plain recipe whose body still runs its `WIRING_EXAMPLE_COMMAND` as a
-//!    shell statement of its own, not token for token.
+//!    command of its own whose status is the recipe's, not token for token.
 //!
 //! A recipe's BODY is not the whole story: just also honours `attributes`
 //! (`[script('/bin/true')]`, `[confirm(..)]`, `[working-directory(..)]`, an
@@ -59,12 +59,12 @@ pub const WIRING_TEST_COMMAND: &str =
 /// `cargo metadata` membership check, because the CI workflow strips
 /// `examples/website` out of the workspace before `just test`. What the gate
 /// pins is that both aggregates reach it, that just runs it as a plain shell
-/// recipe, and that its body still runs `WIRING_EXAMPLE_COMMAND` as a
-/// statement of its own.
+/// recipe, and that its body still runs `WIRING_EXAMPLE_COMMAND` as a command
+/// of its own whose status is the recipe's.
 pub const WIRING_EXAMPLE_RECIPE: &str = "bootstrap-order-example-test";
 
-/// The command the example-test recipe's body must still run as a shell
-/// statement of its own (see [`example_body_problems`]).
+/// The command the example-test recipe's body must still run as a command of
+/// its own whose status is the recipe's (see [`example_body_problems`]).
 pub const WIRING_EXAMPLE_COMMAND: &str =
     "cargo test --package tairitsu-website --test bootstrap_order";
 
@@ -659,16 +659,124 @@ fn recipe_problems(
     problems
 }
 
+/// One shell token of a recipe body: a word (quotes, escapes and `$` kept in
+/// the text, so a quoted command never equals the unquoted one) or an operator
+/// that ends a statement and restores the command position. A `#` at a word
+/// boundary comments out the rest of its line and produces no token at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BodyToken {
+    Word(String),
+    Operator(String),
+}
+
+/// Split a recipe body script into shell words and operators the way the shell
+/// sees them: quotes protect whitespace and operators, a backslash escapes the
+/// next character, and `#` at a word boundary comments out the rest of its
+/// line. Quote characters stay in the word text rather than being removed, so
+/// `"cargo"` is not the word `cargo`.
+fn body_tokens(script: &str) -> Vec<BodyToken> {
+    let chars: Vec<char> = script.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '\n' {
+            tokens.push(BodyToken::Operator("\n".to_string()));
+            index += 1;
+            continue;
+        }
+        if ch.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        if ch == '#' {
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+            continue;
+        }
+        let operator = match &chars[index..(index + 2).min(chars.len())] {
+            ['&', '&'] => Some("&&"),
+            ['|', '|'] => Some("||"),
+            _ => match ch {
+                ';' => Some(";"),
+                '|' => Some("|"),
+                '&' => Some("&"),
+                '(' => Some("("),
+                ')' => Some(")"),
+                _ => None,
+            },
+        };
+        if let Some(operator) = operator {
+            tokens.push(BodyToken::Operator(operator.to_string()));
+            index += operator.len();
+            continue;
+        }
+        let start = index;
+        let mut in_single = false;
+        let mut in_double = false;
+        while index < chars.len() {
+            let current = chars[index];
+            if in_single {
+                in_single = current != '\'';
+                index += 1;
+                continue;
+            }
+            if in_double {
+                if current == '\\' && index + 1 < chars.len() {
+                    index += 2;
+                    continue;
+                }
+                in_double = current != '"';
+                index += 1;
+                continue;
+            }
+            if current == '\'' {
+                in_single = true;
+                index += 1;
+                continue;
+            }
+            if current == '"' {
+                in_double = true;
+                index += 1;
+                continue;
+            }
+            if current == '\\' && index + 1 < chars.len() {
+                index += 2;
+                continue;
+            }
+            if current.is_whitespace() || matches!(current, ';' | '|' | '&' | '(' | ')') {
+                break;
+            }
+            index += 1;
+        }
+        tokens.push(BodyToken::Word(chars[start..index].iter().collect()));
+    }
+    tokens
+}
+
+/// Words that leave the next word at a command position when they stand at one
+/// themselves: the shell's leading keywords and the group openers. `fi`,
+/// `done`, `esac` and `}` close a compound and are not here - a `then` that is
+/// just an argument (`echo then <cmd>`) is not at a command position and is
+/// not a keyword either.
+const LEADING_KEYWORDS: &[&str] = &[
+    "then", "else", "do", "if", "elif", "while", "until", "for", "!", "{", "time",
+];
+
 /// The example-test recipe's body rule. The recipe is a guarded shell line (a
 /// `cargo metadata` membership check around the test), so it is not pinned
 /// token for token like the two exact-command recipes; what is pinned is that
-/// the command survives in the body as a shell statement of its own: the
-/// tokens of `expected_command` appear contiguously, after `then` / `else` /
-/// `do` (or at the start of the script) and followed by `else` / `fi` (or the
-/// end). A body that echoes the command, comments it out, or chains it with
-/// `|| true` / `| cat` is refused. This is a text pin on just's own dump, not
-/// an execution proof: a guard such as `if false; then <cmd>; fi` would still
-/// pass it.
+/// the command survives in the body as a command of its own: a proper shell
+/// word scan (quotes respected, `#` comments dropped, operators kept) finds
+/// the tokens of `expected_command` starting at a command position - the start
+/// of the script, after a separator, or after a leading keyword that is itself
+/// at a command position - and their status is the recipe's: after them comes
+/// nothing, or separators and then `else` / `fi` / `}` / `done` / `esac`. A
+/// body that echoes the command, comments it out behind a `# then`, makes
+/// `then` an argument, or chains it with `|| true` / `| cat` / `; true` is
+/// refused. This is a text pin on just's own dump, not an execution proof: a
+/// guard such as `if false; then <cmd>; fi` would still pass it.
 fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for (index, line) in recipe.body.iter().enumerate() {
@@ -699,38 +807,57 @@ fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String>
     }
     let script = script.trim_start();
     let script = script.strip_prefix('@').unwrap_or(script);
-    // `;` ends a statement, so splitting on it and on whitespace leaves the
-    // words of every statement in order. Quoted text is not unquoted: a command
-    // hidden inside a string keeps its quote on the token that opens it and
-    // therefore never matches the command's tokens.
-    let tokens: Vec<&str> = script
-        .split(|character: char| character.is_whitespace() || character == ';')
-        .filter(|token| !token.is_empty())
-        .collect();
+    let tokens = body_tokens(script);
     let wanted: Vec<&str> = expected_command.split_whitespace().collect();
-    let found = tokens
-        .windows(wanted.len())
-        .position(|window| window == wanted.as_slice());
-    let stands_alone = |index: usize| {
-        let before = if index == 0 {
-            None
-        } else {
-            Some(tokens[index - 1])
-        };
-        let after = tokens.get(index + wanted.len()).copied();
-        (
-            matches!(before, None | Some("then" | "else" | "do")),
-            matches!(after, None | Some("else" | "fi")),
-        )
+    let word_at = |index: usize| match tokens.get(index) {
+        Some(BodyToken::Word(word)) => Some(word.as_str()),
+        _ => None,
     };
-    if let Some(index) = found {
-        let (before_ok, after_ok) = stands_alone(index);
-        if before_ok && after_ok {
-            return Vec::new();
+    let mut command_position = true;
+    for index in 0..tokens.len() {
+        match &tokens[index] {
+            BodyToken::Operator(_) => command_position = true,
+            BodyToken::Word(word) => {
+                if !command_position {
+                    continue;
+                }
+                if LEADING_KEYWORDS.contains(&word.as_str()) {
+                    continue;
+                }
+                command_position = false;
+                let end = index + wanted.len();
+                if end > tokens.len() {
+                    continue;
+                }
+                let matches = wanted
+                    .iter()
+                    .enumerate()
+                    .all(|(offset, wanted)| word_at(index + offset) == Some(wanted));
+                if !matches {
+                    continue;
+                }
+                let mut after = end;
+                while matches!(
+                    tokens.get(after),
+                    Some(BodyToken::Operator(operator)) if operator == ";" || operator == "\n"
+                ) {
+                    after += 1;
+                }
+                let status_is_the_recipes = match tokens.get(after) {
+                    None => true,
+                    Some(BodyToken::Word(word)) => {
+                        matches!(word.as_str(), "else" | "fi" | "}" | "done" | "esac")
+                    }
+                    Some(BodyToken::Operator(_)) => false,
+                };
+                if status_is_the_recipes {
+                    return Vec::new();
+                }
+            }
         }
     }
     vec![format!(
-        "justfile: the `{}` recipe body must still run `{expected_command}` as a shell statement of its own (after `then` / `else` / `do` or at the start, followed by `else` / `fi` or the end); the guarded recipe runs the pin inside its membership check, so a body that replaces, comments out, echoes or chains the command is refused, found {:?}",
+        "justfile: the `{}` recipe body must still run `{expected_command}` as a command of its own whose status is the recipe's (at a command position - the start, after a separator, or after a leading keyword - and followed by nothing or, after separators, by `else` / `fi` / `}}` / `done` / `esac`); the guarded recipe runs the pin inside its membership check, so a body that replaces, comments out, echoes or chains the command is refused, found {:?}",
         recipe.name, script
     )]
 }
