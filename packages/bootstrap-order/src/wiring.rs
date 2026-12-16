@@ -1,0 +1,507 @@
+//! The justfile wiring half: read `just --dump --dump-format json`, never the
+//! justfile text.
+//!
+//! The gate asks two questions of the recipe graph just gives it:
+//!
+//! 1. `bootstrap-order-check` is in the transitive dependency closure of `ci`;
+//! 2. its body is exactly one line whose shell tokens are `WIRING_COMMAND`.
+//!
+//! The graph comes from just's own parser. Its JSON dump format was declared
+//! stable in just 1.15.0 (the `--dump-format json` flag itself exists since
+//! 0.10.4, but the schema was unstable before 1.15.0), so the gate refuses
+//! older just binaries instead of guessing at their shape. Every refusal is a
+//! problem: there is no text-scan fallback.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+/// The recipe that must run the gate.
+pub const WIRING_RECIPE: &str = "bootstrap-order-check";
+
+/// The aggregate recipe that must reach the gate.
+pub const CI_RECIPE: &str = "ci";
+
+/// The exact argv the wiring recipe must run.
+pub const WIRING_COMMAND: &str = "cargo run --quiet --package tairitsu-bootstrap-order -- --check";
+
+/// Environment variable overriding the `just` binary.
+pub const JUST_BIN_ENV: &str = "JUST_BIN";
+
+/// The first just release whose JSON dump format is stable. `--dump-format json`
+/// has existed since 0.10.4, but the changelog for 1.15.0 says "Stabilize JSON
+/// dump format" (#1633); the gate relies on that stable shape.
+pub const MIN_JUST_VERSION: (u64, u64, u64) = (1, 15, 0);
+
+/// How a body line fragment is represented in the dump: literal text, or an
+/// interpolation (`{{...}}`). The gate only accepts a literal command line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BodyFragment {
+    Literal(String),
+    Interpolation,
+}
+
+/// One recipe from `just --dump --dump-format json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recipe {
+    pub name: String,
+    pub body: Vec<Vec<BodyFragment>>,
+    pub dependencies: Vec<String>,
+    pub parameters: usize,
+    pub quiet: bool,
+}
+
+/// The recipe graph keyed by recipe name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipeGraph {
+    pub recipes: BTreeMap<String, Recipe>,
+}
+
+/// Parse and validate one recipe from the dump.
+fn parse_recipe(key: &str, value: &Value) -> Result<Recipe, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("just dump: recipe `{key}` is not a JSON object"))?;
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("just dump: recipe `{key}` has no string `name` field"))?;
+    if name != key {
+        return Err(format!(
+            "just dump: recipe key `{key}` disagrees with its `name` `{name}`"
+        ));
+    }
+    let body_value = object
+        .get("body")
+        .ok_or_else(|| format!("just dump: recipe `{key}` has no `body` field"))?;
+    let body_array = body_value
+        .as_array()
+        .ok_or_else(|| format!("just dump: recipe `{key}` field `body` is not an array"))?;
+    let mut body = Vec::with_capacity(body_array.len());
+    for (line_index, line_value) in body_array.iter().enumerate() {
+        let line_array = line_value.as_array().ok_or_else(|| {
+            format!(
+                "just dump: recipe `{key}` body line {} is not an array",
+                line_index + 1
+            )
+        })?;
+        let mut line = Vec::with_capacity(line_array.len());
+        for fragment in line_array {
+            match fragment {
+                Value::String(text) => line.push(BodyFragment::Literal(text.clone())),
+                Value::Array(_) => line.push(BodyFragment::Interpolation),
+                _ => {
+                    return Err(format!(
+                        "just dump: recipe `{key}` body line {} has a fragment that is neither a string nor an interpolation",
+                        line_index + 1
+                    ))
+                }
+            }
+        }
+        body.push(line);
+    }
+    let dependencies_value = object
+        .get("dependencies")
+        .ok_or_else(|| format!("just dump: recipe `{key}` has no `dependencies` field"))?;
+    let dependencies_array = dependencies_value
+        .as_array()
+        .ok_or_else(|| format!("just dump: recipe `{key}` field `dependencies` is not an array"))?;
+    let mut dependencies = Vec::with_capacity(dependencies_array.len());
+    for (dependency_index, dependency_value) in dependencies_array.iter().enumerate() {
+        let dependency_object = dependency_value.as_object().ok_or_else(|| {
+            format!(
+                "just dump: recipe `{key}` dependency {} is not an object",
+                dependency_index + 1
+            )
+        })?;
+        let target = dependency_object
+            .get("recipe")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                format!(
+                    "just dump: recipe `{key}` dependency {} has no string `recipe` field",
+                    dependency_index + 1
+                )
+            })?;
+        dependencies.push(target.to_string());
+    }
+    let parameters_value = object
+        .get("parameters")
+        .ok_or_else(|| format!("just dump: recipe `{key}` has no `parameters` field"))?;
+    let parameters_array = parameters_value
+        .as_array()
+        .ok_or_else(|| format!("just dump: recipe `{key}` field `parameters` is not an array"))?;
+    let quiet = object
+        .get("quiet")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| format!("just dump: recipe `{key}` has no boolean `quiet` field"))?;
+    Ok(Recipe {
+        name: name.to_string(),
+        body,
+        dependencies,
+        parameters: parameters_array.len(),
+        quiet,
+    })
+}
+
+/// Parse the complete `just --dump --dump-format json` output.
+///
+/// Missing or mistyped fields are refusals, never defaults: the gate must not
+/// silently read an absent `dependencies` array as an empty one. Extra fields
+/// are tolerated because the dump carries metadata this gate does not use.
+pub(crate) fn parse_dump(text: &str) -> Result<RecipeGraph, String> {
+    let root: Value = serde_json::from_str(text)
+        .map_err(|error| format!("just dump: not valid JSON: {error}"))?;
+    let object = root
+        .as_object()
+        .ok_or_else(|| "just dump: top-level JSON value is not an object".to_string())?;
+    let recipes_value = object
+        .get("recipes")
+        .ok_or_else(|| "just dump: missing the `recipes` field".to_string())?;
+    let recipes_object = recipes_value
+        .as_object()
+        .ok_or_else(|| "just dump: `recipes` is not an object keyed by recipe name".to_string())?;
+    let mut recipes = BTreeMap::new();
+    for (key, value) in recipes_object {
+        recipes.insert(key.clone(), parse_recipe(key, value)?);
+    }
+    Ok(RecipeGraph { recipes })
+}
+
+/// Parse `just --version`'s first line: `just <major>.<minor>.<patch>`.
+pub(crate) fn parse_just_version(output: &str) -> Result<(u64, u64, u64), String> {
+    let line = output.lines().next().unwrap_or("").trim();
+    let rest = line.strip_prefix("just ").ok_or_else(|| {
+        format!("just --version: expected `just <major>.<minor>.<patch>`, got `{line}`")
+    })?;
+    let token = rest.split_whitespace().next().unwrap_or("");
+    let mut parts = token.split('.');
+    let parse = |part: Option<&str>, label: &str| -> Result<u64, String> {
+        let part = part
+            .ok_or_else(|| format!("just --version: `{line}` is not `<major>.<minor>.<patch>`"))?;
+        if part.is_empty() || !part.chars().all(|character| character.is_ascii_digit()) {
+            return Err(format!(
+                "just --version: `{line}` has a non-numeric {label}"
+            ));
+        }
+        part.parse::<u64>()
+            .map_err(|error| format!("just --version: `{line}` has an invalid {label}: {error}"))
+    };
+    let major = parse(parts.next(), "major")?;
+    let minor = parse(parts.next(), "minor")?;
+    let patch = parse(parts.next(), "patch")?;
+    if parts.next().is_some() {
+        return Err(format!(
+            "just --version: `{line}` has more than three version components"
+        ));
+    }
+    Ok((major, minor, patch))
+}
+
+/// The refusal for a just binary older than the stable JSON dump format, if any.
+pub(crate) fn version_problem(version: (u64, u64, u64)) -> Option<String> {
+    if version >= MIN_JUST_VERSION {
+        return None;
+    }
+    Some(format!(
+        "just {}.{}.{} is older than the minimum {}.{}.{} - the JSON dump format was stabilized in 1.15.0 (`--dump-format json` itself exists since 0.10.4, but the earlier schema was not stable); install a newer just",
+        version.0, version.1, version.2, MIN_JUST_VERSION.0, MIN_JUST_VERSION.1, MIN_JUST_VERSION.2
+    ))
+}
+
+#[cfg(windows)]
+const EXECUTABLE_NAMES: &[&str] = &["just.exe", "just"];
+#[cfg(not(windows))]
+const EXECUTABLE_NAMES: &[&str] = &["just"];
+
+fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Resolve the just binary from an explicit `JUST_BIN` value and a `PATH` value.
+///
+/// `JUST_BIN` wins. A `JUST_BIN` that is set but not executable is an error and
+/// never falls back to `PATH`. With no `JUST_BIN`, the first executable `just`
+/// on `PATH` is used; none is a refusal with an install hint, never a
+/// text-scan fallback.
+pub(crate) fn resolve_just_in(
+    just_bin: Option<OsString>,
+    path: Option<OsString>,
+) -> Result<PathBuf, String> {
+    if let Some(value) = just_bin.filter(|value| !value.is_empty()) {
+        let candidate = PathBuf::from(value);
+        if !is_executable(&candidate) {
+            return Err(format!(
+                "just: {}={} is not an executable file - point it at a just >= {}.{}.{} binary, or unset it to use `just` from PATH",
+                JUST_BIN_ENV,
+                candidate.display(),
+                MIN_JUST_VERSION.0,
+                MIN_JUST_VERSION.1,
+                MIN_JUST_VERSION.2
+            ));
+        }
+        return Ok(candidate);
+    }
+    if let Some(path) = path {
+        for directory in std::env::split_paths(&path) {
+            for name in EXECUTABLE_NAMES {
+                let candidate = directory.join(name);
+                if is_executable(&candidate) {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    Err(format!(
+        "just: no `just` binary found ({} is unset and no `just` is on PATH) - install just >= {}.{}.{} (CI installs it with extractions/setup-just@v4; locally `cargo install just --locked` or download https://github.com/casey/just/releases) or set {}=/path/to/just",
+        JUST_BIN_ENV,
+        MIN_JUST_VERSION.0,
+        MIN_JUST_VERSION.1,
+        MIN_JUST_VERSION.2,
+        JUST_BIN_ENV
+    ))
+}
+
+/// Resolve the just binary from this process's environment.
+pub fn resolve_just() -> Result<PathBuf, String> {
+    resolve_just_in(std::env::var_os(JUST_BIN_ENV), std::env::var_os("PATH"))
+}
+
+fn run_just(just: &Path, root: Option<&Path>, arguments: &[&str]) -> Result<String, String> {
+    let mut command = Command::new(just);
+    if let Some(root) = root {
+        command.arg("--justfile").arg(root.join("justfile"));
+        command.arg("--working-directory").arg(root);
+    }
+    let output = command
+        .args(arguments)
+        .output()
+        .map_err(|error| format!("just: cannot run {}: {error}", just.display()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "just: `just {}` failed with {} - stderr follows verbatim:\n{}",
+            arguments.join(" "),
+            output.status,
+            stderr
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|error| {
+        format!(
+            "just: `just {}` printed non-UTF-8 output: {error}",
+            arguments.join(" ")
+        )
+    })
+}
+
+/// Run one already-resolved just binary against `root` and return its graph.
+pub(crate) fn load_recipe_graph_from(just: &Path, root: &Path) -> Result<RecipeGraph, String> {
+    let version_output = run_just(just, None, &["--version"])?;
+    let version = parse_just_version(&version_output)?;
+    if let Some(problem) = version_problem(version) {
+        return Err(problem);
+    }
+    let dump = run_just(just, Some(root), &["--dump", "--dump-format", "json"])?;
+    parse_dump(&dump)
+}
+
+/// Resolve just (`JUST_BIN` first, then `PATH`) and load the recipe graph.
+pub fn load_recipe_graph(root: &Path) -> Result<RecipeGraph, String> {
+    let just = resolve_just()?;
+    load_recipe_graph_from(&just, root)
+}
+
+fn literal_line(line: &[BodyFragment]) -> Option<String> {
+    let mut text = String::new();
+    for fragment in line {
+        match fragment {
+            BodyFragment::Literal(part) => text.push_str(part),
+            BodyFragment::Interpolation => return None,
+        }
+    }
+    Some(text)
+}
+
+/// The shell tokens of a literal body line. A leading `@` is just's quiet marker,
+/// not part of the command, so it is stripped before splitting.
+fn line_tokens(line: &[BodyFragment]) -> Option<Vec<String>> {
+    let text = literal_line(line)?;
+    let text = text.trim_start();
+    let text = text.strip_prefix('@').unwrap_or(text);
+    Some(
+        text.split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn body_problems(recipe: &Recipe) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (index, line) in recipe.body.iter().enumerate() {
+        if literal_line(line).is_none() {
+            problems.push(format!(
+                "justfile: the `{WIRING_RECIPE}` recipe body line {} contains a just interpolation - the gate command must be a literal line whose tokens can be read from the dump",
+                index + 1
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return problems;
+    }
+    let lines: Vec<Vec<String>> = recipe
+        .body
+        .iter()
+        .map(|line| line_tokens(line).unwrap_or_default())
+        .collect();
+    let expected: Vec<String> = WIRING_COMMAND
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if lines.len() == 1 && lines[0] == expected {
+        return Vec::new();
+    }
+    problems.push(format!(
+        "justfile: the `{WIRING_RECIPE}` recipe body must be exactly one line whose tokens are `{WIRING_COMMAND}`, found {:?} - a comment, an echo, another flag (`--check-x`), a shell operator (`|| true`, `| cat`), or an extra line all change the command just runs",
+        recipe
+            .body
+            .iter()
+            .map(|line| literal_line(line).unwrap_or_else(|| "<interpolation>".to_string()))
+            .collect::<Vec<_>>()
+    ));
+    problems
+}
+
+fn reachable_from(graph: &RecipeGraph, start: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut visited = BTreeSet::new();
+    let mut missing = BTreeSet::new();
+    let mut pending = vec![start.to_string()];
+    while let Some(name) = pending.pop() {
+        if !visited.insert(name.clone()) {
+            continue;
+        }
+        match graph.recipes.get(&name) {
+            Some(recipe) => pending.extend(recipe.dependencies.iter().cloned()),
+            None => {
+                missing.insert(name);
+            }
+        }
+    }
+    (visited, missing)
+}
+
+/// The wiring problems of a recipe graph, independent of how it was loaded.
+pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
+    let mut problems = Vec::new();
+    if let Some(ci) = graph.recipes.get(CI_RECIPE) {
+        if ci.parameters != 0 {
+            problems.push(format!(
+                "justfile: the `{CI_RECIPE}` recipe takes {} parameter(s) - the aggregate recipe must take none",
+                ci.parameters
+            ));
+        }
+        let (reachable, missing) = reachable_from(graph, CI_RECIPE);
+        if !reachable.contains(WIRING_RECIPE) {
+            problems.push(format!(
+                "justfile: `{WIRING_RECIPE}` is not reachable from `{CI_RECIPE}` through the dependency closure - the gate would never run on a normal verification pass; put `{WIRING_RECIPE}` in the `{CI_RECIPE}` dependencies (directly or through another recipe)"
+            ));
+        }
+        for name in missing {
+            if name == WIRING_RECIPE && !graph.recipes.contains_key(WIRING_RECIPE) {
+                continue;
+            }
+            problems.push(format!(
+                "justfile: `{name}` is a dependency in the recipe graph but is not a recipe in the dump"
+            ));
+        }
+    } else {
+        problems.push(format!(
+            "justfile: no `{CI_RECIPE}` recipe - the gate cannot be wired into a normal verification pass"
+        ));
+    }
+    match graph.recipes.get(WIRING_RECIPE) {
+        None => problems.push(format!(
+            "justfile: no `{WIRING_RECIPE}` recipe in the dump - the gate cannot be run by hand or by ci"
+        )),
+        Some(recipe) => {
+            if recipe.parameters != 0 {
+                problems.push(format!(
+                    "justfile: the `{WIRING_RECIPE}` recipe takes {} parameter(s) - it must be a plain recipe so `{CI_RECIPE}` and `just {WIRING_RECIPE}` run it with no arguments",
+                    recipe.parameters
+                ));
+            }
+            problems.extend(body_problems(recipe));
+        }
+    }
+    problems
+}
+
+/// Run just and return the wiring problems, or the single refusal that prevented
+/// reading the dump. A missing just, a non-zero exit, invalid JSON, a missing
+/// field and an old just are all refusals - never an empty list.
+pub fn wiring_problems_at(root: &Path) -> Vec<String> {
+    match load_recipe_graph(root) {
+        Ok(graph) => wiring_problems_from_graph(&graph),
+        Err(error) => vec![error],
+    }
+}
+
+/// Render the wiring recipe exactly as the graph has it. The integration test
+/// reconciles this output byte-for-byte with the repo justfile.
+pub(crate) fn print_wiring_from_graph(graph: &RecipeGraph) -> Result<String, String> {
+    let recipe = graph.recipes.get(WIRING_RECIPE).ok_or_else(|| {
+        format!(
+            "justfile: no `{WIRING_RECIPE}` recipe in the dump to print - `bootstrap-order --check` reports the wiring refusal"
+        )
+    })?;
+    if recipe.parameters != 0 {
+        return Err(format!(
+            "justfile: the `{WIRING_RECIPE}` recipe takes {} parameter(s); --print-wiring only renders a plain recipe",
+            recipe.parameters
+        ));
+    }
+    let mut output = String::new();
+    if recipe.quiet {
+        output.push('@');
+    }
+    output.push_str(&recipe.name);
+    output.push(':');
+    if !recipe.dependencies.is_empty() {
+        output.push(' ');
+        output.push_str(&recipe.dependencies.join(" "));
+    }
+    output.push('\n');
+    for (index, line) in recipe.body.iter().enumerate() {
+        let text = literal_line(line).ok_or_else(|| {
+            format!(
+                "justfile: the `{WIRING_RECIPE}` recipe body line {} contains a just interpolation - --print-wiring can only render literal text",
+                index + 1
+            )
+        })?;
+        output.push_str("    ");
+        output.push_str(&text);
+        output.push('\n');
+    }
+    Ok(output)
+}
+
+/// Print the wiring recipe from just's own dump.
+pub fn print_wiring(root: &Path) -> Result<String, String> {
+    let graph = load_recipe_graph(root)?;
+    print_wiring_from_graph(&graph)
+}

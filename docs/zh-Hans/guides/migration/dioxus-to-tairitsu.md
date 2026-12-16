@@ -448,50 +448,56 @@ fn App() -> Element {
 ### Tairitsu 最小示例
 
 ```rust
-use tairitsu_vdom::{Signal, VNode, VText};
+use tairitsu_hooks::use_signal;
 use tairitsu_macros::rsx;
+use tairitsu_vdom::{runtime, VNode, VText};
+use tairitsu_web::{init_runtime, WitPlatform};
 
 fn main() {
     // 由 browser-glue 主机引导
 }
 
-#[no_mangle]
-pub extern "C" fn tairitsu_component_bootstrap() {
-    let platform = tairitsu_web::WitPlatform::new().expect("Failed to create platform");
-    let app = App::new();
-    let vnode = app.render();
-    platform.mount_vnode_to_app(&vnode).expect("Failed to mount");
-}
+fn render() -> VNode {
+    // 在「帧」里调用的 hook。`use_signal` 把槽位存到帧运行那一刻处于激活状态的
+    // 组件上，所以这一帧必须在该组件的内部跑，而不是在它存在之前跑。
+    let count = use_signal(|| 0i32);
+    let display = count.clone();
+    let bump = count.clone();
 
-struct App {
-    count: Signal<i32>,
-}
-
-impl App {
-    fn new() -> Self {
-        Self {
-            count: Signal::new(0),
-        }
-    }
-
-    fn render(&self) -> VNode {
-        let count = self.count.clone();
-
-        rsx! {
-            div {
-                class: "app-container",
-                h1 { "Hello Tairitsu!" }
-                p { ..txt(&format!("Count: {}", count.get())) }
-                button {
-                    onclick: move |_| {
-                        let c = count.get();
-                        count.set(c + 1);
-                    },
-                    "Increment"
-                }
+    rsx! {
+        div {
+            class: "app-container",
+            h1 { "Hello Tairitsu!" }
+            p { ..txt(&format!("Count: {}", display.get())) }
+            button {
+                onclick: move |_| bump.set(bump.get() + 1),
+                "Increment"
             }
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tairitsu_component_bootstrap() {
+    // 1. 先注册应用的组件，再渲染任何东西。若反过来先渲染，这一帧里的 signal
+    //    会绑到一个一次性的组件上，之后每次 `set` 标记的都是没人渲染的组件——
+    //    更新静默消失，且不报错。
+    let component_id = runtime::use_component(render);
+
+    // 2. 在该组件内部渲染第一帧，让它调用的 hook 落在应用的槽位空间里。
+    let vnode = runtime::with_component(component_id, render);
+
+    // 3. 挂载并接上运行时。`mount_vnode_to_app` 返回的是渲染出来的根元素，
+    //    diff 补丁相对它寻址——必须把**同一个**根传给 `init_runtime`，
+    //    否则顶层补丁下标会按挂载父节点解析，第一次之后的更新全部静默丢失。
+    let platform = WitPlatform::new().expect("Failed to create platform");
+    let root = platform
+        .mount_vnode_to_app(vnode.clone())
+        .expect("Failed to mount");
+    init_runtime(root);
+
+    // 4. 把屏幕上这一份 vnode 存成基线，第一次更新就与它做 diff。
+    runtime::store_initial_vnode(component_id, vnode);
 }
 
 fn txt(value: &str) -> Vec<VNode> {
@@ -510,6 +516,7 @@ edition = "2024"
 [dependencies]
 tairitsu-vdom = { path = "../../../packages/vdom" }
 tairitsu-macros = { path = "../../../packages/macros" }
+tairitsu-hooks = { path = "../../../packages/hooks" }
 tairitsu-web = { path = "../../../packages/web", features = ["wit-bindings"] }
 anyhow = "1.0"
 
