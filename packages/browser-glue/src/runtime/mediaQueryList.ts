@@ -18,9 +18,16 @@
 // with `0` therefore clears the slot; a non-zero id is registered as the list's
 // single change callback.
 
+import { lookupIn } from "./handleSegments.ts";
+
 /** Thrown when a handle does not name a live MediaQueryList of this instance. */
 export function requireMediaQueryList(handle: bigint): MediaQueryList {
-  const list = globalThis.__mediaQueryListHandles?.get(handle);
+  // Segment check first (issue #249): a number another table minted is refused
+  // before this table is read, so a stale/foreign handle cannot answer as a
+  // list no matter what the table holds. Two refusals, two messages — a
+  // "not found" that swallowed the segment one would make the guard untestable.
+  // MUT:segment-media-query-guard
+  const list = lookupIn(globalThis.__mediaQueryListHandles, handle, "mediaQueryList");
   if (!list) throw new Error("MediaQueryList handle " + handle + " not found");
   return list;
 }
@@ -144,6 +151,11 @@ export const mediaQueryList_exports = {
   },
 
   getOnchange(self: bigint): bigint {
+    // Through `requireMediaQueryList` so the SEGMENT guard runs first: this
+    // getter answers `0n` (the WIT "unset" value) on a miss, and a foreign
+    // number that also read as `0n` would make a wrong-table handle look like a
+    // live list with no callback. MUT:segment-media-query-guard
+    requireMediaQueryList(self);
     return globalThis.__mediaQueryListOnchange?.get(self) ?? 0n;
   },
 

@@ -8,9 +8,16 @@
  * Handles are shared `__eventHandles` entries (`eventTarget.ts`).
  */
 
-/** The host-side DOM event behind a `wheel-event-handle`. */
+import { lookupIn } from "./handleSegments.ts";
+
+/**
+ * The host-side DOM event behind a `wheel-event-handle`.
+ *
+ * Same contract as `mouseEvent.ts`'s helper: `{}` for a table miss, a
+ * wrong-segment refusal for a number another table minted (issue #249).
+ */
 function eventOf(self: bigint): Partial<WheelEvent> {
-  return globalThis.__eventHandles?.get(self) ?? {};
+  return lookupIn(globalThis.__eventHandles, self, "event") ?? {};
 }
 
 export const wheelEvent_exports = {

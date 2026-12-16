@@ -472,6 +472,30 @@ test("MUT:identity-handles-still-resolve — every handle a walk returned resolv
 // ---------------------------------------------------------------------------
 // 4 — both copies: the global install and the module exports agree
 // ---------------------------------------------------------------------------
+test("MUT:segment-node-twin-guard — both lookupNode copies refuse a foreign-segment handle", async () => {
+  // `helpers.ts` carries TWO `lookupNode` implementations (the `globalThis` install
+  // the emitted glue calls, and the module export). Neither refused a number from
+  // another table's slice until this test existed: a foreign handle simply missed
+  // both node tables and produced the ordinary "Node handle N not found", which
+  // looks exactly like a stale handle. The segment sentence is what tells them
+  // apart, so deleting either copy's `requireSegment` reds this test.
+  // MUT:segment-node-twin-guard
+  const { segmentBase } = await import("../src/runtime/handleSegments.ts");
+  const { currentInstance } = await import("../src/runtime/instance.ts");
+  const foreign = segmentBase(currentInstance().seed, "nodeList") + 1n;
+  const expected = `handle ${foreign} is not an element/node handle (wrong segment)`;
+  assert.throws(
+    () => globalThis.__lookupNode(foreign),
+    (error: Error) => error.message === expected,
+    "MUT:segment-node-twin-guard — the global copy must refuse a foreign-segment handle by segment",
+  );
+  assert.throws(
+    () => moduleLookupNode(foreign),
+    (error: Error) => error.message === expected,
+    "MUT:segment-node-twin-guard — the module copy must refuse a foreign-segment handle by segment",
+  );
+});
+
 test("MUT:identity-both-copies-agree — the two helpers.ts copies answer with one handle", () => {
   // helpers.ts carries the same contract twice: the `globalThis.__*` install
   // (what the shipped glue calls — the only copy that survives in

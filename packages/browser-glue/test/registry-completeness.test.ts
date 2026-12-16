@@ -238,7 +238,11 @@ test("wheel-event: momentum is read from the event, not hard-coded", async () =>
   // (or the reverse). Signature coverage alone cannot catch this, so the
   // behaviour is pinned here.
   const { wheelEvent_exports } = await import("../src/runtime/wheelEvent.ts");
-  const handle = 9001n;
+  // The handle has to come from the EVENT segment (issue #249): this suite
+  // stubs the tables and counters itself, so `__nextEventHandle` is the number a
+  // real mint would have produced. A bare `9001n` sits in the element segment,
+  // where the segment guard refuses it before the momentum arms below run.
+  const handle = globalThis.__nextEventHandle++;
   const previous = globalThis.__eventHandles;
   try {
     globalThis.__eventHandles = new Map([[handle, { momentum: true }]]);

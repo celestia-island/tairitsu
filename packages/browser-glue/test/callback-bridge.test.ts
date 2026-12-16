@@ -744,14 +744,24 @@ test("handle DOMAIN table: every record getter mints into the table its reader u
     ["mutation-record", mutationRecord_exports, "getNextSibling", "nodeHandles", "elementHandles"],
     ["resize-observer-entry", resizeObserverEntry_exports, "getTarget", "elementHandles", "nodeHandles"],
   ];
-  let next = 9000n;
+  // Source handles are planted INTO the tables, so they have to be numbers the
+  // reader's own counter could have minted: each reader refuses a foreign
+  // segment before it reads (issue #249), and a bare 9000n is in no table's
+  // slice. Taking the next two from the REAL counters also keeps the row honest
+  // about the direction it pins (the caller passes a handle of the right table).
+  // Reserved for the WHOLE table: one record and one entry handle per row, so a
+  // row added to `rows` cannot silently re-use the previous row's number.
+  let next = instance.counters.nextMutationRecord;
+  instance.counters.nextMutationRecord += BigInt(rows.length);
+  let nextEntry = instance.counters.nextResizeObserverEntry;
+  instance.counters.nextResizeObserverEntry += BigInt(rows.length);
   for (const [iface, exportsOf, getter, expected, forbidden] of rows) {
     // A fresh store handle per row. (`__storeElement` / `__storeNode` mint a new
     // handle on every call anyway, so a shared record/entry cannot make a row
     // pass for the previous row's reason — what is per-row is the SOURCE handle,
     // so a getter that returned a stale handle would resolve in the wrong row.)
     const recordHandle = next++;
-    const entryHandle = next++;
+    const entryHandle = nextEntry++;
     instance.tables.mutationRecordHandles.set(recordHandle, record);
     instance.tables.resizeObserverEntryHandles.set(entryHandle, entry);
     const handle =

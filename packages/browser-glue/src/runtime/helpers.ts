@@ -1,3 +1,4 @@
+import { requireSegment } from "./handleSegments.ts";
 import { CANVAS_CONTEXT_HANDLE_BIT, installGlobalDelegates } from "./instance.ts";
 
 installGlobalDelegates();
@@ -137,14 +138,23 @@ globalThis.__storeText = function (text: Text | null) {
 };
 
 globalThis.__lookupElement = function (handle: bigint) {
-  // A canvas draw context has a handle in its own segment (bit 31 — see
-  // CANVAS_CONTEXT_HANDLE_BIT in instance.ts). It is not an Element, and its
-  // number must never answer as one: before the segment bit the counters'
-  // first handles coincided, so this function returned the root element for a
-  // context handle.
+  // TWO arms, in this order, and the order is the contract.
+  //
+  // First #248's canvas arm: a draw context has a handle in its own segment
+  // (bit 31 — see CANVAS_CONTEXT_HANDLE_BIT in instance.ts). It is not an
+  // Element, and its number must never answer as one: before the segment bit the
+  // counters' first handles coincided, so this function returned the root element
+  // for a context handle. A canvas number is ALSO a foreign segment to the guard
+  // below, so putting this arm second would trade #248's pinned sentence for the
+  // guard's.
   if ((handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
     throw new Error("Element handle " + handle + " not found");
   }
+  // Then the segment guard (issue #249): a number another table minted is refused
+  // BEFORE any table is read. Every counter starts in its own slice, and before
+  // the segments this lookup answered the ROOT ELEMENT for the first node-list
+  // handle of the same instance.
+  requireSegment(handle, "element");
   const el = globalThis.__elementHandles.get(handle);
   if (el) return el;
   // Symmetric fallback, the mirror of `__lookupNode`'s below: a handle names a
@@ -166,6 +176,19 @@ globalThis.__lookupElement = function (handle: bigint) {
 };
 
 globalThis.__lookupNode = function (handle: bigint) {
+  // The SAME two arms in the SAME order as `__lookupElement` above and as both
+  // module twins below: #248's bit-31 arm first, then the segment guard. All
+  // four copies have to answer one canvas handle with one sentence —
+  // `Node handle N not found` here, `Element handle N not found` there — or the
+  // rebase makes the copies disagree and no test can say which is right.
+  // MUT:segment-canvas-arm-all-copies
+  if ((handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
+    throw new Error("Node handle " + handle + " not found");
+  }
+  // Then the segment guard: node, text, element and document handles are ONE
+  // slice on purpose (an Element IS a Node, and `__storeElement` / `__storeNode`
+  // share one counter and one identity table — see `handleSegments.ts`).
+  requireSegment(handle, "element");
   const node = globalThis.__nodeHandles.get(handle) || globalThis.__textHandles.get(handle);
   if (!node) {
     const el = globalThis.__elementHandles.get(handle);
@@ -236,10 +259,13 @@ export function storeText(text: Text | null) {
 export function lookupElement(handle: bigint) {
   // Same contract as `globalThis.__lookupElement` above (that one is the copy the
   // generated glue modules see); kept in step so the two can never disagree —
-  // the canvas-segment early return included (MUT:canvas-segment-guard-element-twin).
+  // both arms included, in the global copy's order: #248's canvas refusal first
+  // (MUT:canvas-segment-guard-element-twin), then the segment guard
+  // (MUT:segment-element-twin-guard). The two pins it names are both live.
   if ((handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
     throw new Error("Element handle " + handle + " not found");
   }
+  requireSegment(handle, "element");
   const el = globalThis.__elementHandles.get(handle);
   if (el) return el;
   const node = globalThis.__nodeHandles.get(handle) || globalThis.__textHandles.get(handle);
@@ -248,6 +274,12 @@ export function lookupElement(handle: bigint) {
 }
 
 export function lookupNode(handle: bigint) {
+  // Same arm and same guard as the `globalThis` twin above, in the same order
+  // (MUT:segment-node-twin-guard).
+  if ((handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
+    throw new Error("Node handle " + handle + " not found");
+  }
+  requireSegment(handle, "element");
   const node = globalThis.__nodeHandles.get(handle) || globalThis.__textHandles.get(handle);
   if (!node) {
     const el = globalThis.__elementHandles.get(handle);

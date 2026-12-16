@@ -6,6 +6,41 @@ import {
   mutationEntryValue,
   resizeEntryValue,
 } from "./callbackValues";
+import { HANDLE_SEGMENTS, handleSegment, lookupIn, requireSegment } from "./handleSegments.ts";
+
+/**
+ * Read one `__elementHandles` entry, refusing a number another table minted.
+ *
+ * This is the chokepoint for 25 of the 26 `__elementHandles` reads in this file
+ * (the 26th, `drawQrcodeOnCanvasById`, takes a handle-or-DOM-id and uses
+ * `elementOfId` below). `__elementHandles` is this runtime's generic
+ * host-object store (observers,
+ * Blobs, IDB databases, audio analysers and Elements all live in it), so it is
+ * segment 0 — the slice `__nextHandle` mints in. A node-list / event / DOMRect
+ * number reaching one of these ops used to answer whatever shared slot held that
+ * number (the #249 shape: `getBoundingClientRect(nodeListHandle)` returned
+ * `{0,0,0,0}` instead of failing). The segment check is all it takes: every
+ * legitimate host object here is in segment 0 and passes unchanged.
+ *
+ * `undefined` keeps each caller's own default (a zero rect, a silent no-op, an
+ * empty array) for an in-segment handle that names nothing.
+ */
+function elementOf(handle: bigint) {
+  return lookupIn(globalThis.__elementHandles, handle, "element");
+}
+
+/**
+ * The same read, bounded by a DOM id.
+ *
+ * `drawQrcodeOnCanvasById` receives a `u64` id that may be either a handle or a
+ * numeric DOM id; only `BigInt(canvasId)` values that are in the element
+ * segment can name a handle at all, so anything else falls through to the
+ * `document.getElementById` arm below instead of being refused.
+ */
+function elementOfId(id: bigint) {
+  if (handleSegment(id) !== HANDLE_SEGMENTS.element) return undefined;
+  return globalThis.__elementHandles.get(id);
+}
 
 /** A rejection value as the required `string` the promise callbacks declare. */
 function rejectionText(error: unknown): string {
@@ -103,7 +138,7 @@ export const platformHelpers_exports = {
     }
   },
   getBoundingClientRect(element: bigint) {
-    const el = globalThis.__elementHandles.get(element);
+    const el = elementOf(element);
     if (!el) {
       return { x: 0, y: 0, width: 0, height: 0 };
     }
@@ -147,21 +182,21 @@ export const platformHelpers_exports = {
     return globalThis.__storeElement(observer);
   },
   observeResize(observer: bigint, element: bigint) {
-    const obs = globalThis.__elementHandles.get(observer);
-    const el = globalThis.__elementHandles.get(element);
+    const obs = elementOf(observer);
+    const el = elementOf(element);
     if (obs && el) {
       obs.observe(el);
     }
   },
   unobserveResize(observer: bigint, element: bigint) {
-    const obs = globalThis.__elementHandles.get(observer);
-    const el = globalThis.__elementHandles.get(element);
+    const obs = elementOf(observer);
+    const el = elementOf(element);
     if (obs && el) {
       obs.unobserve(el);
     }
   },
   disconnectResize(observer: bigint) {
-    const obs = globalThis.__elementHandles.get(observer);
+    const obs = elementOf(observer);
     if (obs) {
       obs.disconnect();
     }
@@ -201,8 +236,8 @@ export const platformHelpers_exports = {
     return globalThis.__storeElement(observer);
   },
   observeMutations(observer: bigint, target: bigint, _options: any) { // ts-escape-ok: retires with L40
-    const obs = globalThis.__elementHandles.get(observer);
-    const el = globalThis.__elementHandles.get(target);
+    const obs = elementOf(observer);
+    const el = elementOf(target);
     if (obs && el) {
       obs.observe(el, {
         childList: true,
@@ -222,7 +257,7 @@ export const platformHelpers_exports = {
     return Array.from(result).map((el) => globalThis.__storeElement(el));
   },
   disconnectMutation(observer: bigint) {
-    const obs = globalThis.__elementHandles.get(observer);
+    const obs = elementOf(observer);
     if (obs) {
       obs.disconnect();
     }
@@ -451,7 +486,7 @@ export const platformHelpers_exports = {
   },
 
   setContentEditable(element: bigint, editable: boolean) {
-    const el = globalThis.__elementHandles.get(element);
+    const el = elementOf(element);
     if (el) el.contentEditable = editable ? "true" : "false";
   },
 
@@ -538,7 +573,7 @@ export const platformHelpers_exports = {
   },
 
   getBoundingRectByClass(className: string, element: bigint) {
-    const parent = globalThis.__elementHandles?.get(element) || document;
+    const parent = elementOf(element) || document;
     const el = parent.getElementsByClassName(className)[0];
     if (!el) return undefined;
     const rect = el.getBoundingClientRect();
@@ -550,7 +585,7 @@ export const platformHelpers_exports = {
   },
 
   getContenteditableState(element: bigint) {
-    const el = globalThis.__elementHandles.get(element);
+    const el = elementOf(element);
     if (!el || !el.isContentEditable) return undefined;
     return {
       html: el.innerHTML,
@@ -562,19 +597,19 @@ export const platformHelpers_exports = {
   },
 
   getSelectionStart(element: bigint) {
-    const el = globalThis.__elementHandles.get(element);
+    const el = elementOf(element);
     if (!el || typeof el.selectionStart !== "number") return undefined;
     return el.selectionStart;
   },
 
   getSelectionEnd(element: bigint) {
-    const el = globalThis.__elementHandles.get(element);
+    const el = elementOf(element);
     if (!el || typeof el.selectionEnd !== "number") return undefined;
     return el.selectionEnd;
   },
 
   analyserGetFrequencyData(analyser: bigint) {
-    const node = globalThis.__elementHandles.get(analyser);
+    const node = elementOf(analyser);
     if (!node || !node.frequencyBinCount) return [];
     const data = new Uint8Array(node.frequencyBinCount);
     node.getByteFrequencyData(data);
@@ -582,7 +617,7 @@ export const platformHelpers_exports = {
   },
 
   analyserGetTimeDomainData(analyser: bigint) {
-    const node = globalThis.__elementHandles.get(analyser);
+    const node = elementOf(analyser);
     if (!node || !node.frequencyBinCount) return [];
     const data = new Uint8Array(node.frequencyBinCount);
     node.getByteTimeDomainData(data);
@@ -597,7 +632,7 @@ export const platformHelpers_exports = {
     background: string,
   ) {
     const canvasEl =
-      globalThis.__elementHandles.get(BigInt(canvasId)) || document.getElementById(canvasId);
+      elementOfId(BigInt(canvasId)) || document.getElementById(canvasId);
     if (!canvasEl || !(canvasEl as HTMLCanvasElement).getContext) return false;
     const ctx = (canvasEl as HTMLCanvasElement).getContext("2d");
     if (!ctx) return false;
@@ -614,7 +649,7 @@ export const platformHelpers_exports = {
   },
 
   fileReaderSyncReadAsText(blob: bigint, encoding: string | null, callbackId: bigint) {
-    const b = globalThis.__elementHandles.get(blob);
+    const b = elementOf(blob);
     if (!b) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -643,7 +678,7 @@ export const platformHelpers_exports = {
   },
 
   fileReaderSyncReadAsArrayBuffer(blob: bigint, callbackId: bigint) {
-    const b = globalThis.__elementHandles.get(blob);
+    const b = elementOf(blob);
     if (!b) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -675,7 +710,7 @@ export const platformHelpers_exports = {
   },
 
   fileReaderReadAsText(blob: bigint, encoding: string | null, callbackId: bigint) {
-    const b = globalThis.__elementHandles.get(blob);
+    const b = elementOf(blob);
     if (!b) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -704,7 +739,7 @@ export const platformHelpers_exports = {
   },
 
   fileReaderReadAsArrayBuffer(blob: bigint, callbackId: bigint) {
-    const b = globalThis.__elementHandles.get(blob);
+    const b = elementOf(blob);
     if (!b) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -771,7 +806,7 @@ export const platformHelpers_exports = {
   },
 
   idbPut(db: bigint, storeName: string, value: string, key: string | null, callbackId: bigint) {
-    const database = globalThis.__elementHandles.get(db);
+    const database = elementOf(db);
     if (!database) return;
     try {
       const tx = database.transaction(storeName, "readwrite");
@@ -820,7 +855,7 @@ export const platformHelpers_exports = {
   },
 
   idbGet(db: bigint, storeName: string, key: string, callbackId: bigint) {
-    const database = globalThis.__elementHandles.get(db);
+    const database = elementOf(db);
     if (!database) return;
     try {
       const tx = database.transaction(storeName, "readonly");
@@ -869,7 +904,7 @@ export const platformHelpers_exports = {
   },
 
   idbDelete(db: bigint, storeName: string, key: string, callbackId: bigint) {
-    const database = globalThis.__elementHandles.get(db);
+    const database = elementOf(db);
     if (!database) return;
     try {
       const tx = database.transaction(storeName, "readwrite");
@@ -917,7 +952,7 @@ export const platformHelpers_exports = {
   },
 
   idbGetAll(db: bigint, storeName: string, callbackId: bigint) {
-    const database = globalThis.__elementHandles.get(db);
+    const database = elementOf(db);
     if (!database) return;
     try {
       const tx = database.transaction(storeName, "readonly");
@@ -966,7 +1001,7 @@ export const platformHelpers_exports = {
   },
 
   idbClear(db: bigint, storeName: string, callbackId: bigint) {
-    const database = globalThis.__elementHandles.get(db);
+    const database = elementOf(db);
     if (!database) return;
     try {
       const tx = database.transaction(storeName, "readwrite");

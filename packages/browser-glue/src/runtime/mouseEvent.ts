@@ -18,10 +18,19 @@
  */
 
 import { elementHandleFor } from "./elementReverse";
+import { lookupIn } from "./handleSegments.ts";
 
-/** The host-side DOM event behind a `mouse-event-handle`. */
+/**
+ * The host-side DOM event behind a `mouse-event-handle`.
+ *
+ * `{}` is this module's "no such event" default (every getter below answers a
+ * zero value from it) and stays the answer for a table MISS. A number minted by
+ * another table is refused instead (issue #249): before the per-table segments
+ * the first event handle equalled the first element handle, so a mouse getter
+ * fed an element handle answered zeros as if it had read an event.
+ */
 function eventOf(self: bigint): Partial<MouseEvent> {
-  return globalThis.__eventHandles?.get(self) ?? {};
+  return lookupIn(globalThis.__eventHandles, self, "event") ?? {};
 }
 
 export const mouseEvent_exports = {
