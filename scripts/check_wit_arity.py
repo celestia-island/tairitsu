@@ -87,8 +87,8 @@ WHAT THIS GATE DOES NOT DO
 Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
     python3 scripts/check_wit_arity.py --selftest  # the WIT parameter counter, on shapes
-    python3 scripts/check_wit_arity.py --list            # every DECLARED op (589 today)
-    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 309)
+    python3 scripts/check_wit_arity.py --list            # every DECLARED op (609 today)
+    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 329)
     python3 scripts/check_wit_arity.py --audit           # every file read, and its phase
 """
 
@@ -1188,7 +1188,7 @@ def list_pairs(only_compared: bool = False) -> int:
     Without the flag the unimplemented ops are listed too, which is useful for diffing
     the world but is NOT the number EXPECTED_ARITY_COMPARED holds — that distinction is
     why this flag exists (the how-to-update note used to point at the full listing,
-    which yields 589 rather than 309).
+    which yields 609 rather than 329).
     """
     wired = check_wit_ops.wired_interfaces()
     implementations = implementation_arities(REGISTRY)

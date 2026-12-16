@@ -410,7 +410,7 @@ test("MUT:identity-table-bounded — N walks of a fixed tree mint distinct-node 
 // ---------------------------------------------------------------------------
 // 3 — lookup: every handle ever minted still resolves, through both copies
 // ---------------------------------------------------------------------------
-test("MUT:identity-handles-still-resolve — every handle a walk returned resolves in both lookups", () => {
+test("MUT:identity-handles-still-resolve — every handle a walk returned resolves in both lookups", async () => {
   const { root, a, b, textA, textB } = makeTree();
   const rootHandle = globalThis.__storeNode(root) as bigint;
   const handles = walkTree(rootHandle);
@@ -442,6 +442,29 @@ test("MUT:identity-handles-still-resolve — every handle a walk returned resolv
       const refusal = "Element handle " + handle + " not found";
       assert.throws(() => globalThis.__lookupElement(handle), (error: Error) => error.message === refusal);
       assert.throws(() => moduleLookupElement(handle), (error: Error) => error.message === refusal);
+    }
+  }
+
+  // A canvas-segment number is refused by BOTH copies, live entry or not: the
+  // module twin used to skip the segment check the global copy carries, so the
+  // two disagreed exactly where the canvas table begins.
+  // MUT:canvas-segment-guard-element-twin
+  {
+    const { CANVAS_CONTEXT_HANDLE_BIT } = await import("../src/runtime/instance.ts");
+    const { a: plantedNode } = makeTree();
+    const planted = globalThis.__storeElement(plantedNode) as bigint;
+    const inCanvasSegment = planted | CANVAS_CONTEXT_HANDLE_BIT;
+    globalThis.__elementHandles.set(inCanvasSegment, plantedNode);
+    try {
+      for (const lookup of [globalThis.__lookupElement, moduleLookupElement]) {
+        assert.throws(
+          () => lookup(inCanvasSegment),
+          (error: Error) => error.message === "Element handle " + inCanvasSegment + " not found",
+          "MUT:canvas-segment-guard-element-twin — both lookupElement copies must refuse the canvas segment",
+        );
+      }
+    } finally {
+      globalThis.__elementHandles.delete(inCanvasSegment);
     }
   }
 });

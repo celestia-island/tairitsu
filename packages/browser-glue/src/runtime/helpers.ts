@@ -222,7 +222,11 @@ export function storeText(text: Text | null) {
 
 export function lookupElement(handle: bigint) {
   // Same contract as `globalThis.__lookupElement` above (that one is the copy the
-  // generated glue modules see); kept in step so the two can never disagree.
+  // generated glue modules see); kept in step so the two can never disagree —
+  // the canvas-segment early return included (MUT:canvas-segment-guard-element-twin).
+  if ((handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
+    throw new Error("Element handle " + handle + " not found");
+  }
   const el = globalThis.__elementHandles.get(handle);
   if (el) return el;
   const node = globalThis.__nodeHandles.get(handle) || globalThis.__textHandles.get(handle);

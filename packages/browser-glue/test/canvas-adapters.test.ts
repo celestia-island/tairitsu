@@ -236,6 +236,63 @@ test("a canvas boots: get-context mints a handle the other two interfaces accept
   ]);
 });
 
+test("the canvas element ops drive the element, not the context", () => {
+  // get/set width, get/set height and to-data-url are members of
+  // html-canvas-element and must reach the ELEMENT: the six ops had zero
+  // behavioural coverage (breaking all of them at once left 216/216 green),
+  // so the "13 real ops" claim was a name check for these. The fake models
+  // width/height/toDataURL on purpose.
+  // MUT:canvas-dimensions-drive-element
+  const canvasGlue = exportsOf("html-canvas-element");
+  const { element } = fakeCanvas();
+  const canvasHandle = globalThis.__storeElement(element);
+
+  assert.equal(canvasGlue.getWidth(canvasHandle), 300, "get-width reads the element");
+  assert.equal(canvasGlue.getHeight(canvasHandle), 150, "get-height reads the element");
+  canvasGlue.setWidth(canvasHandle, 640);
+  canvasGlue.setHeight(canvasHandle, 480);
+  assert.equal(element.width, 640, "set-width writes the element");
+  assert.equal(element.height, 480, "set-height writes the element");
+  assert.equal(canvasGlue.getWidth(canvasHandle), 640);
+  assert.equal(canvasGlue.getHeight(canvasHandle), 480);
+  assert.equal(
+    canvasGlue.toDataUrl(canvasHandle, "image/webp", "0.9"),
+    "data:image/webp;quality=0.9",
+    "to-data-url forwards type and parsed quality to the element",
+  );
+  assert.equal(
+    canvasGlue.toDataUrl(canvasHandle, undefined, undefined),
+    "data:image/png;quality=default",
+    "to-data-url with none answers the element default",
+  );
+});
+
+test("a context first reached as a NODE still answers a handle its own table resolves", () => {
+  // `__nodeIdentity` is shared with the node / text / element stores. When the
+  // SAME object was stored as a node first, its known number sits in the
+  // ELEMENT segment; re-using it would make get-context answer a number that
+  // every canvas op then refuses by segment (a usable-looking dead handle —
+  // the class this slice exists to end). The store must mint in its own
+  // segment instead.
+  // MUT:canvas-identity-segment-reuse
+  const canvasGlue = exportsOf("html-canvas-element");
+  const rectGlue = exportsOf("canvas-rect");
+  const { element, context, calls } = fakeCanvas();
+  const canvasHandle = globalThis.__storeElement(element);
+  // The context object also lives in the node domain here on purpose.
+  (context as unknown as { nodeType: number }).nodeType = 1;
+  const asNode = globalThis.__storeNode(context as unknown as Node);
+  assert.notEqual(
+    globalThis.__nodeIdentity.get(context),
+    undefined,
+    "the context now carries a node-segment identity handle",
+  );
+  const contextHandle = canvasGlue.getContext(canvasHandle, "2d", undefined);
+  assert.notEqual(contextHandle, asNode, "the context must NOT re-use the node-segment number");
+  rectGlue.fillRect(contextHandle, 1, 2, 3, 4);
+  assert.deepEqual(calls, [["fillRect", 1, 2, 3, 4]], "the answered handle must drive the canvas");
+});
+
 test("get-context answers ONE handle for one context, so the guest can cache it", () => {
   // The guest holds the number in `wit_platform.rs`'s `CanvasContext` (a u64) and
   // calls back with it. A fresh number per call would leave it unable to tell two
@@ -320,11 +377,36 @@ test("a context handle and an element handle never resolve into each other's tab
     /Element handle .* not found/,
     "a canvas context handle must not resolve as an element",
   );
+  // The segment refusal has its OWN message: the table miss says "not found",
+  // and a pin matching only that phrase could not tell the guard from the
+  // miss (deleting the guard left 216/216 green).
+  // MUT:canvas-segment-guard-lookup
   assert.throws(
     () => rectGlue.fillRect(canvasHandle, 0, 0, 1, 1),
-    /CanvasContext handle .* not found/,
-    "an element handle must not resolve as a canvas context",
+    /is not a canvas context handle \(wrong segment\)/,
+    "an element handle must be refused by its SEGMENT, not by a table miss",
   );
+  // The guard is the ONLY thing that refuses here: give the element handle a
+  // live entry in the context table, so only the segment bit can still say
+  // no. Without the guard this call would drive the canvas.
+  globalThis.__canvasContextHandles.set(canvasHandle, context);
+  assert.throws(
+    () => rectGlue.fillRect(canvasHandle, 0, 0, 1, 1),
+    /is not a canvas context handle \(wrong segment\)/,
+    "a live entry under an element-segment number must still be refused",
+  );
+  globalThis.__canvasContextHandles.delete(canvasHandle);
+
+  // The mirror direction: the element lookup refuses a context handle by its
+  // segment too, and the same structural overlap proves that guard is live.
+  // MUT:canvas-segment-guard-element
+  globalThis.__elementHandles.set(contextHandle, element);
+  assert.throws(
+    () => globalThis.__lookupElement(contextHandle),
+    /Element handle .* not found/,
+    "a context-segment number must not resolve as an element even with a live entry",
+  );
+  globalThis.__elementHandles.delete(contextHandle);
 
   // The context still resolves through its own table.
   rectGlue.fillRect(contextHandle, 2, 3, 4, 5);
@@ -388,5 +470,18 @@ test("a disposed instance stops resolving its canvas contexts", async () => {
     () => withInstance(instance, () => exportsOf("canvas-rect").fillRect(handle, 0, 0, 1, 1)),
     /CanvasContext handle .* not found/,
     "a disposed instance must not keep its canvas contexts alive",
+  );
+
+  // The counter, not just the table: dispose resets every counter to the
+  // instance seed, and the canvas counter must reset INTO ITS OWN SEGMENT. A
+  // bare-seed reset would put the next context back in the element segment.
+  // MUT:canvas-counter-segment-reset
+  const { CANVAS_CONTEXT_HANDLE_BIT } = await import(
+    join(PKG, "src", "runtime", "instance.ts")
+  );
+  assert.equal(
+    withInstance(instance, () => globalThis.__nextCanvasContext),
+    instance.seed | CANVAS_CONTEXT_HANDLE_BIT,
+    "dispose must reseat the canvas counter in its own segment",
   );
 });

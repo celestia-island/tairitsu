@@ -10,7 +10,7 @@
  *
  * That multi-interface reach is why the context cannot ride
  * `__elementHandles`: 27 readers `get` that table DIRECTLY (`element.ts:17`,
- * `observers.ts:4`, and 25 in `platformHelpers.ts` — the count `helpers.ts:89`
+ * `observers.ts:4`, and 25 in `platformHelpers.ts` — the count `helpers.ts:87`
  * carries) and would answer a `CanvasRenderingContext2D` as if it were an
  * Element (`getBoundingClientRect` -> {0,0,0,0}, contenteditable ops -> a silent
  * no-op). A dedicated table keeps every element lookup honest and still resolves
@@ -79,7 +79,13 @@ export function storeCanvasContext(context: unknown): bigint {
   // never equals an element/node handle number.
   const key = context as object;
   const known = globalThis.__nodeIdentity.get(key);
-  if (known !== undefined) {
+  // Re-use ONLY a handle from this table's own segment. `__nodeIdentity` is
+  // shared with the node / text / element stores, so a context that was first
+  // reached through one of those (planted, or a future adapter) already has an
+  // ELEMENT-segment number: returning it would hand the guest a handle that
+  // `lookupCanvasContext` then refuses by segment — get-context answering a
+  // number no canvas op can resolve. MUT:canvas-identity-segment-reuse
+  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
     // Re-register the forward entry: the identity table is a WeakMap, and a hit
     // whose forward entry was dropped would answer with a dead handle.
     globalThis.__canvasContextHandles.set(known, context);
@@ -101,7 +107,11 @@ export function storeCanvasContext(context: unknown): bigint {
  */
 export function lookupCanvasContext(handle: bigint): CanvasContext2D {
   if ((handle & CANVAS_CONTEXT_HANDLE_BIT) === 0n) {
-    throw new Error("CanvasContext handle " + handle + " not found");
+    // Its own message, distinct from the table miss below: the two refusals
+    // name different facts (wrong segment vs no live entry), and a pin that
+    // matches only "not found" could not tell the segment guard from the
+    // table miss — deleting the guard left the whole suite green.
+    throw new Error("handle " + handle + " is not a canvas context handle (wrong segment)");
   }
   const context = globalThis.__canvasContextHandles?.get(handle);
   if (context === undefined) {
