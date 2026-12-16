@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * wasm glue — implements the `tairitsu-browser:wasm` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(339);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,7 +253,7 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for any values */
 const _anyHandles = new Map<bigint, any>();
-let _nextAny = 1n;
+let _nextAny = privateTableBase(340);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -283,7 +285,7 @@ export type ModuleHandle = bigint;
 
 /** Handle table for WebAssembly.Module instances */
 const _moduleHandles = new Map<bigint, WebAssembly.Module>();
-let _nextModule = 1n;
+let _nextModule = privateTableBase(341);
 
 /** Lookup a WebAssembly.Module by handle, throwing if not found. */
 function lookupModule(handle: bigint): WebAssembly.Module {
@@ -331,7 +333,7 @@ export type InstanceHandle = bigint;
 
 /** Handle table for Instance instances */
 const _instanceHandles = new Map<bigint, Instance>();
-let _nextInstance = 1n;
+let _nextInstance = privateTableBase(342);
 
 /** Lookup a Instance by handle, throwing if not found. */
 function lookupInstance(handle: bigint): Instance {
@@ -369,7 +371,7 @@ export type MemoryHandle = bigint;
 
 /** Handle table for Memory instances */
 const _memoryHandles = new Map<bigint, Memory>();
-let _nextMemory = 1n;
+let _nextMemory = privateTableBase(343);
 
 /** Lookup a Memory by handle, throwing if not found. */
 function lookupMemory(handle: bigint): Memory {
@@ -428,7 +430,7 @@ export type TableHandle = bigint;
 
 /** Handle table for Table instances */
 const _tableHandles = new Map<bigint, Table>();
-let _nextTable = 1n;
+let _nextTable = privateTableBase(344);
 
 /** Lookup a Table by handle, throwing if not found. */
 function lookupTable(handle: bigint): Table {
@@ -517,7 +519,7 @@ export type GlobalHandle = bigint;
 
 /** Handle table for Global instances */
 const _globalHandles = new Map<bigint, Global>();
-let _nextGlobal = 1n;
+let _nextGlobal = privateTableBase(345);
 
 /** Lookup a Global by handle, throwing if not found. */
 function lookupGlobal(handle: bigint): Global {
@@ -571,7 +573,7 @@ export type ExceptionHandle = bigint;
 
 /** Handle table for Exception instances */
 const _exceptionHandles = new Map<bigint, Exception>();
-let _nextException = 1n;
+let _nextException = privateTableBase(346);
 
 /** Lookup a Exception by handle, throwing if not found. */
 function lookupException(handle: bigint): Exception {

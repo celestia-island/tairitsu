@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * storage glue — implements the `tairitsu-browser:storage` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(234);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,15 +253,15 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for cache-storage values */
 const _cacheStorageHandles = new Map<bigint, CacheStorage>();
-let _nextCacheStorage = 1n;
+let _nextCacheStorage = privateTableBase(235);
 
 /** Handle table for crypto values */
 const _cryptoHandles = new Map<bigint, Crypto>();
-let _nextCrypto = 1n;
+let _nextCrypto = privateTableBase(236);
 
 /** Handle table for performance values */
 const _performanceHandles = new Map<bigint, Performance>();
-let _nextPerformance = 1n;
+let _nextPerformance = privateTableBase(237);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -325,7 +327,7 @@ export type IdbRequestHandle = bigint;
 
 /** Handle table for IDBRequest instances */
 const _idbRequesthandles = new Map<bigint, IDBRequest>();
-let _nextIDBRequest = 1n;
+let _nextIDBRequest = privateTableBase(238);
 
 /** Lookup a IDBRequest by handle, throwing if not found. */
 function lookupIDBRequest(handle: bigint): IDBRequest {
@@ -424,7 +426,7 @@ export type IdbOpenDbRequestHandle = bigint;
 
 /** Handle table for IdbOpenDbRequest instances */
 const _idbOpenDbRequesthandles = new Map<bigint, IdbOpenDbRequest>();
-let _nextIdbOpenDbRequest = 1n;
+let _nextIdbOpenDbRequest = privateTableBase(239);
 
 /** Lookup a IdbOpenDbRequest by handle, throwing if not found. */
 function lookupIdbOpenDbRequest(handle: bigint): IdbOpenDbRequest {
@@ -483,7 +485,7 @@ export type IdbVersionChangeEventHandle = bigint;
 
 /** Handle table for IDBVersionChangeEvent instances */
 const _idbVersionChangeEventhandles = new Map<bigint, IDBVersionChangeEvent>();
-let _nextIDBVersionChangeEvent = 1n;
+let _nextIDBVersionChangeEvent = privateTableBase(240);
 
 /** Lookup a IDBVersionChangeEvent by handle, throwing if not found. */
 function lookupIDBVersionChangeEvent(handle: bigint): IDBVersionChangeEvent {
@@ -526,7 +528,7 @@ export type WindowOrWorkerGlobalScopeHandle = bigint;
 
 /** Handle table for WindowOrWorkerGlobalScope instances */
 const _windowOrWorkerGlobalScopehandles = new Map<bigint, WindowOrWorkerGlobalScope>();
-let _nextWindowOrWorkerGlobalScope = 1n;
+let _nextWindowOrWorkerGlobalScope = privateTableBase(241);
 
 /** Register a new WindowOrWorkerGlobalScope and return its handle. */
 function registerWindowOrWorkerGlobalScope(obj: WindowOrWorkerGlobalScope): bigint {
@@ -772,7 +774,7 @@ export type IdbFactoryHandle = bigint;
 
 /** Handle table for IDBFactory instances */
 const _idbFactoryhandles = new Map<bigint, IDBFactory>();
-let _nextIDBFactory = 1n;
+let _nextIDBFactory = privateTableBase(242);
 
 /** Lookup a IDBFactory by handle, throwing if not found. */
 function lookupIDBFactory(handle: bigint): IDBFactory {
@@ -831,7 +833,7 @@ export type IdbDatabaseHandle = bigint;
 
 /** Handle table for IDBDatabase instances */
 const _idbDatabasehandles = new Map<bigint, IDBDatabase>();
-let _nextIDBDatabase = 1n;
+let _nextIDBDatabase = privateTableBase(243);
 
 /** Register a new IDBDatabase and return its handle. */
 function registerIDBDatabase(obj: IDBDatabase): bigint {
@@ -984,7 +986,7 @@ export type IdbObjectStoreHandle = bigint;
 
 /** Handle table for IDBObjectStore instances */
 const _idbObjectStorehandles = new Map<bigint, IDBObjectStore>();
-let _nextIDBObjectStore = 1n;
+let _nextIDBObjectStore = privateTableBase(244);
 
 /** Register a new IDBObjectStore and return its handle. */
 function registerIDBObjectStore(obj: IDBObjectStore): bigint {
@@ -1215,7 +1217,7 @@ export type IdbIndexHandle = bigint;
 
 /** Handle table for IDBIndex instances */
 const _idbIndexhandles = new Map<bigint, IDBIndex>();
-let _nextIDBIndex = 1n;
+let _nextIDBIndex = privateTableBase(245);
 
 /** Lookup a IDBIndex by handle, throwing if not found. */
 function lookupIDBIndex(handle: bigint): IDBIndex {
@@ -1384,7 +1386,7 @@ export type IdbKeyRangeHandle = bigint;
 
 /** Handle table for IDBKeyRange instances */
 const _idbKeyRangehandles = new Map<bigint, IDBKeyRange>();
-let _nextIDBKeyRange = 1n;
+let _nextIDBKeyRange = privateTableBase(246);
 
 /** Lookup a IDBKeyRange by handle, throwing if not found. */
 function lookupIDBKeyRange(handle: bigint): IDBKeyRange {
@@ -1479,7 +1481,7 @@ export type IdbRecordHandle = bigint;
 
 /** Handle table for IdbRecord instances */
 const _idbRecordhandles = new Map<bigint, IdbRecord>();
-let _nextIdbRecord = 1n;
+let _nextIdbRecord = privateTableBase(247);
 
 /** Lookup a IdbRecord by handle, throwing if not found. */
 function lookupIdbRecord(handle: bigint): IdbRecord {
@@ -1530,7 +1532,7 @@ export type IdbCursorHandle = bigint;
 
 /** Handle table for IDBCursor instances */
 const _idbCursorhandles = new Map<bigint, IDBCursor>();
-let _nextIDBCursor = 1n;
+let _nextIDBCursor = privateTableBase(248);
 
 /** Lookup a IDBCursor by handle, throwing if not found. */
 function lookupIDBCursor(handle: bigint): IDBCursor {
@@ -1637,7 +1639,7 @@ export type IdbCursorWithValueHandle = bigint;
 
 /** Handle table for IDBCursorWithValue instances */
 const _idbCursorWithValuehandles = new Map<bigint, IDBCursorWithValue>();
-let _nextIDBCursorWithValue = 1n;
+let _nextIDBCursorWithValue = privateTableBase(249);
 
 /** Lookup a IDBCursorWithValue by handle, throwing if not found. */
 function lookupIDBCursorWithValue(handle: bigint): IDBCursorWithValue {
@@ -1672,7 +1674,7 @@ export type IdbTransactionHandle = bigint;
 
 /** Handle table for IDBTransaction instances */
 const _idbTransactionhandles = new Map<bigint, IDBTransaction>();
-let _nextIDBTransaction = 1n;
+let _nextIDBTransaction = privateTableBase(250);
 
 /** Lookup a IDBTransaction by handle, throwing if not found. */
 function lookupIDBTransaction(handle: bigint): IDBTransaction {
@@ -1811,7 +1813,7 @@ export type NavigatorStorageHandle = bigint;
 
 /** Handle table for NavigatorStorage instances */
 const _navigatorStoragehandles = new Map<bigint, NavigatorStorage>();
-let _nextNavigatorStorage = 1n;
+let _nextNavigatorStorage = privateTableBase(251);
 
 /** Lookup a NavigatorStorage by handle, throwing if not found. */
 function lookupNavigatorStorage(handle: bigint): NavigatorStorage {
@@ -1849,7 +1851,7 @@ export type StorageManagerHandle = bigint;
 
 /** Handle table for StorageManager instances */
 const _storageManagerhandles = new Map<bigint, StorageManager>();
-let _nextStorageManager = 1n;
+let _nextStorageManager = privateTableBase(252);
 
 /** Lookup a StorageManager by handle, throwing if not found. */
 function lookupStorageManager(handle: bigint): StorageManager {
@@ -1990,7 +1992,7 @@ export type NavigatorLocksHandle = bigint;
 
 /** Handle table for NavigatorLocks instances */
 const _navigatorLockshandles = new Map<bigint, NavigatorLocks>();
-let _nextNavigatorLocks = 1n;
+let _nextNavigatorLocks = privateTableBase(253);
 
 /** Lookup a NavigatorLocks by handle, throwing if not found. */
 function lookupNavigatorLocks(handle: bigint): NavigatorLocks {
@@ -2025,7 +2027,7 @@ export type LockManagerHandle = bigint;
 
 /** Handle table for LockManager instances */
 const _lockManagerhandles = new Map<bigint, LockManager>();
-let _nextLockManager = 1n;
+let _nextLockManager = privateTableBase(254);
 
 /** Lookup a LockManager by handle, throwing if not found. */
 function lookupLockManager(handle: bigint): LockManager {
@@ -2128,7 +2130,7 @@ export type LockHandle = bigint;
 
 /** Handle table for Lock instances */
 const _lockHandles = new Map<bigint, Lock>();
-let _nextLock = 1n;
+let _nextLock = privateTableBase(255);
 
 /** Lookup a Lock by handle, throwing if not found. */
 function lookupLock(handle: bigint): Lock {

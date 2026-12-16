@@ -37,6 +37,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 // The runtime's table — imported separately from the mirror so the test can
@@ -226,6 +227,7 @@ test("MUT:mirror-segments-reconciled — the mirror resolves the runtime's rows 
       fileList: 12n,
       validityState: 13n,
       webSocket: 14n,
+      private: 15n,
     },
     "MUT:mirror-segments-reconciled — the mirror-only segments must keep their pinned numbers",
   );
@@ -1028,5 +1030,358 @@ test("MUT:mirror-segment-not-found-stays-a-miss — an in-segment number that is
     () => event_exports.getEventType(inSlice("element")),
     (error) => error.message === wrongSegment(inSlice("element"), "event"),
     "MUT:mirror-segment-not-found-stays-a-miss — a foreign number must be refused, not defaulted",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// (e) the 398 module-private tables (issue #254): one segment, sub-sliced per table
+// ---------------------------------------------------------------------------
+//
+// Every `glue-*.ts` that imports nothing carries module-private tables — `const
+// _xhandles = new Map()` + `let _nextX = …`, minted by `_nextX++`, read back by a
+// `.get` — and all 398 of those counters started at `1n`. On this surface `1n` is
+// also the page's first element handle (seed `0n`, segment 0), so a private number
+// was answered by every element reader AND by every other private table with an
+// entry under it. Measured at c976db6 through the real entry points: crypto's first
+// SubtleCrypto was answered as the first element and as a BatteryManager, and
+// auth's first request id polled through notifications answered notifications'
+// own request.
+//
+// The segment field is five bits and ids 17–31 set the canvas bit, so after 0–14
+// there is ONE id left for 398 tables: `private` (15), sub-sliced per table by
+// `privateTableBase` (2^18 numbers each, 512 fit). Two pins: the SHAPE of all 398
+// initialisers (`MUT:private-table-source-shape`), and the NUMBERS a sample mints
+// through its real entry point, read back through its own reader.
+
+const { TABLE_SEGMENT_STRIDE, PRIVATE_TABLE_STRIDE, PRIVATE_TABLE_COUNT, privateTableBase } = mirrorSeg;
+
+const SRC_DIR = new URL("../src/", import.meta.url);
+/** Any declaration of a `_next*` counter, with or without a type annotation. */
+const PRIVATE_DECL = /^\s*(?:let|var|const)\s+(_next\w+)\s*(?::\s*[^=]+)?=\s*(.+?);\s*$/;
+const PRIVATE_BASE = /^privateTableBase\((\d+)\)$/;
+/** A re-assignment of a private counter (`_nextX = …`, `+=`, `-=`); not `++`, not `globalThis.__nextX`. */
+const PRIVATE_RESEED = /^\s*(_next\w+)\s*(?:-|\+)?=(?!=)/;
+/**
+ * The three `number` counters of glue-platform.ts are the `s32` / `u32` timer and
+ * animation ids of the WIT's timer-callbacks / animation-callbacks interfaces:
+ * returned to the guest, but not `u64` handles and outside this number space.
+ */
+const NON_HANDLE_COUNTERS = new Set(["_nextIntervalId", "_nextTimeoutId", "_nextAnimationId"]);
+
+/** Every private counter declaration under `src/`, with the sub-slice it takes. */
+function scanPrivateDeclarations() {
+  const rows = [];
+  const reseeded = [];
+  for (const file of readdirSync(SRC_DIR).filter((f) => /^glue-.*\.ts$/.test(f)).sort()) {
+    const text = readFileSync(new URL(file, SRC_DIR), "utf8");
+    for (const [i, line] of text.split("\n").entries()) {
+      const decl = PRIVATE_DECL.exec(line);
+      if (decl) {
+        if (NON_HANDLE_COUNTERS.has(decl[1])) continue;
+        const base = PRIVATE_BASE.exec(decl[2]);
+        rows.push({ file, counter: decl[1], at: `${file}:${i + 1}`, init: decl[2], index: base ? BigInt(base[1]) : null });
+        continue;
+      }
+      const reseed = PRIVATE_RESEED.exec(line);
+      if (reseed && !NON_HANDLE_COUNTERS.has(reseed[1])) reseeded.push(`${file}:${i + 1}: ${line.trim()}`);
+    }
+  }
+  return { rows, reseeded };
+}
+
+test("MUT:private-table-source-shape — every private counter initialises at its own privateTableBase(i) and nothing ever re-seeds one", () => {
+  const { rows, reseeded } = scanPrivateDeclarations();
+  assert.deepEqual(
+    reseeded,
+    [],
+    "MUT:private-table-source-shape — a private counter is re-assigned; the initialiser is the only seed a private table has, so a re-seed at `1n` reopens #254 unseen",
+  );
+  assert.equal(
+    rows.length,
+    398,
+    `MUT:private-table-source-shape — ${rows.length} private counters found, 398 declared by #254; a new private table must take its own sub-slice (update this count deliberately)`,
+  );
+  const unseeded = rows.filter((r) => r.index === null).map((r) => `${r.at} ${r.counter} = ${r.init}`);
+  assert.deepEqual(
+    unseeded,
+    [],
+    "MUT:private-table-source-shape — these private counters are not seeded from privateTableBase (a `1n` here is the collision of #254)",
+  );
+  const firstOwner = new Map();
+  const shared = [];
+  for (const r of rows) {
+    if (firstOwner.has(r.index)) shared.push(`${r.at} ${r.counter} and ${firstOwner.get(r.index)} both take sub-slice ${r.index}`);
+    else firstOwner.set(r.index, `${r.at} ${r.counter}`);
+    assert.ok(
+      r.index >= 0n && r.index < PRIVATE_TABLE_COUNT,
+      `MUT:private-table-source-shape — ${r.at} ${r.counter} takes sub-slice ${r.index}, outside 0..${PRIVATE_TABLE_COUNT - 1n}`,
+    );
+  }
+  assert.deepEqual(
+    shared,
+    [],
+    "MUT:private-table-source-shape — two private tables share one sub-slice, so their numbers coincide again",
+  );
+});
+
+// ------
+// a sample of private tables, driven through their REAL mint and read-back ops
+// ------
+
+const crypto_exports = await import("../src/glue-crypto.ts");
+const device_exports = await import("../src/glue-device.ts");
+const fetch_exports = await import("../src/glue-fetch.ts");
+const auth_exports = await import("../src/glue-auth.ts");
+const notifications_exports = await import("../src/glue-notifications.ts");
+const performance_exports = await import("../src/glue-performance.ts");
+
+/** Install `stub` on globalThis for the duration of `fn`, restoring every key after. */
+function withGlobals(stub, fn) {
+  const saved = Object.keys(stub).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  Object.defineProperties(
+    globalThis,
+    Object.fromEntries(Object.entries(stub).map(([k, v]) => [k, { configurable: true, writable: true, value: v }])),
+  );
+  try {
+    return fn();
+  } finally {
+    for (const [k, d] of saved) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  }
+}
+
+const PENDING = () => new Promise(() => {});
+const SUBTLE = { digest: PENDING };
+const CRYPTO_WINDOW = { window: { crypto: { subtle: SUBTLE } } };
+
+/**
+ * One row per sampled private table: the file and counter it is declared as, the
+ * globals its mint needs, the real mint op, the table's own reader op with the
+ * reading it must give the handle it minted, and the reader's own miss for a
+ * number absent from its table (an `Error` means the reader throws it).
+ */
+const PRIVATE_ROWS = [
+  {
+    file: "glue-auth.ts",
+    counter: "_nextAsyncHandle",
+    exports: () => auth_exports,
+    stub: () => ({ Credential: { isConditionalMediationAvailable: PENDING } }),
+    mint: (m) => m.CredentialIsConditionalMediationAvailable(),
+    read: (m, h) => m.pollIsConditionalMediationAvailable(h),
+    expectReading: undefined,
+    miss: (h) => ({ ok: false, error: `Unknown request ID ${h}` }),
+  },
+  {
+    file: "glue-crypto.ts",
+    counter: "_nextSubtleCrypto",
+    exports: () => crypto_exports,
+    stub: () => CRYPTO_WINDOW,
+    mint: (m) => m.getSubtle(),
+    read: (m, h) => typeof m.digest(h, 0n, new Uint8Array()),
+    expectReading: "bigint",
+    miss: (h) => new Error(`SubtleCrypto handle ${h} not found`),
+  },
+  {
+    file: "glue-device.ts",
+    counter: "_nextBatteryManager",
+    exports: () => device_exports,
+    stub: () => ({ navigator: { battery: { charging: true } } }),
+    mint: (m) => m.getBattery(),
+    read: (m, h) => m.getCharging(h),
+    expectReading: true,
+    miss: (h) => new Error(`battery-manager handle ${h} not found`),
+  },
+  {
+    file: "glue-fetch.ts",
+    counter: "_nextResponse",
+    exports: () => fetch_exports,
+    stub: () => ({}),
+    mint: (m) => m.ResponseError(),
+    read: (m, h) => m.getRedirected(h),
+    expectReading: 0n,
+    miss: (h) => new Error(`response handle ${h} not found`),
+  },
+  {
+    file: "glue-notifications.ts",
+    counter: "_nextAsyncHandle",
+    exports: () => notifications_exports,
+    stub: () => ({ Notification: { requestPermission: PENDING, permission: "default" } }),
+    mint: (m) => m.requestPermission(undefined),
+    read: (m, h) => m.pollRequestPermission(h),
+    expectReading: undefined,
+    miss: (h) => ({ ok: false, error: `Unknown request ID ${h}` }),
+  },
+  {
+    file: "glue-performance.ts",
+    counter: "_nextPerformanceTiming",
+    exports: () => performance_exports,
+    stub: () => ({ window: { performance: { timing: { unloadEventStart: 7 } } } }),
+    mint: (m) => m.getTiming(),
+    read: (m, h) => m.PerformanceTimingGetUnloadEventStart(h),
+    expectReading: 7n,
+    miss: (h) => new Error(`PerformanceTiming handle ${h} not found`),
+  },
+  {
+    file: "glue-performance.ts",
+    counter: "_nextPerformanceNavigation",
+    exports: () => performance_exports,
+    stub: () => ({ window: { performance: { navigation: { getType: () => 1 } } } }),
+    mint: (m) => m.getNavigation(),
+    read: (m, h) => m.PerformanceNavigationGetType(h),
+    expectReading: 1,
+    miss: (h) => new Error(`PerformanceNavigation handle ${h} not found`),
+  },
+];
+
+/** The sub-slice index a private counter is declared with (from the source scan). */
+function declaredIndex(file, counter) {
+  const row = scanPrivateDeclarations().rows.find((r) => r.file === file && r.counter === counter);
+  assert.ok(row && row.index !== null, `no privateTableBase declaration for ${file} ${counter}`);
+  return row.index;
+}
+
+/** The sub-slice of the `private` segment a number was minted in. */
+function subSliceOf(handle) {
+  return (handle - segmentBase(0n, "private")) / PRIVATE_TABLE_STRIDE;
+}
+
+function mintEach() {
+  return PRIVATE_ROWS.map((row) => {
+    const m = row.exports();
+    return { ...row, handle: withGlobals(row.stub(), () => row.mint(m)) };
+  });
+}
+
+test("MUT:private-table-mints-distinct — each sampled private table mints in its own sub-slice of the private segment, its own reader reads it back, and no two mint the same number", () => {
+  const minted = mintEach();
+  for (const row of minted) {
+    const m = row.exports();
+    assert.equal(typeof row.handle, "bigint", `${row.file} ${row.counter} did not mint a bigint`);
+    assert.equal(
+      handleSegment(row.handle),
+      SEGMENTS.private,
+      `MUT:private-table-mints-distinct — ${row.file} ${row.counter} minted ${row.handle} outside the private segment`,
+    );
+    assert.equal(
+      subSliceOf(row.handle),
+      declaredIndex(row.file, row.counter),
+      `MUT:private-table-mints-distinct — ${row.file} ${row.counter} minted ${row.handle} outside the sub-slice it is declared with`,
+    );
+    assert.deepEqual(
+      withGlobals(row.stub(), () => row.read(m, row.handle)),
+      row.expectReading,
+      `MUT:private-table-mints-distinct — ${row.file} ${row.counter}'s own reader did not read back the handle it minted`,
+    );
+  }
+  const numbers = minted.map((r) => String(r.handle));
+  assert.equal(
+    new Set(numbers).size,
+    numbers.length,
+    "MUT:private-table-mints-distinct — two private tables minted the same number: " +
+      JSON.stringify(minted.map((r) => [r.file, r.counter, String(r.handle)])),
+  );
+});
+
+test("MUT:private-table-foreign-is-a-miss — a private number given to another private table's reader is that reader's own miss, and shared readers refuse it by segment", () => {
+  const minted = mintEach();
+  for (const a of minted) {
+    for (const b of minted) {
+      if (a === b) continue;
+      const m = b.exports();
+      const expected = b.miss(a.handle);
+      const why = `MUT:private-table-foreign-is-a-miss — ${b.file} ${b.counter}'s reader answered ${a.file} ${a.counter}'s handle ${a.handle} instead of its own miss`;
+      if (expected instanceof Error) {
+        assert.throws(() => withGlobals(b.stub(), () => b.read(m, a.handle)), (error) => error.message === expected.message, why);
+      } else {
+        assert.deepEqual(withGlobals(b.stub(), () => b.read(m, a.handle)), expected, why);
+      }
+    }
+  }
+  // The shared element reader refuses a private number by segment — before this
+  // change it answered the page's first element for the `1n` every private table
+  // minted, because `1n` IS an element-slice number and the guard had nothing to refuse.
+  // MUT:private-table-foreign-is-a-miss
+  resetAll();
+  const elementHandle = plantElement({ getBoundingClientRect: () => ({ x: 1, y: 2, width: 3, height: 4 }) });
+  for (const a of minted) {
+    assert.throws(
+      () => element_exports.getBoundingClientRect(a.handle),
+      (error) => error.message === wrongSegment(a.handle, "element"),
+      `MUT:private-table-foreign-is-a-miss — element.getBoundingClientRect answered ${a.file} ${a.counter}'s handle ${a.handle} instead of refusing its segment`,
+    );
+  }
+  // …and the reverse: an element-slice number is a private reader's miss, never the element.
+  const battery = minted.find((r) => r.counter === "_nextBatteryManager");
+  assert.throws(
+    () => withGlobals(battery.stub(), () => battery.exports().getCharging(elementHandle)),
+    (error) => error.message === `battery-manager handle ${elementHandle} not found`,
+    "MUT:private-table-foreign-is-a-miss — device.getCharging answered the element planted at the element-slice number instead of its own not-found",
+  );
+});
+
+test("MUT:private-table-avoid-bit31 — the private sub-slices tile segment 15 exactly up to the canvas bit, and no index past them allocates", () => {
+  const CANVAS_CONTEXT_HANDLE_BIT = 1n << 31n;
+  assert.equal(
+    PRIVATE_TABLE_COUNT * PRIVATE_TABLE_STRIDE,
+    TABLE_SEGMENT_STRIDE,
+    "MUT:private-table-avoid-bit31 — count × stride must tile the private segment exactly; an overshoot mints into bit 31",
+  );
+  const last = privateTableBase(PRIVATE_TABLE_COUNT - 1n);
+  assert.equal(
+    last + PRIVATE_TABLE_STRIDE,
+    CANVAS_CONTEXT_HANDLE_BIT,
+    "MUT:private-table-avoid-bit31 — the last private number must stop one short of the canvas bit",
+  );
+  assert.equal(last & CANVAS_CONTEXT_HANDLE_BIT, 0n, "MUT:private-table-avoid-bit31 — the last sub-slice sets the canvas bit");
+  assert.equal(privateTableBase(0n), segmentBase(0n, "private"), "MUT:private-table-avoid-bit31 — sub-slice 0 must start at the private segment's base");
+  assert.throws(
+    () => privateTableBase(PRIVATE_TABLE_COUNT),
+    /private table index 512 is outside/,
+    "MUT:private-table-avoid-bit31 — index 512 is the canvas bit; it must be refused where it is evaluated (every glue module's load)",
+  );
+  assert.throws(() => privateTableBase(-1n), /private table index -1 is outside/, "MUT:private-table-avoid-bit31 — a negative index must be refused");
+  for (const r of scanPrivateDeclarations().rows) {
+    assert.ok(r.index !== null, `MUT:private-table-avoid-bit31 — ${r.at} ${r.counter} is not seeded from privateTableBase (see MUT:private-table-source-shape)`);
+    assert.equal(
+      privateTableBase(r.index) & CANVAS_CONTEXT_HANDLE_BIT,
+      0n,
+      `MUT:private-table-avoid-bit31 — ${r.at} ${r.counter} (sub-slice ${r.index}) mints into the canvas bit`,
+    );
+  }
+  // The private row's own refusal sentence. No private reader calls the guard
+  // today (they are the generated @ts-nocheck glue, ledger L40); the label is
+  // pinned so the sentence is fixed before a reader does.
+  const probe = segmentBase(0n, "element") + 1n;
+  assert.throws(
+    () => requireSegment(probe, "private"),
+    (error) => error.message === `handle ${probe} is not a module-private-table handle (wrong segment)`,
+    "MUT:private-table-avoid-bit31 — the private row's refusal sentence drifted",
+  );
+});
+
+test("MUT:private-table-reseed-into-own-sub-slice — re-evaluating a glue module (the only reset a private counter has) re-mints the table's own sub-slice, never another table's", async () => {
+  const others = mintEach()
+    .filter((r) => r.file !== "glue-crypto.ts")
+    .map((r) => [r.file, r.counter, r.handle]);
+  const fresh = await import(freshSpecifier("../src/glue-crypto.ts"));
+  const again = withGlobals(CRYPTO_WINDOW, () => fresh.getSubtle());
+  assert.equal(handleSegment(again), SEGMENTS.private, "MUT:private-table-reseed-into-own-sub-slice — a re-evaluated module minted outside the private segment");
+  assert.equal(
+    subSliceOf(again),
+    declaredIndex("glue-crypto.ts", "_nextSubtleCrypto"),
+    "MUT:private-table-reseed-into-own-sub-slice — a re-evaluated module re-seeded outside its own sub-slice",
+  );
+  assert.equal(
+    typeof withGlobals(CRYPTO_WINDOW, () => fresh.digest(again, 0n, new Uint8Array())),
+    "bigint",
+    "MUT:private-table-reseed-into-own-sub-slice — the re-evaluated module's own reader did not accept the handle it re-minted",
+  );
+  assert.equal(
+    others.some(([, , h]) => h === again),
+    false,
+    "MUT:private-table-reseed-into-own-sub-slice — the re-seeded table minted a number another private table owns: " +
+      JSON.stringify(others, (_, v) => (typeof v === "bigint" ? String(v) : v)),
   );
 });

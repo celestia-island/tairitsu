@@ -66,12 +66,14 @@
  *
  *   0–9   runtime tables            `HANDLE_SEGMENTS` below
  *   10–14 mirror-local tables       NOT here; `MIRROR_SEGMENTS` in the mirror
- *   15    reserved                  not allocated
+ *   15    mirror-private tables     NOT here; `MIRROR_SEGMENTS.private` (#254),
+ *                                   sub-sliced 2^18 per table by `privateTableBase`
  *   16    canvas / bit 31           `CANVAS_CONTEXT_HANDLE_BIT`
  *   17–31 free ids, BIT 31 SET      must NOT be allocated (canvas bit)
  *
- * A second package that adds a table takes from 15 first, or opens the next
- * bit-31-clean number — never from 17–31. The mirror's
+ * 15 was the last bit-31-clean id, so a package that adds a SHARED table has
+ * none left: it must widen the segment field (a runtime change, with every
+ * slice's budget) — never take from 17–31. The mirror's
  * `test/handle-segments.test.mjs` `MUT:mirror-segments-avoid-bit31` pins its own
  * rows stay bit-31-clean.
  *

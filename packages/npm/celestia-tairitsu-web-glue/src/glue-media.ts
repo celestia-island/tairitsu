@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * media glue — implements the `tairitsu-browser:media` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(124);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,47 +253,47 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for any values */
 const _anyHandles = new Map<bigint, any>();
-let _nextAny = 1n;
+let _nextAny = privateTableBase(125);
 
 /** Handle table for blob values */
 const _blobHandles = new Map<bigint, Blob>();
-let _nextBlob = 1n;
+let _nextBlob = privateTableBase(126);
 
 /** Handle table for media-image values */
 const _mediaImageHandles = new Map<bigint, MediaImage>();
-let _nextMediaImage = 1n;
+let _nextMediaImage = privateTableBase(127);
 
 /** Handle table for media-stream values */
 const _mediaStreamHandles = new Map<bigint, MediaStream>();
-let _nextMediaStream = 1n;
+let _nextMediaStream = privateTableBase(128);
 
 /** Handle table for media-stream-track values */
 const _mediaStreamTrackHandles = new Map<bigint, MediaStreamTrack>();
-let _nextMediaStreamTrack = 1n;
+let _nextMediaStreamTrack = privateTableBase(129);
 
 /** Handle table for promise-any values */
 const _promiseAnyHandles = new Map<bigint, Promise<any>>();
-let _nextPromiseAny = 1n;
+let _nextPromiseAny = privateTableBase(130);
 
 /** Handle table for promise-void values */
 const _promiseVoidHandles = new Map<bigint, Promise<void>>();
-let _nextPromiseVoid = 1n;
+let _nextPromiseVoid = privateTableBase(131);
 
 /** Handle table for speech-synthesis-utterance values */
 const _speechSynthesisUtteranceHandles = new Map<bigint, SpeechSynthesisUtterance>();
-let _nextSpeechSynthesisUtterance = 1n;
+let _nextSpeechSynthesisUtterance = privateTableBase(132);
 
 /** Handle table for speech-synthesis-voice values */
 const _speechSynthesisVoiceHandles = new Map<bigint, SpeechSynthesisVoice>();
-let _nextSpeechSynthesisVoice = 1n;
+let _nextSpeechSynthesisVoice = privateTableBase(133);
 
 /** Handle table for speech-synthesis-voice-list values */
 const _speechSynthesisVoiceListhandles = new Map<bigint, SpeechSynthesisVoice[]>();
-let _nextSpeechSynthesisVoiceList = 1n;
+let _nextSpeechSynthesisVoiceList = privateTableBase(134);
 
 /** Handle table for string values */
 const _stringHandles = new Map<bigint, string>();
-let _nextString = 1n;
+let _nextString = privateTableBase(135);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -493,7 +495,7 @@ export type MediaCapabilitiesHandle = bigint;
 
 /** Handle table for MediaCapabilities instances */
 const _mediaCapabilitieshandles = new Map<bigint, MediaCapabilities>();
-let _nextMediaCapabilities = 1n;
+let _nextMediaCapabilities = privateTableBase(136);
 
 /** Lookup a MediaCapabilities by handle, throwing if not found. */
 function lookupMediaCapabilities(handle: bigint): MediaCapabilities {
@@ -932,7 +934,7 @@ export type MediaStreamTrackEventHandle = bigint;
 
 /** Handle table for MediaStreamTrackEvent instances */
 const _mediaStreamTrackEventhandles = new Map<bigint, MediaStreamTrackEvent>();
-let _nextMediaStreamTrackEvent = 1n;
+let _nextMediaStreamTrackEvent = privateTableBase(137);
 
 /** Lookup a MediaStreamTrackEvent by handle, throwing if not found. */
 function lookupMediaStreamTrackEvent(handle: bigint): MediaStreamTrackEvent {
@@ -970,7 +972,7 @@ export type OverconstrainedErrorHandle = bigint;
 
 /** Handle table for OverconstrainedError instances */
 const _overconstrainedErrorhandles = new Map<bigint, OverconstrainedError>();
-let _nextOverconstrainedError = 1n;
+let _nextOverconstrainedError = privateTableBase(138);
 
 /** Lookup a OverconstrainedError by handle, throwing if not found. */
 function lookupOverconstrainedError(handle: bigint): OverconstrainedError {
@@ -1005,7 +1007,7 @@ export type MediaDevicesHandle = bigint;
 
 /** Handle table for MediaDevices instances */
 const _mediaDeviceshandles = new Map<bigint, MediaDevices>();
-let _nextMediaDevices = 1n;
+let _nextMediaDevices = privateTableBase(139);
 
 /** Lookup a MediaDevices by handle, throwing if not found. */
 function lookupMediaDevices(handle: bigint): MediaDevices {
@@ -1173,7 +1175,7 @@ export type MediaDeviceInfoHandle = bigint;
 
 /** Handle table for MediaDeviceInfo instances */
 const _mediaDeviceInfohandles = new Map<bigint, MediaDeviceInfo>();
-let _nextMediaDeviceInfo = 1n;
+let _nextMediaDeviceInfo = privateTableBase(140);
 
 /** Lookup a MediaDeviceInfo by handle, throwing if not found. */
 function lookupMediaDeviceInfo(handle: bigint): MediaDeviceInfo {
@@ -1246,7 +1248,7 @@ export type InputDeviceInfoHandle = bigint;
 
 /** Handle table for InputDeviceInfo instances */
 const _inputDeviceInfohandles = new Map<bigint, InputDeviceInfo>();
-let _nextInputDeviceInfo = 1n;
+let _nextInputDeviceInfo = privateTableBase(141);
 
 /** Lookup a InputDeviceInfo by handle, throwing if not found. */
 function lookupInputDeviceInfo(handle: bigint): InputDeviceInfo {
@@ -1284,7 +1286,7 @@ export type DeviceChangeEventHandle = bigint;
 
 /** Handle table for DeviceChangeEvent instances */
 const _deviceChangeEventhandles = new Map<bigint, DeviceChangeEvent>();
-let _nextDeviceChangeEvent = 1n;
+let _nextDeviceChangeEvent = privateTableBase(142);
 
 /** Lookup a DeviceChangeEvent by handle, throwing if not found. */
 function lookupDeviceChangeEvent(handle: bigint): DeviceChangeEvent {
@@ -1327,7 +1329,7 @@ export type MediaSessionHandle = bigint;
 
 /** Handle table for MediaSession instances */
 const _mediaSessionhandles = new Map<bigint, MediaSession>();
-let _nextMediaSession = 1n;
+let _nextMediaSession = privateTableBase(143);
 
 /** Lookup a MediaSession by handle, throwing if not found. */
 function lookupMediaSession(handle: bigint): MediaSession {
@@ -1439,7 +1441,7 @@ export type MediaMetadataHandle = bigint;
 
 /** Handle table for MediaMetadata instances */
 const _mediaMetadatahandles = new Map<bigint, MediaMetadata>();
-let _nextMediaMetadata = 1n;
+let _nextMediaMetadata = privateTableBase(144);
 
 /** Lookup a MediaMetadata by handle, throwing if not found. */
 function lookupMediaMetadata(handle: bigint): MediaMetadata {
@@ -1545,7 +1547,7 @@ export type ChapterInformationHandle = bigint;
 
 /** Handle table for ChapterInformation instances */
 const _chapterInformationhandles = new Map<bigint, ChapterInformation>();
-let _nextChapterInformation = 1n;
+let _nextChapterInformation = privateTableBase(145);
 
 /** Lookup a ChapterInformation by handle, throwing if not found. */
 function lookupChapterInformation(handle: bigint): ChapterInformation {
@@ -1596,7 +1598,7 @@ export type MediaRecorderHandle = bigint;
 
 /** Handle table for MediaRecorder instances */
 const _mediaRecorderhandles = new Map<bigint, MediaRecorder>();
-let _nextMediaRecorder = 1n;
+let _nextMediaRecorder = privateTableBase(146);
 
 /** Lookup a MediaRecorder by handle, throwing if not found. */
 function lookupMediaRecorder(handle: bigint): MediaRecorder {
@@ -1823,7 +1825,7 @@ export type BlobEventHandle = bigint;
 
 /** Handle table for BlobEvent instances */
 const _blobEventhandles = new Map<bigint, BlobEvent>();
-let _nextBlobEvent = 1n;
+let _nextBlobEvent = privateTableBase(147);
 
 /** Lookup a BlobEvent by handle, throwing if not found. */
 function lookupBlobEvent(handle: bigint): BlobEvent {
@@ -1869,7 +1871,7 @@ export type CaptureControllerHandle = bigint;
 
 /** Handle table for CaptureController instances */
 const _captureControllerhandles = new Map<bigint, CaptureController>();
-let _nextCaptureController = 1n;
+let _nextCaptureController = privateTableBase(148);
 
 /** Lookup a CaptureController by handle, throwing if not found. */
 function lookupCaptureController(handle: bigint): CaptureController {
@@ -1904,7 +1906,7 @@ export type SpeechRecognitionHandle = bigint;
 
 /** Handle table for SpeechRecognition instances */
 const _speechRecognitionhandles = new Map<bigint, SpeechRecognition>();
-let _nextSpeechRecognition = 1n;
+let _nextSpeechRecognition = privateTableBase(149);
 
 /** Lookup a SpeechRecognition by handle, throwing if not found. */
 function lookupSpeechRecognition(handle: bigint): SpeechRecognition {
@@ -2257,7 +2259,7 @@ export type SpeechRecognitionErrorEventHandle = bigint;
 
 /** Handle table for SpeechRecognitionErrorEvent instances */
 const _speechRecognitionErrorEventhandles = new Map<bigint, SpeechRecognitionErrorEvent>();
-let _nextSpeechRecognitionErrorEvent = 1n;
+let _nextSpeechRecognitionErrorEvent = privateTableBase(150);
 
 /** Lookup a SpeechRecognitionErrorEvent by handle, throwing if not found. */
 function lookupSpeechRecognitionErrorEvent(handle: bigint): SpeechRecognitionErrorEvent {
@@ -2300,7 +2302,7 @@ export type SpeechRecognitionAlternativeHandle = bigint;
 
 /** Handle table for SpeechRecognitionAlternative instances */
 const _speechRecognitionAlternativehandles = new Map<bigint, SpeechRecognitionAlternative>();
-let _nextSpeechRecognitionAlternative = 1n;
+let _nextSpeechRecognitionAlternative = privateTableBase(151);
 
 /** Lookup a SpeechRecognitionAlternative by handle, throwing if not found. */
 function lookupSpeechRecognitionAlternative(handle: bigint): SpeechRecognitionAlternative {
@@ -2347,7 +2349,7 @@ export type SpeechRecognitionResultHandle = bigint;
 
 /** Handle table for SpeechRecognitionResult instances */
 const _speechRecognitionResulthandles = new Map<bigint, SpeechRecognitionResult>();
-let _nextSpeechRecognitionResult = 1n;
+let _nextSpeechRecognitionResult = privateTableBase(152);
 
 /** Lookup a SpeechRecognitionResult by handle, throwing if not found. */
 function lookupSpeechRecognitionResult(handle: bigint): SpeechRecognitionResult {
@@ -2401,7 +2403,7 @@ export type SpeechRecognitionResultListHandle = bigint;
 
 /** Handle table for SpeechRecognitionResultList instances */
 const _speechRecognitionResultListhandles = new Map<bigint, SpeechRecognitionResultList>();
-let _nextSpeechRecognitionResultList = 1n;
+let _nextSpeechRecognitionResultList = privateTableBase(153);
 
 /** Lookup a SpeechRecognitionResultList by handle, throwing if not found. */
 function lookupSpeechRecognitionResultList(handle: bigint): SpeechRecognitionResultList {
@@ -2447,7 +2449,7 @@ export type SpeechRecognitionEventHandle = bigint;
 
 /** Handle table for SpeechRecognitionEvent instances */
 const _speechRecognitionEventhandles = new Map<bigint, SpeechRecognitionEvent>();
-let _nextSpeechRecognitionEvent = 1n;
+let _nextSpeechRecognitionEvent = privateTableBase(154);
 
 /** Lookup a SpeechRecognitionEvent by handle, throwing if not found. */
 function lookupSpeechRecognitionEvent(handle: bigint): SpeechRecognitionEvent {
@@ -2490,7 +2492,7 @@ export type SpeechGrammarHandle = bigint;
 
 /** Handle table for SpeechGrammar instances */
 const _speechGrammarhandles = new Map<bigint, SpeechGrammar>();
-let _nextSpeechGrammar = 1n;
+let _nextSpeechGrammar = privateTableBase(155);
 
 /** Lookup a SpeechGrammar by handle, throwing if not found. */
 function lookupSpeechGrammar(handle: bigint): SpeechGrammar {
@@ -2549,7 +2551,7 @@ export type SpeechGrammarListHandle = bigint;
 
 /** Handle table for SpeechGrammarList instances */
 const _speechGrammarListhandles = new Map<bigint, SpeechGrammarList>();
-let _nextSpeechGrammarList = 1n;
+let _nextSpeechGrammarList = privateTableBase(156);
 
 /** Lookup a SpeechGrammarList by handle, throwing if not found. */
 function lookupSpeechGrammarList(handle: bigint): SpeechGrammarList {
@@ -2608,7 +2610,7 @@ export type SpeechRecognitionPhraseHandle = bigint;
 
 /** Handle table for SpeechRecognitionPhrase instances */
 const _speechRecognitionPhrasehandles = new Map<bigint, SpeechRecognitionPhrase>();
-let _nextSpeechRecognitionPhrase = 1n;
+let _nextSpeechRecognitionPhrase = privateTableBase(157);
 
 /** Lookup a SpeechRecognitionPhrase by handle, throwing if not found. */
 function lookupSpeechRecognitionPhrase(handle: bigint): SpeechRecognitionPhrase {
@@ -2651,7 +2653,7 @@ export type SpeechSynthesisHandle = bigint;
 
 /** Handle table for SpeechSynthesis instances */
 const _speechSynthesishandles = new Map<bigint, SpeechSynthesis>();
-let _nextSpeechSynthesis = 1n;
+let _nextSpeechSynthesis = privateTableBase(158);
 
 /** Lookup a SpeechSynthesis by handle, throwing if not found. */
 function lookupSpeechSynthesis(handle: bigint): SpeechSynthesis {
@@ -2988,7 +2990,7 @@ export type SpeechSynthesisEventHandle = bigint;
 
 /** Handle table for SpeechSynthesisEvent instances */
 const _speechSynthesisEventhandles = new Map<bigint, SpeechSynthesisEvent>();
-let _nextSpeechSynthesisEvent = 1n;
+let _nextSpeechSynthesisEvent = privateTableBase(159);
 
 /** Lookup a SpeechSynthesisEvent by handle, throwing if not found. */
 function lookupSpeechSynthesisEvent(handle: bigint): SpeechSynthesisEvent {
@@ -3061,7 +3063,7 @@ export type SpeechSynthesisErrorEventHandle = bigint;
 
 /** Handle table for SpeechSynthesisErrorEvent instances */
 const _speechSynthesisErrorEventhandles = new Map<bigint, SpeechSynthesisErrorEvent>();
-let _nextSpeechSynthesisErrorEvent = 1n;
+let _nextSpeechSynthesisErrorEvent = privateTableBase(160);
 
 /** Lookup a SpeechSynthesisErrorEvent by handle, throwing if not found. */
 function lookupSpeechSynthesisErrorEvent(handle: bigint): SpeechSynthesisErrorEvent {
@@ -3165,7 +3167,7 @@ export type BaseAudioContextHandle = bigint;
 
 /** Handle table for BaseAudioContext instances */
 const _baseAudioContexthandles = new Map<bigint, BaseAudioContext>();
-let _nextBaseAudioContext = 1n;
+let _nextBaseAudioContext = privateTableBase(161);
 
 /** Register a new BaseAudioContext and return its handle. */
 function registerBaseAudioContext(obj: BaseAudioContext): bigint {
@@ -3422,7 +3424,7 @@ export type AudioContextHandle = bigint;
 
 /** Handle table for AudioContext instances */
 const _audioContexthandles = new Map<bigint, AudioContext>();
-let _nextAudioContext = 1n;
+let _nextAudioContext = privateTableBase(162);
 
 /** Register a new AudioContext and return its handle. */
 function registerAudioContext(obj: AudioContext): bigint {
@@ -3591,7 +3593,7 @@ export type AudioSinkInfoHandle = bigint;
 
 /** Handle table for AudioSinkInfo instances */
 const _audioSinkInfohandles = new Map<bigint, AudioSinkInfo>();
-let _nextAudioSinkInfo = 1n;
+let _nextAudioSinkInfo = privateTableBase(163);
 
 /** Lookup a AudioSinkInfo by handle, throwing if not found. */
 function lookupAudioSinkInfo(handle: bigint): AudioSinkInfo {
@@ -3626,7 +3628,7 @@ export type OfflineAudioContextHandle = bigint;
 
 /** Handle table for OfflineAudioContext instances */
 const _offlineAudioContexthandles = new Map<bigint, OfflineAudioContext>();
-let _nextOfflineAudioContext = 1n;
+let _nextOfflineAudioContext = privateTableBase(164);
 
 /** Lookup a OfflineAudioContext by handle, throwing if not found. */
 function lookupOfflineAudioContext(handle: bigint): OfflineAudioContext {
@@ -3701,7 +3703,7 @@ export type OfflineAudioCompletionEventHandle = bigint;
 
 /** Handle table for OfflineAudioCompletionEvent instances */
 const _offlineAudioCompletionEventhandles = new Map<bigint, OfflineAudioCompletionEvent>();
-let _nextOfflineAudioCompletionEvent = 1n;
+let _nextOfflineAudioCompletionEvent = privateTableBase(165);
 
 /** Lookup a OfflineAudioCompletionEvent by handle, throwing if not found. */
 function lookupOfflineAudioCompletionEvent(handle: bigint): OfflineAudioCompletionEvent {
@@ -3736,7 +3738,7 @@ export type AudioBufferHandle = bigint;
 
 /** Handle table for AudioBuffer instances */
 const _audioBufferhandles = new Map<bigint, AudioBuffer>();
-let _nextAudioBuffer = 1n;
+let _nextAudioBuffer = privateTableBase(166);
 
 /** Lookup a AudioBuffer by handle, throwing if not found. */
 function lookupAudioBuffer(handle: bigint): AudioBuffer {
@@ -3819,7 +3821,7 @@ export type AudioNodeHandle = bigint;
 
 /** Handle table for AudioNode instances */
 const _audioNodehandles = new Map<bigint, AudioNode>();
-let _nextAudioNode = 1n;
+let _nextAudioNode = privateTableBase(167);
 
 /** Lookup a AudioNode by handle, throwing if not found. */
 function lookupAudioNode(handle: bigint): AudioNode {
@@ -3934,7 +3936,7 @@ export type AudioParamHandle = bigint;
 
 /** Handle table for AudioParam instances */
 const _audioParamhandles = new Map<bigint, AudioParam>();
-let _nextAudioParam = 1n;
+let _nextAudioParam = privateTableBase(168);
 
 /** Lookup a AudioParam by handle, throwing if not found. */
 function lookupAudioParam(handle: bigint): AudioParam {
@@ -4073,7 +4075,7 @@ export type AudioScheduledSourceNodeHandle = bigint;
 
 /** Handle table for AudioScheduledSourceNode instances */
 const _audioScheduledSourceNodehandles = new Map<bigint, AudioScheduledSourceNode>();
-let _nextAudioScheduledSourceNode = 1n;
+let _nextAudioScheduledSourceNode = privateTableBase(169);
 
 /** Lookup a AudioScheduledSourceNode by handle, throwing if not found. */
 function lookupAudioScheduledSourceNode(handle: bigint): AudioScheduledSourceNode {
@@ -4132,7 +4134,7 @@ export type AnalyserNodeHandle = bigint;
 
 /** Handle table for AnalyserNode instances */
 const _analyserNodehandles = new Map<bigint, AnalyserNode>();
-let _nextAnalyserNode = 1n;
+let _nextAnalyserNode = privateTableBase(170);
 
 /** Lookup a AnalyserNode by handle, throwing if not found. */
 function lookupAnalyserNode(handle: bigint): AnalyserNode {
@@ -4263,7 +4265,7 @@ export type AudioBufferSourceNodeHandle = bigint;
 
 /** Handle table for AudioBufferSourceNode instances */
 const _audioBufferSourceNodehandles = new Map<bigint, AudioBufferSourceNode>();
-let _nextAudioBufferSourceNode = 1n;
+let _nextAudioBufferSourceNode = privateTableBase(171);
 
 /** Lookup a AudioBufferSourceNode by handle, throwing if not found. */
 function lookupAudioBufferSourceNode(handle: bigint): AudioBufferSourceNode {
@@ -4378,7 +4380,7 @@ export type AudioDestinationNodeHandle = bigint;
 
 /** Handle table for AudioDestinationNode instances */
 const _audioDestinationNodehandles = new Map<bigint, AudioDestinationNode>();
-let _nextAudioDestinationNode = 1n;
+let _nextAudioDestinationNode = privateTableBase(172);
 
 /** Lookup a AudioDestinationNode by handle, throwing if not found. */
 function lookupAudioDestinationNode(handle: bigint): AudioDestinationNode {
@@ -4413,7 +4415,7 @@ export type AudioListenerHandle = bigint;
 
 /** Handle table for AudioListener instances */
 const _audioListenerhandles = new Map<bigint, AudioListener>();
-let _nextAudioListener = 1n;
+let _nextAudioListener = privateTableBase(173);
 
 /** Lookup a AudioListener by handle, throwing if not found. */
 function lookupAudioListener(handle: bigint): AudioListener {
@@ -4528,7 +4530,7 @@ export type AudioProcessingEventHandle = bigint;
 
 /** Handle table for AudioProcessingEvent instances */
 const _audioProcessingEventhandles = new Map<bigint, AudioProcessingEvent>();
-let _nextAudioProcessingEvent = 1n;
+let _nextAudioProcessingEvent = privateTableBase(174);
 
 /** Lookup a AudioProcessingEvent by handle, throwing if not found. */
 function lookupAudioProcessingEvent(handle: bigint): AudioProcessingEvent {
@@ -4579,7 +4581,7 @@ export type BiquadFilterNodeHandle = bigint;
 
 /** Handle table for BiquadFilterNode instances */
 const _biquadFilterNodehandles = new Map<bigint, BiquadFilterNode>();
-let _nextBiquadFilterNode = 1n;
+let _nextBiquadFilterNode = privateTableBase(175);
 
 /** Lookup a BiquadFilterNode by handle, throwing if not found. */
 function lookupBiquadFilterNode(handle: bigint): BiquadFilterNode {
@@ -4662,7 +4664,7 @@ export type ConstantSourceNodeHandle = bigint;
 
 /** Handle table for ConstantSourceNode instances */
 const _constantSourceNodehandles = new Map<bigint, ConstantSourceNode>();
-let _nextConstantSourceNode = 1n;
+let _nextConstantSourceNode = privateTableBase(176);
 
 /** Lookup a ConstantSourceNode by handle, throwing if not found. */
 function lookupConstantSourceNode(handle: bigint): ConstantSourceNode {
@@ -4697,7 +4699,7 @@ export type ConvolverNodeHandle = bigint;
 
 /** Handle table for ConvolverNode instances */
 const _convolverNodehandles = new Map<bigint, ConvolverNode>();
-let _nextConvolverNode = 1n;
+let _nextConvolverNode = privateTableBase(177);
 
 /** Lookup a ConvolverNode by handle, throwing if not found. */
 function lookupConvolverNode(handle: bigint): ConvolverNode {
@@ -4756,7 +4758,7 @@ export type DelayNodeHandle = bigint;
 
 /** Handle table for DelayNode instances */
 const _delayNodehandles = new Map<bigint, DelayNode>();
-let _nextDelayNode = 1n;
+let _nextDelayNode = privateTableBase(178);
 
 /** Lookup a DelayNode by handle, throwing if not found. */
 function lookupDelayNode(handle: bigint): DelayNode {
@@ -4791,7 +4793,7 @@ export type DynamicsCompressorNodeHandle = bigint;
 
 /** Handle table for DynamicsCompressorNode instances */
 const _dynamicsCompressorNodehandles = new Map<bigint, DynamicsCompressorNode>();
-let _nextDynamicsCompressorNode = 1n;
+let _nextDynamicsCompressorNode = privateTableBase(179);
 
 /** Lookup a DynamicsCompressorNode by handle, throwing if not found. */
 function lookupDynamicsCompressorNode(handle: bigint): DynamicsCompressorNode {
@@ -4866,7 +4868,7 @@ export type GainNodeHandle = bigint;
 
 /** Handle table for GainNode instances */
 const _gainNodehandles = new Map<bigint, GainNode>();
-let _nextGainNode = 1n;
+let _nextGainNode = privateTableBase(180);
 
 /** Lookup a GainNode by handle, throwing if not found. */
 function lookupGainNode(handle: bigint): GainNode {
@@ -4901,7 +4903,7 @@ export type IirFilterNodeHandle = bigint;
 
 /** Handle table for IirFilterNode instances */
 const _iirFilterNodehandles = new Map<bigint, IirFilterNode>();
-let _nextIirFilterNode = 1n;
+let _nextIirFilterNode = privateTableBase(181);
 
 /** Lookup a IirFilterNode by handle, throwing if not found. */
 function lookupIirFilterNode(handle: bigint): IirFilterNode {
@@ -4936,7 +4938,7 @@ export type MediaElementAudioSourceNodeHandle = bigint;
 
 /** Handle table for MediaElementAudioSourceNode instances */
 const _mediaElementAudioSourceNodehandles = new Map<bigint, MediaElementAudioSourceNode>();
-let _nextMediaElementAudioSourceNode = 1n;
+let _nextMediaElementAudioSourceNode = privateTableBase(182);
 
 /** Lookup a MediaElementAudioSourceNode by handle, throwing if not found. */
 function lookupMediaElementAudioSourceNode(handle: bigint): MediaElementAudioSourceNode {
@@ -4971,7 +4973,7 @@ export type MediaStreamAudioDestinationNodeHandle = bigint;
 
 /** Handle table for MediaStreamAudioDestinationNode instances */
 const _mediaStreamAudioDestinationNodehandles = new Map<bigint, MediaStreamAudioDestinationNode>();
-let _nextMediaStreamAudioDestinationNode = 1n;
+let _nextMediaStreamAudioDestinationNode = privateTableBase(183);
 
 /** Lookup a MediaStreamAudioDestinationNode by handle, throwing if not found. */
 function lookupMediaStreamAudioDestinationNode(handle: bigint): MediaStreamAudioDestinationNode {
@@ -5006,7 +5008,7 @@ export type MediaStreamAudioSourceNodeHandle = bigint;
 
 /** Handle table for MediaStreamAudioSourceNode instances */
 const _mediaStreamAudioSourceNodehandles = new Map<bigint, MediaStreamAudioSourceNode>();
-let _nextMediaStreamAudioSourceNode = 1n;
+let _nextMediaStreamAudioSourceNode = privateTableBase(184);
 
 /** Lookup a MediaStreamAudioSourceNode by handle, throwing if not found. */
 function lookupMediaStreamAudioSourceNode(handle: bigint): MediaStreamAudioSourceNode {
@@ -5041,7 +5043,7 @@ export type OscillatorNodeHandle = bigint;
 
 /** Handle table for OscillatorNode instances */
 const _oscillatorNodehandles = new Map<bigint, OscillatorNode>();
-let _nextOscillatorNode = 1n;
+let _nextOscillatorNode = privateTableBase(185);
 
 /** Lookup a OscillatorNode by handle, throwing if not found. */
 function lookupOscillatorNode(handle: bigint): OscillatorNode {
@@ -5108,7 +5110,7 @@ export type PannerNodeHandle = bigint;
 
 /** Handle table for PannerNode instances */
 const _pannerNodehandles = new Map<bigint, PannerNode>();
-let _nextPannerNode = 1n;
+let _nextPannerNode = privateTableBase(186);
 
 /** Lookup a PannerNode by handle, throwing if not found. */
 function lookupPannerNode(handle: bigint): PannerNode {
@@ -5327,7 +5329,7 @@ export type ScriptProcessorNodeHandle = bigint;
 
 /** Handle table for ScriptProcessorNode instances */
 const _scriptProcessorNodehandles = new Map<bigint, ScriptProcessorNode>();
-let _nextScriptProcessorNode = 1n;
+let _nextScriptProcessorNode = privateTableBase(187);
 
 /** Lookup a ScriptProcessorNode by handle, throwing if not found. */
 function lookupScriptProcessorNode(handle: bigint): ScriptProcessorNode {
@@ -5378,7 +5380,7 @@ export type StereoPannerNodeHandle = bigint;
 
 /** Handle table for StereoPannerNode instances */
 const _stereoPannerNodehandles = new Map<bigint, StereoPannerNode>();
-let _nextStereoPannerNode = 1n;
+let _nextStereoPannerNode = privateTableBase(188);
 
 /** Lookup a StereoPannerNode by handle, throwing if not found. */
 function lookupStereoPannerNode(handle: bigint): StereoPannerNode {
@@ -5413,7 +5415,7 @@ export type WaveShaperNodeHandle = bigint;
 
 /** Handle table for WaveShaperNode instances */
 const _waveShaperNodehandles = new Map<bigint, WaveShaperNode>();
-let _nextWaveShaperNode = 1n;
+let _nextWaveShaperNode = privateTableBase(189);
 
 /** Lookup a WaveShaperNode by handle, throwing if not found. */
 function lookupWaveShaperNode(handle: bigint): WaveShaperNode {
@@ -5472,7 +5474,7 @@ export type AudioWorkletHandle = bigint;
 
 /** Handle table for AudioWorklet instances */
 const _audioWorklethandles = new Map<bigint, AudioWorklet>();
-let _nextAudioWorklet = 1n;
+let _nextAudioWorklet = privateTableBase(190);
 
 /** Lookup a AudioWorklet by handle, throwing if not found. */
 function lookupAudioWorklet(handle: bigint): AudioWorklet {
@@ -5507,7 +5509,7 @@ export type AudioWorkletGlobalScopeHandle = bigint;
 
 /** Handle table for AudioWorkletGlobalScope instances */
 const _audioWorkletGlobalScopehandles = new Map<bigint, AudioWorkletGlobalScope>();
-let _nextAudioWorkletGlobalScope = 1n;
+let _nextAudioWorkletGlobalScope = privateTableBase(191);
 
 /** Lookup a AudioWorkletGlobalScope by handle, throwing if not found. */
 function lookupAudioWorkletGlobalScope(handle: bigint): AudioWorkletGlobalScope {
@@ -5582,7 +5584,7 @@ export type AudioWorkletNodeHandle = bigint;
 
 /** Handle table for AudioWorkletNode instances */
 const _audioWorkletNodehandles = new Map<bigint, AudioWorkletNode>();
-let _nextAudioWorkletNode = 1n;
+let _nextAudioWorkletNode = privateTableBase(192);
 
 /** Lookup a AudioWorkletNode by handle, throwing if not found. */
 function lookupAudioWorkletNode(handle: bigint): AudioWorkletNode {
@@ -5641,7 +5643,7 @@ export type AudioWorkletProcessorHandle = bigint;
 
 /** Handle table for AudioWorkletProcessor instances */
 const _audioWorkletProcessorhandles = new Map<bigint, AudioWorkletProcessor>();
-let _nextAudioWorkletProcessor = 1n;
+let _nextAudioWorkletProcessor = privateTableBase(193);
 
 /** Lookup a AudioWorkletProcessor by handle, throwing if not found. */
 function lookupAudioWorkletProcessor(handle: bigint): AudioWorkletProcessor {
@@ -5676,7 +5678,7 @@ export type AudioPlaybackStatsHandle = bigint;
 
 /** Handle table for AudioPlaybackStats instances */
 const _audioPlaybackStatshandles = new Map<bigint, AudioPlaybackStats>();
-let _nextAudioPlaybackStats = 1n;
+let _nextAudioPlaybackStats = privateTableBase(194);
 
 /** Lookup a AudioPlaybackStats by handle, throwing if not found. */
 function lookupAudioPlaybackStats(handle: bigint): AudioPlaybackStats {

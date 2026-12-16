@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * geolocation glue — implements the `tairitsu-browser:geolocation` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(122);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -254,7 +256,7 @@ export type GeoHandle = bigint;
 
 /** Handle table for Geolocation instances */
 const _geoHandles = new Map<bigint, Geolocation>();
-let _nextGeo = 1n;
+let _nextGeo = privateTableBase(123);
 
 /** Lookup a Geolocation by handle, throwing if not found. */
 function lookupGeo(handle: bigint): Geolocation {

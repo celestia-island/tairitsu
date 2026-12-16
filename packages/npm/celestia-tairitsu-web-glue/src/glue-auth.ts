@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * auth glue — implements the `tairitsu-browser:auth` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(0);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -254,7 +256,7 @@ export type CredentialHandle = bigint;
 
 /** Handle table for Credential instances */
 const _credentialHandles = new Map<bigint, Credential>();
-let _nextCredential = 1n;
+let _nextCredential = privateTableBase(1);
 
 /** Lookup a Credential by handle, throwing if not found. */
 function lookupCredential(handle: bigint): Credential {
@@ -334,7 +336,7 @@ export type CredentialUserDataHandle = bigint;
 
 /** Handle table for any instances */
 const _credentialUserDatahandles = new Map<bigint, any>();
-let _nextCredentialUserData = 1n;
+let _nextCredentialUserData = privateTableBase(2);
 
 /** Lookup a any by handle, throwing if not found. */
 function lookupCredentialUserData(handle: bigint): any {
@@ -377,7 +379,7 @@ export type CredentialsContainerHandle = bigint;
 
 /** Handle table for CredentialsContainer instances */
 const _credentialsContainerhandles = new Map<bigint, CredentialsContainer>();
-let _nextCredentialsContainer = 1n;
+let _nextCredentialsContainer = privateTableBase(3);
 
 /** Register a new CredentialsContainer and return its handle. */
 function registerCredentialsContainer(obj: CredentialsContainer): bigint {
@@ -562,7 +564,7 @@ export type PasswordCredentialHandle = bigint;
 
 /** Handle table for PasswordCredential instances */
 const _passwordCredentialhandles = new Map<bigint, any>();
-let _nextPasswordCredential = 1n;
+let _nextPasswordCredential = privateTableBase(4);
 
 /** Lookup a PasswordCredential by handle, throwing if not found. */
 function lookupPasswordCredential(handle: bigint): any {
@@ -597,7 +599,7 @@ export type FederatedCredentialHandle = bigint;
 
 /** Handle table for FederatedCredential instances */
 const _federatedCredentialhandles = new Map<bigint, any>();
-let _nextFederatedCredential = 1n;
+let _nextFederatedCredential = privateTableBase(5);
 
 /** Lookup a FederatedCredential by handle, throwing if not found. */
 function lookupFederatedCredential(handle: bigint): any {
@@ -640,7 +642,7 @@ export type PublicKeyCredentialHandle = bigint;
 
 /** Handle table for PublicKeyCredential instances */
 const _publicKeyCredentialhandles = new Map<bigint, PublicKeyCredential>();
-let _nextPublicKeyCredential = 1n;
+let _nextPublicKeyCredential = privateTableBase(6);
 
 /** Lookup a PublicKeyCredential by handle, throwing if not found. */
 function lookupPublicKeyCredential(handle: bigint): PublicKeyCredential {
@@ -763,7 +765,7 @@ export type AuthenticatorResponseHandle = bigint;
 
 /** Handle table for AuthenticatorResponse instances */
 const _authenticatorResponsehandles = new Map<bigint, AuthenticatorResponse>();
-let _nextAuthenticatorResponse = 1n;
+let _nextAuthenticatorResponse = privateTableBase(7);
 
 /** Lookup a AuthenticatorResponse by handle, throwing if not found. */
 function lookupAuthenticatorResponse(handle: bigint): AuthenticatorResponse {
@@ -798,7 +800,7 @@ export type AuthenticatorAttestationResponseHandle = bigint;
 
 /** Handle table for AuthenticatorAttestationResponse instances */
 const _authenticatorAttestationResponsehandles = new Map<bigint, AuthenticatorAttestationResponse>();
-let _nextAuthenticatorAttestationResponse = 1n;
+let _nextAuthenticatorAttestationResponse = privateTableBase(8);
 
 /** Lookup a AuthenticatorAttestationResponse by handle, throwing if not found. */
 function lookupAuthenticatorAttestationResponse(handle: bigint): AuthenticatorAttestationResponse {
@@ -866,7 +868,7 @@ export type AuthenticatorAssertionResponseHandle = bigint;
 
 /** Handle table for AuthenticatorAssertionResponse instances */
 const _authenticatorAssertionResponsehandles = new Map<bigint, AuthenticatorAssertionResponse>();
-let _nextAuthenticatorAssertionResponse = 1n;
+let _nextAuthenticatorAssertionResponse = privateTableBase(9);
 
 /** Lookup a AuthenticatorAssertionResponse by handle, throwing if not found. */
 function lookupAuthenticatorAssertionResponse(handle: bigint): AuthenticatorAssertionResponse {

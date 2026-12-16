@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * svg glue — implements the `tairitsu-browser:svg` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(256);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,119 +253,119 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for attr values */
 const _attrHandles = new Map<bigint, Attr>();
-let _nextAttr = 1n;
+let _nextAttr = privateTableBase(257);
 
 /** Handle table for boolean values */
 const _booleanHandles = new Map<bigint, boolean>();
-let _nextBoolean = 1n;
+let _nextBoolean = privateTableBase(258);
 
 /** Handle table for c-data-section values */
 const _cdataSectionHandles = new Map<bigint, CDATASection>();
-let _nextCdataSection = 1n;
+let _nextCdataSection = privateTableBase(259);
 
 /** Handle table for comment values */
 const _commentHandles = new Map<bigint, Comment>();
-let _nextComment = 1n;
+let _nextComment = privateTableBase(260);
 
 /** Handle table for document values */
 const _documentHandles = new Map<bigint, Document>();
-let _nextDocument = 1n;
+let _nextDocument = privateTableBase(261);
 
 /** Handle table for document-fragment values */
 const _documentFragmentHandles = new Map<bigint, DocumentFragment>();
-let _nextDocumentFragment = 1n;
+let _nextDocumentFragment = privateTableBase(262);
 
 /** Handle table for document-type values */
 const _documentTypeHandles = new Map<bigint, DocumentType>();
-let _nextDocumentType = 1n;
+let _nextDocumentType = privateTableBase(263);
 
 /** Handle table for dom-implementation values */
 const _domImplementationHandles = new Map<bigint, DOMImplementation>();
-let _nextDomImplementation = 1n;
+let _nextDomImplementation = privateTableBase(264);
 
 /** Handle table for element values */
 const _elementHandles = new Map<bigint, Element>();
-let _nextElement = 1n;
+let _nextElement = privateTableBase(265);
 
 /** Handle table for element-list values */
 const _elementListHandles = new Map<bigint, Element[]>();
-let _nextElementList = 1n;
+let _nextElementList = privateTableBase(266);
 
 /** Handle table for event values */
 const _eventHandles = new Map<bigint, Event>();
-let _nextEvent = 1n;
+let _nextEvent = privateTableBase(267);
 
 /** Handle table for event-handler values */
 const _eventHandlerHandles = new Map<bigint, EventHandler>();
-let _nextEventHandler = 1n;
+let _nextEventHandler = privateTableBase(268);
 
 /** Handle table for event-target values */
 const _eventTargetHandles = new Map<bigint, EventTarget>();
-let _nextEventTarget = 1n;
+let _nextEventTarget = privateTableBase(269);
 
 /** Handle table for html-all-collection values */
 const _htmlAllCollectionHandles = new Map<bigint, HTMLAllCollection>();
-let _nextHtmlAllCollection = 1n;
+let _nextHtmlAllCollection = privateTableBase(270);
 
 /** Handle table for html-collection values */
 const _htmlCollectionHandles = new Map<bigint, HTMLCollection>();
-let _nextHtmlCollection = 1n;
+let _nextHtmlCollection = privateTableBase(271);
 
 /** Handle table for html-element values */
 const _htmlElementHandles = new Map<bigint, HTMLElement>();
-let _nextHtmlElement = 1n;
+let _nextHtmlElement = privateTableBase(272);
 
 /** Handle table for location values */
 const _locationHandles = new Map<bigint, Location>();
-let _nextLocation = 1n;
+let _nextLocation = privateTableBase(273);
 
 /** Handle table for node values */
 const _nodeHandles = new Map<bigint, Node>();
-let _nextNode = 1n;
+let _nextNode = privateTableBase(274);
 
 /** Handle table for node-filter values */
 const _nodeFilterHandles = new Map<bigint, NodeFilter>();
-let _nextNodeFilter = 1n;
+let _nextNodeFilter = privateTableBase(275);
 
 /** Handle table for node-iterator values */
 const _nodeIteratorHandles = new Map<bigint, NodeIterator>();
-let _nextNodeIterator = 1n;
+let _nextNodeIterator = privateTableBase(276);
 
 /** Handle table for node-list values */
 const _nodeListHandles = new Map<bigint, NodeList>();
-let _nextNodeList = 1n;
+let _nextNodeList = privateTableBase(277);
 
 /** Handle table for processing-instruction values */
 const _processingInstructionHandles = new Map<bigint, ProcessingInstruction>();
-let _nextProcessingInstruction = 1n;
+let _nextProcessingInstruction = privateTableBase(278);
 
 /** Handle table for range values */
 const _rangeHandles = new Map<bigint, Range>();
-let _nextRange = 1n;
+let _nextRange = privateTableBase(279);
 
 /** Handle table for selection values */
 const _selectionHandles = new Map<bigint, Selection>();
-let _nextSelection = 1n;
+let _nextSelection = privateTableBase(280);
 
 /** Handle table for string values */
 const _stringHandles = new Map<bigint, string>();
-let _nextString = 1n;
+let _nextString = privateTableBase(281);
 
 /** Handle table for text values */
 const _textHandles = new Map<bigint, Text>();
-let _nextText = 1n;
+let _nextText = privateTableBase(282);
 
 /** Handle table for tree-walker values */
 const _treeWalkerHandles = new Map<bigint, TreeWalker>();
-let _nextTreeWalker = 1n;
+let _nextTreeWalker = privateTableBase(283);
 
 /** Handle table for void values */
 const _voidHandles = new Map<bigint, void>();
-let _nextVoid = 1n;
+let _nextVoid = privateTableBase(284);
 
 /** Handle table for window values */
 const _windowHandles = new Map<bigint, Window>();
-let _nextWindow = 1n;
+let _nextWindow = privateTableBase(285);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -871,7 +873,7 @@ export type SvgElementHandle = bigint;
 
 /** Handle table for SvgElement instances */
 const _svgElementhandles = new Map<bigint, SvgElement>();
-let _nextSvgElement = 1n;
+let _nextSvgElement = privateTableBase(286);
 
 /** Lookup a SvgElement by handle, throwing if not found. */
 function lookupSvgElement(handle: bigint): SvgElement {
@@ -922,7 +924,7 @@ export type SvgGraphicsElementHandle = bigint;
 
 /** Handle table for SvgGraphicsElement instances */
 const _svgGraphicsElementhandles = new Map<bigint, SvgGraphicsElement>();
-let _nextSvgGraphicsElement = 1n;
+let _nextSvgGraphicsElement = privateTableBase(287);
 
 /** Lookup a SvgGraphicsElement by handle, throwing if not found. */
 function lookupSvgGraphicsElement(handle: bigint): SvgGraphicsElement {
@@ -981,7 +983,7 @@ export type SvgGeometryElementHandle = bigint;
 
 /** Handle table for SvgGeometryElement instances */
 const _svgGeometryElementhandles = new Map<bigint, SvgGeometryElement>();
-let _nextSvgGeometryElement = 1n;
+let _nextSvgGeometryElement = privateTableBase(288);
 
 /** Lookup a SvgGeometryElement by handle, throwing if not found. */
 function lookupSvgGeometryElement(handle: bigint): SvgGeometryElement {
@@ -1048,7 +1050,7 @@ export type SvgNumberHandle = bigint;
 
 /** Handle table for SvgNumber instances */
 const _svgNumberhandles = new Map<bigint, SvgNumber>();
-let _nextSvgNumber = 1n;
+let _nextSvgNumber = privateTableBase(289);
 
 /** Lookup a SvgNumber by handle, throwing if not found. */
 function lookupSvgNumber(handle: bigint): SvgNumber {
@@ -1091,7 +1093,7 @@ export type SvgLengthHandle = bigint;
 
 /** Handle table for SvgLength instances */
 const _svgLengthhandles = new Map<bigint, SvgLength>();
-let _nextSvgLength = 1n;
+let _nextSvgLength = privateTableBase(290);
 
 /** Lookup a SvgLength by handle, throwing if not found. */
 function lookupSvgLength(handle: bigint): SvgLength {
@@ -1190,7 +1192,7 @@ export type SvgAngleHandle = bigint;
 
 /** Handle table for SvgAngle instances */
 const _svgAnglehandles = new Map<bigint, SvgAngle>();
-let _nextSvgAngle = 1n;
+let _nextSvgAngle = privateTableBase(291);
 
 /** Lookup a SvgAngle by handle, throwing if not found. */
 function lookupSvgAngle(handle: bigint): SvgAngle {
@@ -1289,7 +1291,7 @@ export type SvgNumberListHandle = bigint;
 
 /** Handle table for SvgNumberList instances */
 const _svgNumberListhandles = new Map<bigint, SvgNumberList>();
-let _nextSvgNumberList = 1n;
+let _nextSvgNumberList = privateTableBase(292);
 
 /** Lookup a SvgNumberList by handle, throwing if not found. */
 function lookupSvgNumberList(handle: bigint): SvgNumberList {
@@ -1396,7 +1398,7 @@ export type SvgLengthListHandle = bigint;
 
 /** Handle table for SvgLengthList instances */
 const _svgLengthListhandles = new Map<bigint, SvgLengthList>();
-let _nextSvgLengthList = 1n;
+let _nextSvgLengthList = privateTableBase(293);
 
 /** Lookup a SvgLengthList by handle, throwing if not found. */
 function lookupSvgLengthList(handle: bigint): SvgLengthList {
@@ -1503,7 +1505,7 @@ export type SvgStringListHandle = bigint;
 
 /** Handle table for SvgStringList instances */
 const _svgStringListhandles = new Map<bigint, SvgStringList>();
-let _nextSvgStringList = 1n;
+let _nextSvgStringList = privateTableBase(294);
 
 /** Lookup a SvgStringList by handle, throwing if not found. */
 function lookupSvgStringList(handle: bigint): SvgStringList {
@@ -1610,7 +1612,7 @@ export type SvgAnimatedBooleanHandle = bigint;
 
 /** Handle table for SvgAnimatedBoolean instances */
 const _svgAnimatedBooleanhandles = new Map<bigint, SvgAnimatedBoolean>();
-let _nextSvgAnimatedBoolean = 1n;
+let _nextSvgAnimatedBoolean = privateTableBase(295);
 
 /** Lookup a SvgAnimatedBoolean by handle, throwing if not found. */
 function lookupSvgAnimatedBoolean(handle: bigint): SvgAnimatedBoolean {
@@ -1661,7 +1663,7 @@ export type SvgAnimatedEnumerationHandle = bigint;
 
 /** Handle table for SvgAnimatedEnumeration instances */
 const _svgAnimatedEnumerationhandles = new Map<bigint, SvgAnimatedEnumeration>();
-let _nextSvgAnimatedEnumeration = 1n;
+let _nextSvgAnimatedEnumeration = privateTableBase(296);
 
 /** Lookup a SvgAnimatedEnumeration by handle, throwing if not found. */
 function lookupSvgAnimatedEnumeration(handle: bigint): SvgAnimatedEnumeration {
@@ -1712,7 +1714,7 @@ export type SvgAnimatedIntegerHandle = bigint;
 
 /** Handle table for SvgAnimatedInteger instances */
 const _svgAnimatedIntegerhandles = new Map<bigint, SvgAnimatedInteger>();
-let _nextSvgAnimatedInteger = 1n;
+let _nextSvgAnimatedInteger = privateTableBase(297);
 
 /** Lookup a SvgAnimatedInteger by handle, throwing if not found. */
 function lookupSvgAnimatedInteger(handle: bigint): SvgAnimatedInteger {
@@ -1763,7 +1765,7 @@ export type SvgAnimatedNumberHandle = bigint;
 
 /** Handle table for SvgAnimatedNumber instances */
 const _svgAnimatedNumberhandles = new Map<bigint, SvgAnimatedNumber>();
-let _nextSvgAnimatedNumber = 1n;
+let _nextSvgAnimatedNumber = privateTableBase(298);
 
 /** Lookup a SvgAnimatedNumber by handle, throwing if not found. */
 function lookupSvgAnimatedNumber(handle: bigint): SvgAnimatedNumber {
@@ -1814,7 +1816,7 @@ export type SvgAnimatedLengthHandle = bigint;
 
 /** Handle table for SvgAnimatedLength instances */
 const _svgAnimatedLengthhandles = new Map<bigint, SvgAnimatedLength>();
-let _nextSvgAnimatedLength = 1n;
+let _nextSvgAnimatedLength = privateTableBase(299);
 
 /** Lookup a SvgAnimatedLength by handle, throwing if not found. */
 function lookupSvgAnimatedLength(handle: bigint): SvgAnimatedLength {
@@ -1857,7 +1859,7 @@ export type SvgAnimatedAngleHandle = bigint;
 
 /** Handle table for SvgAnimatedAngle instances */
 const _svgAnimatedAnglehandles = new Map<bigint, SvgAnimatedAngle>();
-let _nextSvgAnimatedAngle = 1n;
+let _nextSvgAnimatedAngle = privateTableBase(300);
 
 /** Lookup a SvgAnimatedAngle by handle, throwing if not found. */
 function lookupSvgAnimatedAngle(handle: bigint): SvgAnimatedAngle {
@@ -1900,7 +1902,7 @@ export type SvgAnimatedStringHandle = bigint;
 
 /** Handle table for SvgAnimatedString instances */
 const _svgAnimatedStringhandles = new Map<bigint, SvgAnimatedString>();
-let _nextSvgAnimatedString = 1n;
+let _nextSvgAnimatedString = privateTableBase(301);
 
 /** Lookup a SvgAnimatedString by handle, throwing if not found. */
 function lookupSvgAnimatedString(handle: bigint): SvgAnimatedString {
@@ -1951,7 +1953,7 @@ export type SvgAnimatedRectHandle = bigint;
 
 /** Handle table for SvgAnimatedRect instances */
 const _svgAnimatedRecthandles = new Map<bigint, SvgAnimatedRect>();
-let _nextSvgAnimatedRect = 1n;
+let _nextSvgAnimatedRect = privateTableBase(302);
 
 /** Lookup a SvgAnimatedRect by handle, throwing if not found. */
 function lookupSvgAnimatedRect(handle: bigint): SvgAnimatedRect {
@@ -1994,7 +1996,7 @@ export type SvgAnimatedNumberListHandle = bigint;
 
 /** Handle table for SvgAnimatedNumberList instances */
 const _svgAnimatedNumberListhandles = new Map<bigint, SvgAnimatedNumberList>();
-let _nextSvgAnimatedNumberList = 1n;
+let _nextSvgAnimatedNumberList = privateTableBase(303);
 
 /** Lookup a SvgAnimatedNumberList by handle, throwing if not found. */
 function lookupSvgAnimatedNumberList(handle: bigint): SvgAnimatedNumberList {
@@ -2037,7 +2039,7 @@ export type SvgAnimatedLengthListHandle = bigint;
 
 /** Handle table for SvgAnimatedLengthList instances */
 const _svgAnimatedLengthListhandles = new Map<bigint, SvgAnimatedLengthList>();
-let _nextSvgAnimatedLengthList = 1n;
+let _nextSvgAnimatedLengthList = privateTableBase(304);
 
 /** Lookup a SvgAnimatedLengthList by handle, throwing if not found. */
 function lookupSvgAnimatedLengthList(handle: bigint): SvgAnimatedLengthList {
@@ -2080,7 +2082,7 @@ export type SvgTestsHandle = bigint;
 
 /** Handle table for SvgTests instances */
 const _svgTestshandles = new Map<bigint, SvgTests>();
-let _nextSvgTests = 1n;
+let _nextSvgTests = privateTableBase(305);
 
 /** Lookup a SvgTests by handle, throwing if not found. */
 function lookupSvgTests(handle: bigint): SvgTests {
@@ -2123,7 +2125,7 @@ export type SvgFitToViewBoxHandle = bigint;
 
 /** Handle table for SvgFitToViewBox instances */
 const _svgFitToViewBoxhandles = new Map<bigint, SvgFitToViewBox>();
-let _nextSvgFitToViewBox = 1n;
+let _nextSvgFitToViewBox = privateTableBase(306);
 
 /** Lookup a SvgFitToViewBox by handle, throwing if not found. */
 function lookupSvgFitToViewBox(handle: bigint): SvgFitToViewBox {
@@ -2166,7 +2168,7 @@ export type SvguriReferenceHandle = bigint;
 
 /** Handle table for SvguriReference instances */
 const _svguriReferencehandles = new Map<bigint, SvguriReference>();
-let _nextSvguriReference = 1n;
+let _nextSvguriReference = privateTableBase(307);
 
 /** Lookup a SvguriReference by handle, throwing if not found. */
 function lookupSvguriReference(handle: bigint): SvguriReference {
@@ -3160,7 +3162,7 @@ export type SvgsvgElementHandle = bigint;
 
 /** Handle table for SvgsvgElement instances */
 const _svgsvgElementhandles = new Map<bigint, SvgsvgElement>();
-let _nextSvgsvgElement = 1n;
+let _nextSvgsvgElement = privateTableBase(308);
 
 /** Register a new SvgsvgElement and return its handle. */
 function registerSvgsvgElement(obj: SvgsvgElement): bigint {
@@ -3393,7 +3395,7 @@ export type SvgUseElementHandle = bigint;
 
 /** Handle table for SvgUseElement instances */
 const _svgUseElementhandles = new Map<bigint, SvgUseElement>();
-let _nextSvgUseElement = 1n;
+let _nextSvgUseElement = privateTableBase(309);
 
 /** Lookup a SvgUseElement by handle, throwing if not found. */
 function lookupSvgUseElement(handle: bigint): SvgUseElement {
@@ -3468,7 +3470,7 @@ export type SvgElementInstanceHandle = bigint;
 
 /** Handle table for SvgElementInstance instances */
 const _svgElementInstancehandles = new Map<bigint, SvgElementInstance>();
-let _nextSvgElementInstance = 1n;
+let _nextSvgElementInstance = privateTableBase(310);
 
 /** Lookup a SvgElementInstance by handle, throwing if not found. */
 function lookupSvgElementInstance(handle: bigint): SvgElementInstance {
@@ -3511,7 +3513,7 @@ export type ShadowAnimationHandle = bigint;
 
 /** Handle table for ShadowAnimation instances */
 const _shadowAnimationhandles = new Map<bigint, ShadowAnimation>();
-let _nextShadowAnimation = 1n;
+let _nextShadowAnimation = privateTableBase(311);
 
 /** Lookup a ShadowAnimation by handle, throwing if not found. */
 function lookupShadowAnimation(handle: bigint): ShadowAnimation {
@@ -3546,7 +3548,7 @@ export type GetSvgDocumentHandle = bigint;
 
 /** Handle table for GetSvgDocument instances */
 const _getSvgDocumenthandles = new Map<bigint, GetSvgDocument>();
-let _nextGetSvgDocument = 1n;
+let _nextGetSvgDocument = privateTableBase(312);
 
 /** Lookup a GetSvgDocument by handle, throwing if not found. */
 function lookupGetSvgDocument(handle: bigint): GetSvgDocument {
@@ -3581,7 +3583,7 @@ export type SvgStyleElementHandle = bigint;
 
 /** Handle table for SvgStyleElement instances */
 const _svgStyleElementhandles = new Map<bigint, SvgStyleElement>();
-let _nextSvgStyleElement = 1n;
+let _nextSvgStyleElement = privateTableBase(313);
 
 /** Lookup a SvgStyleElement by handle, throwing if not found. */
 function lookupSvgStyleElement(handle: bigint): SvgStyleElement {
@@ -3672,7 +3674,7 @@ export type SvgTransformHandle = bigint;
 
 /** Handle table for SvgTransform instances */
 const _svgTransformhandles = new Map<bigint, SvgTransform>();
-let _nextSvgTransform = 1n;
+let _nextSvgTransform = privateTableBase(314);
 
 /** Lookup a SvgTransform by handle, throwing if not found. */
 function lookupSvgTransform(handle: bigint): SvgTransform {
@@ -3771,7 +3773,7 @@ export type SvgTransformListHandle = bigint;
 
 /** Handle table for SvgTransformList instances */
 const _svgTransformListhandles = new Map<bigint, SvgTransformList>();
-let _nextSvgTransformList = 1n;
+let _nextSvgTransformList = privateTableBase(315);
 
 /** Register a new SvgTransformList and return its handle. */
 function registerSvgTransformList(obj: SvgTransformList): bigint {
@@ -3900,7 +3902,7 @@ export type SvgAnimatedTransformListHandle = bigint;
 
 /** Handle table for SvgAnimatedTransformList instances */
 const _svgAnimatedTransformListhandles = new Map<bigint, SvgAnimatedTransformList>();
-let _nextSvgAnimatedTransformList = 1n;
+let _nextSvgAnimatedTransformList = privateTableBase(316);
 
 /** Lookup a SvgAnimatedTransformList by handle, throwing if not found. */
 function lookupSvgAnimatedTransformList(handle: bigint): SvgAnimatedTransformList {
@@ -3943,7 +3945,7 @@ export type SvgPreserveAspectRatioHandle = bigint;
 
 /** Handle table for SvgPreserveAspectRatio instances */
 const _svgPreserveAspectRatiohandles = new Map<bigint, SvgPreserveAspectRatio>();
-let _nextSvgPreserveAspectRatio = 1n;
+let _nextSvgPreserveAspectRatio = privateTableBase(317);
 
 /** Lookup a SvgPreserveAspectRatio by handle, throwing if not found. */
 function lookupSvgPreserveAspectRatio(handle: bigint): SvgPreserveAspectRatio {
@@ -4002,7 +4004,7 @@ export type SvgAnimatedPreserveAspectRatioHandle = bigint;
 
 /** Handle table for SvgAnimatedPreserveAspectRatio instances */
 const _svgAnimatedPreserveAspectRatiohandles = new Map<bigint, SvgAnimatedPreserveAspectRatio>();
-let _nextSvgAnimatedPreserveAspectRatio = 1n;
+let _nextSvgAnimatedPreserveAspectRatio = privateTableBase(318);
 
 /** Lookup a SvgAnimatedPreserveAspectRatio by handle, throwing if not found. */
 function lookupSvgAnimatedPreserveAspectRatio(handle: bigint): SvgAnimatedPreserveAspectRatio {
@@ -4045,7 +4047,7 @@ export type SvgRectElementHandle = bigint;
 
 /** Handle table for SvgRectElement instances */
 const _svgRectElementhandles = new Map<bigint, SvgRectElement>();
-let _nextSvgRectElement = 1n;
+let _nextSvgRectElement = privateTableBase(319);
 
 /** Lookup a SvgRectElement by handle, throwing if not found. */
 function lookupSvgRectElement(handle: bigint): SvgRectElement {
@@ -4120,7 +4122,7 @@ export type SvgCircleElementHandle = bigint;
 
 /** Handle table for SvgCircleElement instances */
 const _svgCircleElementhandles = new Map<bigint, SvgCircleElement>();
-let _nextSvgCircleElement = 1n;
+let _nextSvgCircleElement = privateTableBase(320);
 
 /** Lookup a SvgCircleElement by handle, throwing if not found. */
 function lookupSvgCircleElement(handle: bigint): SvgCircleElement {
@@ -4171,7 +4173,7 @@ export type SvgEllipseElementHandle = bigint;
 
 /** Handle table for SvgEllipseElement instances */
 const _svgEllipseElementhandles = new Map<bigint, SvgEllipseElement>();
-let _nextSvgEllipseElement = 1n;
+let _nextSvgEllipseElement = privateTableBase(321);
 
 /** Lookup a SvgEllipseElement by handle, throwing if not found. */
 function lookupSvgEllipseElement(handle: bigint): SvgEllipseElement {
@@ -4230,7 +4232,7 @@ export type SvgLineElementHandle = bigint;
 
 /** Handle table for SvgLineElement instances */
 const _svgLineElementhandles = new Map<bigint, SvgLineElement>();
-let _nextSvgLineElement = 1n;
+let _nextSvgLineElement = privateTableBase(322);
 
 /** Lookup a SvgLineElement by handle, throwing if not found. */
 function lookupSvgLineElement(handle: bigint): SvgLineElement {
@@ -4289,7 +4291,7 @@ export type SvgAnimatedPointsHandle = bigint;
 
 /** Handle table for SvgAnimatedPoints instances */
 const _svgAnimatedPointshandles = new Map<bigint, SvgAnimatedPoints>();
-let _nextSvgAnimatedPoints = 1n;
+let _nextSvgAnimatedPoints = privateTableBase(323);
 
 /** Lookup a SvgAnimatedPoints by handle, throwing if not found. */
 function lookupSvgAnimatedPoints(handle: bigint): SvgAnimatedPoints {
@@ -4332,7 +4334,7 @@ export type SvgPointListHandle = bigint;
 
 /** Handle table for SvgPointList instances */
 const _svgPointListhandles = new Map<bigint, SvgPointList>();
-let _nextSvgPointList = 1n;
+let _nextSvgPointList = privateTableBase(324);
 
 /** Lookup a SvgPointList by handle, throwing if not found. */
 function lookupSvgPointList(handle: bigint): SvgPointList {
@@ -4439,7 +4441,7 @@ export type SvgTextContentElementHandle = bigint;
 
 /** Handle table for SvgTextContentElement instances */
 const _svgTextContentElementhandles = new Map<bigint, SvgTextContentElement>();
-let _nextSvgTextContentElement = 1n;
+let _nextSvgTextContentElement = privateTableBase(325);
 
 /** Lookup a SvgTextContentElement by handle, throwing if not found. */
 function lookupSvgTextContentElement(handle: bigint): SvgTextContentElement {
@@ -4554,7 +4556,7 @@ export type SvgTextPositioningElementHandle = bigint;
 
 /** Handle table for SvgTextPositioningElement instances */
 const _svgTextPositioningElementhandles = new Map<bigint, SvgTextPositioningElement>();
-let _nextSvgTextPositioningElement = 1n;
+let _nextSvgTextPositioningElement = privateTableBase(326);
 
 /** Lookup a SvgTextPositioningElement by handle, throwing if not found. */
 function lookupSvgTextPositioningElement(handle: bigint): SvgTextPositioningElement {
@@ -4621,7 +4623,7 @@ export type SvgTextPathElementHandle = bigint;
 
 /** Handle table for SvgTextPathElement instances */
 const _svgTextPathElementhandles = new Map<bigint, SvgTextPathElement>();
-let _nextSvgTextPathElement = 1n;
+let _nextSvgTextPathElement = privateTableBase(327);
 
 /** Lookup a SvgTextPathElement by handle, throwing if not found. */
 function lookupSvgTextPathElement(handle: bigint): SvgTextPathElement {
@@ -4672,7 +4674,7 @@ export type SvgImageElementHandle = bigint;
 
 /** Handle table for SvgImageElement instances */
 const _svgImageElementhandles = new Map<bigint, SvgImageElement>();
-let _nextSvgImageElement = 1n;
+let _nextSvgImageElement = privateTableBase(328);
 
 /** Lookup a SvgImageElement by handle, throwing if not found. */
 function lookupSvgImageElement(handle: bigint): SvgImageElement {
@@ -4755,7 +4757,7 @@ export type SvgForeignObjectElementHandle = bigint;
 
 /** Handle table for SvgForeignObjectElement instances */
 const _svgForeignObjectElementhandles = new Map<bigint, SvgForeignObjectElement>();
-let _nextSvgForeignObjectElement = 1n;
+let _nextSvgForeignObjectElement = privateTableBase(329);
 
 /** Lookup a SvgForeignObjectElement by handle, throwing if not found. */
 function lookupSvgForeignObjectElement(handle: bigint): SvgForeignObjectElement {
@@ -4814,7 +4816,7 @@ export type SvgMarkerElementHandle = bigint;
 
 /** Handle table for SvgMarkerElement instances */
 const _svgMarkerElementhandles = new Map<bigint, SvgMarkerElement>();
-let _nextSvgMarkerElement = 1n;
+let _nextSvgMarkerElement = privateTableBase(330);
 
 /** Lookup a SvgMarkerElement by handle, throwing if not found. */
 function lookupSvgMarkerElement(handle: bigint): SvgMarkerElement {
@@ -4929,7 +4931,7 @@ export type SvgGradientElementHandle = bigint;
 
 /** Handle table for SvgGradientElement instances */
 const _svgGradientElementhandles = new Map<bigint, SvgGradientElement>();
-let _nextSvgGradientElement = 1n;
+let _nextSvgGradientElement = privateTableBase(331);
 
 /** Lookup a SvgGradientElement by handle, throwing if not found. */
 function lookupSvgGradientElement(handle: bigint): SvgGradientElement {
@@ -4980,7 +4982,7 @@ export type SvgLinearGradientElementHandle = bigint;
 
 /** Handle table for SvgLinearGradientElement instances */
 const _svgLinearGradientElementhandles = new Map<bigint, SvgLinearGradientElement>();
-let _nextSvgLinearGradientElement = 1n;
+let _nextSvgLinearGradientElement = privateTableBase(332);
 
 /** Lookup a SvgLinearGradientElement by handle, throwing if not found. */
 function lookupSvgLinearGradientElement(handle: bigint): SvgLinearGradientElement {
@@ -5039,7 +5041,7 @@ export type SvgRadialGradientElementHandle = bigint;
 
 /** Handle table for SvgRadialGradientElement instances */
 const _svgRadialGradientElementhandles = new Map<bigint, SvgRadialGradientElement>();
-let _nextSvgRadialGradientElement = 1n;
+let _nextSvgRadialGradientElement = privateTableBase(333);
 
 /** Lookup a SvgRadialGradientElement by handle, throwing if not found. */
 function lookupSvgRadialGradientElement(handle: bigint): SvgRadialGradientElement {
@@ -5114,7 +5116,7 @@ export type SvgStopElementHandle = bigint;
 
 /** Handle table for SvgStopElement instances */
 const _svgStopElementhandles = new Map<bigint, SvgStopElement>();
-let _nextSvgStopElement = 1n;
+let _nextSvgStopElement = privateTableBase(334);
 
 /** Lookup a SvgStopElement by handle, throwing if not found. */
 function lookupSvgStopElement(handle: bigint): SvgStopElement {
@@ -5149,7 +5151,7 @@ export type SvgPatternElementHandle = bigint;
 
 /** Handle table for SvgPatternElement instances */
 const _svgPatternElementhandles = new Map<bigint, SvgPatternElement>();
-let _nextSvgPatternElement = 1n;
+let _nextSvgPatternElement = privateTableBase(335);
 
 /** Lookup a SvgPatternElement by handle, throwing if not found. */
 function lookupSvgPatternElement(handle: bigint): SvgPatternElement {
@@ -5232,7 +5234,7 @@ export type SvgScriptElementHandle = bigint;
 
 /** Handle table for SvgScriptElement instances */
 const _svgScriptElementhandles = new Map<bigint, SvgScriptElement>();
-let _nextSvgScriptElement = 1n;
+let _nextSvgScriptElement = privateTableBase(336);
 
 /** Lookup a SvgScriptElement by handle, throwing if not found. */
 function lookupSvgScriptElement(handle: bigint): SvgScriptElement {
@@ -5291,7 +5293,7 @@ export type SvgaElementHandle = bigint;
 
 /** Handle table for SvgaElement instances */
 const _svgaElementhandles = new Map<bigint, SvgaElement>();
-let _nextSvgaElement = 1n;
+let _nextSvgaElement = privateTableBase(337);
 
 /** Lookup a SvgaElement by handle, throwing if not found. */
 function lookupSvgaElement(handle: bigint): SvgaElement {

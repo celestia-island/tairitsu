@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * canvas glue — implements the `tairitsu-browser:canvas` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(10);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,75 +253,75 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for any values */
 const _anyHandles = new Map<bigint, any>();
-let _nextAny = 1n;
+let _nextAny = privateTableBase(11);
 
 /** Handle table for buffer-source values */
 const _bufferSourceHandles = new Map<bigint, BufferSource>();
-let _nextBufferSource = 1n;
+let _nextBufferSource = privateTableBase(12);
 
 /** Handle table for dom-rect-read-only values */
 const _domRectReadOnlyHandles = new Map<bigint, DOMRectReadOnly>();
-let _nextDomRectReadOnly = 1n;
+let _nextDomRectReadOnly = privateTableBase(13);
 
 /** Handle table for event-handler values */
 const _eventHandlerHandles = new Map<bigint, EventHandler>();
-let _nextEventHandler = 1n;
+let _nextEventHandler = privateTableBase(14);
 
 /** Handle table for float-32-list values */
 const _float32ListHandles = new Map<bigint, readonly number[]>();
-let _nextFloat32List = 1n;
+let _nextFloat32List = privateTableBase(15);
 
 /** Handle table for image-track values */
 const _imageTrackHandles = new Map<bigint, ImageTrack>();
-let _nextImageTrack = 1n;
+let _nextImageTrack = privateTableBase(16);
 
 /** Handle table for image-track-list values */
 const _imageTrackListHandles = new Map<bigint, ImageTrackList>();
-let _nextImageTrackList = 1n;
+let _nextImageTrackList = privateTableBase(17);
 
 /** Handle table for int-32-list values */
 const _int32ListHandles = new Map<bigint, Int32Array>();
-let _nextInt32List = 1n;
+let _nextInt32List = privateTableBase(18);
 
 /** Handle table for number values */
 const _numberHandles = new Map<bigint, number>();
-let _nextNumber = 1n;
+let _nextNumber = privateTableBase(19);
 
 /** Handle table for number-list values */
 const _numberListHandles = new Map<bigint, number[]>();
-let _nextNumberList = 1n;
+let _nextNumberList = privateTableBase(20);
 
 /** Handle table for string values */
 const _stringHandles = new Map<bigint, string>();
-let _nextString = 1n;
+let _nextString = privateTableBase(21);
 
 /** Handle table for string-list values */
 const _stringListHandles = new Map<bigint, string[]>();
-let _nextStringList = 1n;
+let _nextStringList = privateTableBase(22);
 
 /** Handle table for uint-32-list values */
 const _uint32ListHandles = new Map<bigint, Uint32Array>();
-let _nextUint32List = 1n;
+let _nextUint32List = privateTableBase(23);
 
 /** Handle table for web-gl-active-info values */
 const _webGlActiveInfoHandles = new Map<bigint, WebGLActiveInfo>();
-let _nextWebGlActiveInfo = 1n;
+let _nextWebGlActiveInfo = privateTableBase(24);
 
 /** Handle table for web-gl-object values */
 const _webGlObjectHandles = new Map<bigint, WebGLObject>();
-let _nextWebGlObject = 1n;
+let _nextWebGlObject = privateTableBase(25);
 
 /** Handle table for web-gl-shader-list values */
 const _webGlShaderListHandles = new Map<bigint, WebGLShader[]>();
-let _nextWebGlShaderList = 1n;
+let _nextWebGlShaderList = privateTableBase(26);
 
 /** Handle table for web-gl-shader-precision-format values */
 const _webGlShaderPrecisionFormatHandles = new Map<bigint, WebGLShaderPrecisionFormat>();
-let _nextWebGlShaderPrecisionFormat = 1n;
+let _nextWebGlShaderPrecisionFormat = privateTableBase(27);
 
 /** Handle table for web-gl-uniform-location values */
 const _webGlUniformLocationHandles = new Map<bigint, WebGLUniformLocation>();
-let _nextWebGlUniformLocation = 1n;
+let _nextWebGlUniformLocation = privateTableBase(28);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -640,7 +642,7 @@ export type AudioDecoderHandle = bigint;
 
 /** Handle table for AudioDecoder instances */
 const _audioDecoderhandles = new Map<bigint, AudioDecoder>();
-let _nextAudioDecoder = 1n;
+let _nextAudioDecoder = privateTableBase(29);
 
 /** Lookup a AudioDecoder by handle, throwing if not found. */
 function lookupAudioDecoder(handle: bigint): AudioDecoder {
@@ -816,7 +818,7 @@ export type VideoDecoderHandle = bigint;
 
 /** Handle table for VideoDecoder instances */
 const _videoDecoderhandles = new Map<bigint, VideoDecoder>();
-let _nextVideoDecoder = 1n;
+let _nextVideoDecoder = privateTableBase(30);
 
 /** Lookup a VideoDecoder by handle, throwing if not found. */
 function lookupVideoDecoder(handle: bigint): VideoDecoder {
@@ -992,7 +994,7 @@ export type AudioEncoderHandle = bigint;
 
 /** Handle table for AudioEncoder instances */
 const _audioEncoderhandles = new Map<bigint, AudioEncoder>();
-let _nextAudioEncoder = 1n;
+let _nextAudioEncoder = privateTableBase(31);
 
 /** Lookup a AudioEncoder by handle, throwing if not found. */
 function lookupAudioEncoder(handle: bigint): AudioEncoder {
@@ -1168,7 +1170,7 @@ export type VideoEncoderHandle = bigint;
 
 /** Handle table for VideoEncoder instances */
 const _videoEncoderhandles = new Map<bigint, VideoEncoder>();
-let _nextVideoEncoder = 1n;
+let _nextVideoEncoder = privateTableBase(32);
 
 /** Lookup a VideoEncoder by handle, throwing if not found. */
 function lookupVideoEncoder(handle: bigint): VideoEncoder {
@@ -1344,7 +1346,7 @@ export type EncodedAudioChunkHandle = bigint;
 
 /** Handle table for EncodedAudioChunk instances */
 const _encodedAudioChunkhandles = new Map<bigint, EncodedAudioChunk>();
-let _nextEncodedAudioChunk = 1n;
+let _nextEncodedAudioChunk = privateTableBase(33);
 
 /** Lookup a EncodedAudioChunk by handle, throwing if not found. */
 function lookupEncodedAudioChunk(handle: bigint): EncodedAudioChunk {
@@ -1417,7 +1419,7 @@ export type EncodedVideoChunkHandle = bigint;
 
 /** Handle table for EncodedVideoChunk instances */
 const _encodedVideoChunkhandles = new Map<bigint, EncodedVideoChunk>();
-let _nextEncodedVideoChunk = 1n;
+let _nextEncodedVideoChunk = privateTableBase(34);
 
 /** Lookup a EncodedVideoChunk by handle, throwing if not found. */
 function lookupEncodedVideoChunk(handle: bigint): EncodedVideoChunk {
@@ -1490,7 +1492,7 @@ export type AudioDataHandle = bigint;
 
 /** Handle table for AudioData instances */
 const _audioDatahandles = new Map<bigint, AudioData>();
-let _nextAudioData = 1n;
+let _nextAudioData = privateTableBase(35);
 
 /** Lookup a AudioData by handle, throwing if not found. */
 function lookupAudioData(handle: bigint): AudioData {
@@ -1611,7 +1613,7 @@ export type VideoFrameHandle = bigint;
 
 /** Handle table for VideoFrame instances */
 const _videoFramehandles = new Map<bigint, VideoFrame>();
-let _nextVideoFrame = 1n;
+let _nextVideoFrame = privateTableBase(36);
 
 /** Lookup a VideoFrame by handle, throwing if not found. */
 function lookupVideoFrame(handle: bigint): VideoFrame {
@@ -1828,7 +1830,7 @@ export type VideoColorSpaceHandle = bigint;
 
 /** Handle table for VideoColorSpace instances */
 const _videoColorSpacehandles = new Map<bigint, VideoColorSpace>();
-let _nextVideoColorSpace = 1n;
+let _nextVideoColorSpace = privateTableBase(37);
 
 /** Lookup a VideoColorSpace by handle, throwing if not found. */
 function lookupVideoColorSpace(handle: bigint): VideoColorSpace {
@@ -1916,7 +1918,7 @@ export type ImageDecoderHandle = bigint;
 
 /** Handle table for ImageDecoder instances */
 const _imageDecoderhandles = new Map<bigint, ImageDecoder>();
-let _nextImageDecoder = 1n;
+let _nextImageDecoder = privateTableBase(38);
 
 /** Lookup a ImageDecoder by handle, throwing if not found. */
 function lookupImageDecoder(handle: bigint): ImageDecoder {
@@ -2227,7 +2229,7 @@ export type WebGlObjectHandle = bigint;
 
 /** Handle table for WebGLObject instances */
 const _webGlObjecthandles = new Map<bigint, WebGLObject>();
-let _nextWebGLObject = 1n;
+let _nextWebGLObject = privateTableBase(39);
 
 /** Lookup a WebGLObject by handle, throwing if not found. */
 function lookupWebGLObject(handle: bigint): WebGLObject {
@@ -2270,7 +2272,7 @@ export type WebGlActiveInfoHandle = bigint;
 
 /** Handle table for WebGLActiveInfo instances */
 const _webGlActiveInfohandles = new Map<bigint, WebGLActiveInfo>();
-let _nextWebGLActiveInfo = 1n;
+let _nextWebGLActiveInfo = privateTableBase(40);
 
 /** Lookup a WebGLActiveInfo by handle, throwing if not found. */
 function lookupWebGLActiveInfo(handle: bigint): WebGLActiveInfo {
@@ -2321,7 +2323,7 @@ export type WebGlShaderPrecisionFormatHandle = bigint;
 
 /** Handle table for WebGLShaderPrecisionFormat instances */
 const _webGlShaderPrecisionFormathandles = new Map<bigint, WebGLShaderPrecisionFormat>();
-let _nextWebGLShaderPrecisionFormat = 1n;
+let _nextWebGLShaderPrecisionFormat = privateTableBase(41);
 
 /** Lookup a WebGLShaderPrecisionFormat by handle, throwing if not found. */
 function lookupWebGLShaderPrecisionFormat(handle: bigint): WebGLShaderPrecisionFormat {
@@ -2372,7 +2374,7 @@ export type WebGlRenderingContextBaseHandle = bigint;
 
 /** Handle table for WebGLRenderingContextBase instances */
 const _webGlRenderingContextBasehandles = new Map<bigint, WebGLRenderingContextBase>();
-let _nextWebGLRenderingContextBase = 1n;
+let _nextWebGLRenderingContextBase = privateTableBase(42);
 
 /** Register a new WebGLRenderingContextBase and return its handle. */
 function registerWebGLRenderingContextBase(obj: WebGLRenderingContextBase): bigint {
@@ -3525,7 +3527,7 @@ export type WebGlRenderingContextOverloadsHandle = bigint;
 
 /** Handle table for WebGLRenderingContextOverloads instances */
 const _webGlRenderingContextOverloadshandles = new Map<bigint, WebGLRenderingContextOverloads>();
-let _nextWebGLRenderingContextOverloads = 1n;
+let _nextWebGLRenderingContextOverloads = privateTableBase(43);
 
 /** Lookup a WebGLRenderingContextOverloads by handle, throwing if not found. */
 function lookupWebGLRenderingContextOverloads(handle: bigint): WebGLRenderingContextOverloads {
@@ -3696,7 +3698,7 @@ export type WebGlContextEventHandle = bigint;
 
 /** Handle table for WebGLContextEvent instances */
 const _webGlContextEventhandles = new Map<bigint, WebGLContextEvent>();
-let _nextWebGLContextEvent = 1n;
+let _nextWebGLContextEvent = privateTableBase(44);
 
 /** Lookup a WebGLContextEvent by handle, throwing if not found. */
 function lookupWebGLContextEvent(handle: bigint): WebGLContextEvent {
@@ -3731,7 +3733,7 @@ export type WebGl2RenderingContextBaseHandle = bigint;
 
 /** Handle table for WebGL2RenderingContextBase instances */
 const _webGl2RenderingContextBasehandles = new Map<bigint, WebGL2RenderingContextBase>();
-let _nextWebGL2RenderingContextBase = 1n;
+let _nextWebGL2RenderingContextBase = privateTableBase(45);
 
 /** Register a new WebGL2RenderingContextBase and return its handle. */
 function registerWebGL2RenderingContextBase(obj: WebGL2RenderingContextBase): bigint {
@@ -4527,7 +4529,7 @@ export type WebGl2RenderingContextOverloadsHandle = bigint;
 
 /** Handle table for WebGL2RenderingContextOverloads instances */
 const _webGl2RenderingContextOverloadshandles = new Map<bigint, WebGL2RenderingContextOverloads>();
-let _nextWebGL2RenderingContextOverloads = 1n;
+let _nextWebGL2RenderingContextOverloads = privateTableBase(46);
 
 /** Lookup a WebGL2RenderingContextOverloads by handle, throwing if not found. */
 function lookupWebGL2RenderingContextOverloads(handle: bigint): WebGL2RenderingContextOverloads {

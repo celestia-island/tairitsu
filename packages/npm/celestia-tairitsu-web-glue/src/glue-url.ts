@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * url glue — implements the `tairitsu-browser:url` WIT import interfaces.
  *
@@ -241,7 +243,7 @@ export type UrlSearchParamsHandle = bigint;
 
 /** Handle table for URLSearchParams instances */
 const _urlSearchParamshandles = new Map<bigint, URLSearchParams>();
-let _nextURLSearchParams = 1n;
+let _nextURLSearchParams = privateTableBase(338);
 
 /** Lookup a URLSearchParams by handle, throwing if not found. */
 function lookupURLSearchParams(handle: bigint): URLSearchParams {

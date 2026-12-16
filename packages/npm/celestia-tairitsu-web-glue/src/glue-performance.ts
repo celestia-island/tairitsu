@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * performance glue — implements the `tairitsu-browser:performance` WIT import interfaces.
  *
@@ -238,15 +240,15 @@ export type URLHref = string;
 
 /** Handle table for any values */
 const _anyHandles = new Map<bigint, any>();
-let _nextAny = 1n;
+let _nextAny = privateTableBase(217);
 
 /** Handle table for number values */
 const _numberHandles = new Map<bigint, number>();
-let _nextNumber = 1n;
+let _nextNumber = privateTableBase(218);
 
 /** Handle table for performance-entry-list values */
 const _performanceEntryListHandles = new Map<bigint, PerformanceEntryList>();
-let _nextPerformanceEntryList = 1n;
+let _nextPerformanceEntryList = privateTableBase(219);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -460,7 +462,7 @@ export type PerformanceNavigationTimingHandle = bigint;
 
 /** Handle table for PerformanceNavigationTiming instances */
 const _performanceNavigationTiminghandles = new Map<bigint, PerformanceNavigationTiming>();
-let _nextPerformanceNavigationTiming = 1n;
+let _nextPerformanceNavigationTiming = privateTableBase(220);
 
 /** Lookup a PerformanceNavigationTiming by handle, throwing if not found. */
 function lookupPerformanceNavigationTiming(handle: bigint): PerformanceNavigationTiming {
@@ -606,7 +608,7 @@ export type PerformanceTimingConfidenceHandle = bigint;
 
 /** Handle table for PerformanceTimingConfidence instances */
 const _performanceTimingConfidencehandles = new Map<bigint, PerformanceTimingConfidence>();
-let _nextPerformanceTimingConfidence = 1n;
+let _nextPerformanceTimingConfidence = privateTableBase(221);
 
 /** Lookup a PerformanceTimingConfidence by handle, throwing if not found. */
 function lookupPerformanceTimingConfidence(handle: bigint): PerformanceTimingConfidence {
@@ -660,7 +662,7 @@ export type PerformanceTimingHandle = bigint;
 
 /** Handle table for PerformanceTiming instances */
 const _performanceTiminghandles = new Map<bigint, PerformanceTiming>();
-let _nextPerformanceTiming = 1n;
+let _nextPerformanceTiming = privateTableBase(222);
 
 /** Lookup a PerformanceTiming by handle, throwing if not found. */
 function lookupPerformanceTiming(handle: bigint): PerformanceTiming {
@@ -863,7 +865,7 @@ export type PerformanceNavigationHandle = bigint;
 
 /** Handle table for PerformanceNavigation instances */
 const _performanceNavigationhandles = new Map<bigint, PerformanceNavigation>();
-let _nextPerformanceNavigation = 1n;
+let _nextPerformanceNavigation = privateTableBase(223);
 
 /** Lookup a PerformanceNavigation by handle, throwing if not found. */
 function lookupPerformanceNavigation(handle: bigint): PerformanceNavigation {
@@ -914,7 +916,7 @@ export type PerformanceEntryHandle = bigint;
 
 /** Handle table for PerformanceEntry instances */
 const _performanceEntryhandles = new Map<bigint, PerformanceEntry>();
-let _nextPerformanceEntry = 1n;
+let _nextPerformanceEntry = privateTableBase(224);
 
 /** Lookup a PerformanceEntry by handle, throwing if not found. */
 function lookupPerformanceEntry(handle: bigint): PerformanceEntry {
@@ -1003,7 +1005,7 @@ export type PerformanceObserverHandle = bigint;
 
 /** Handle table for PerformanceObserver instances */
 const _performanceObserverhandles = new Map<bigint, PerformanceObserver>();
-let _nextPerformanceObserver = 1n;
+let _nextPerformanceObserver = privateTableBase(225);
 
 /** Lookup a PerformanceObserver by handle, throwing if not found. */
 function lookupPerformanceObserver(handle: bigint): PerformanceObserver {
@@ -1064,7 +1066,7 @@ export type PerformanceObserverEntryListHandle = bigint;
 
 /** Handle table for PerformanceObserverEntryList instances */
 const _performanceObserverEntryListhandles = new Map<bigint, PerformanceObserverEntryList>();
-let _nextPerformanceObserverEntryList = 1n;
+let _nextPerformanceObserverEntryList = privateTableBase(226);
 
 /** Lookup a PerformanceObserverEntryList by handle, throwing if not found. */
 function lookupPerformanceObserverEntryList(handle: bigint): PerformanceObserverEntryList {
@@ -1121,7 +1123,7 @@ export type PerformanceResourceTimingHandle = bigint;
 
 /** Handle table for PerformanceResourceTiming instances */
 const _performanceResourceTiminghandles = new Map<bigint, PerformanceResourceTiming>();
-let _nextPerformanceResourceTiming = 1n;
+let _nextPerformanceResourceTiming = privateTableBase(227);
 
 /** Lookup a PerformanceResourceTiming by handle, throwing if not found. */
 function lookupPerformanceResourceTiming(handle: bigint): PerformanceResourceTiming {
@@ -1380,7 +1382,7 @@ export type PerformanceMarkHandle = bigint;
 
 /** Handle table for PerformanceMark instances */
 const _performanceMarkhandles = new Map<bigint, PerformanceMark>();
-let _nextPerformanceMark = 1n;
+let _nextPerformanceMark = privateTableBase(228);
 
 /** Lookup a PerformanceMark by handle, throwing if not found. */
 function lookupPerformanceMark(handle: bigint): PerformanceMark {
@@ -1415,7 +1417,7 @@ export type PerformanceMeasureHandle = bigint;
 
 /** Handle table for PerformanceMeasure instances */
 const _performanceMeasurehandles = new Map<bigint, PerformanceMeasure>();
-let _nextPerformanceMeasure = 1n;
+let _nextPerformanceMeasure = privateTableBase(229);
 
 /** Lookup a PerformanceMeasure by handle, throwing if not found. */
 function lookupPerformanceMeasure(handle: bigint): PerformanceMeasure {
