@@ -14,7 +14,7 @@
  * `get-*-style` reads the context's current `strokeStyle` / `fillStyle` back
  * as the string it holds. The DOM property also accepts a `CanvasGradient` or
  * `CanvasPattern`, but no path in this slice can put one there — the four
- * creators above refuse — so what the getter reads is the string the matching
+ * creators below refuse — so what the getter reads is the string the matching
  * setter wrote.
  */
 
