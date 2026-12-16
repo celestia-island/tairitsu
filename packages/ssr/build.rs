@@ -293,7 +293,7 @@ fn generate_interface_registration(interface: &WitInterface) -> String {
 }
 
 /// Generate stub implementation for a single function
-fn generate_function_stub(func: &WitFunction, _interface_name: &str) -> String {
+fn generate_function_stub(func: &WitFunction, interface_name: &str) -> String {
     let mut code = String::new();
     let func_name = &func.name;
 
@@ -342,7 +342,9 @@ fn generate_function_stub(func: &WitFunction, _interface_name: &str) -> String {
 
     // Generate the return value
     let return_stmt = if let Some(ret) = &func.return_type {
-        get_stub_return_value(ret)
+        // A WIT `result<…>` stub answers the guest's err arm, so the message it
+        // carries names the operation the guest actually called.
+        get_stub_return_value(ret, &format!("{}.{}", interface_name, func_name))
     } else {
         "Ok(())".to_string()
     };
@@ -488,12 +490,17 @@ fn map_wit_type_to_rust(wit_type: &str) -> String {
 }
 
 /// Get stub return value for a return type
-fn get_stub_return_value(wit_type: &str) -> String {
-    // wasmtime func_wrap expects Result<T, wasmtime::Error>
-    // For WIT result<T, E> types, we always return an error
+fn get_stub_return_value(wit_type: &str, op: &str) -> String {
+    // wasmtime func_wrap expects Result<T, wasmtime::Error>: the OUTER Result is the
+    // host-call channel, and an Err there is a trap. A guest that called an op typed
+    // `result<T, E>` must instead get the WIT-level result it was typed against, so
+    // the stub returns Ok((Err(msg),)) — the value channel. This is the same shape
+    // the manual stubs use (see `linker.rs`, event-target's add-event-listener).
     if wit_type.starts_with("result<") {
-        return "Err(wasmtime::Error::msg(\"Browser-only operation not available in SSR\"))"
-            .to_string();
+        return format!(
+            "Ok((Err(\"{} is browser-only, not available in SSR\".to_string()),))",
+            op
+        );
     }
 
     if wit_type.starts_with("option<") {
