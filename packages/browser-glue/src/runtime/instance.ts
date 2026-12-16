@@ -17,6 +17,24 @@
 // listeners, so any handle from that instance stops resolving (the existing
 // lookups throw "…handle N not found", which is the contract W4 pins).
 
+/**
+ * The bit that puts a canvas draw-context handle in a segment of its own.
+ *
+ * `seed` is `id << 32n`, so every per-table counter that starts at `seed`
+ * mints numbers in the SAME low-32-bit range: the first element handle and the
+ * first draw context both came out as `seed`, and the collision was observable
+ * in both directions — `__lookupElement(contextHandle)` answered the root
+ * element, and `canvas-rect.fillRect(rootElementHandle, …)` drove the canvas.
+ *
+ * Bit 31 splits the seed's own 2^32 range in two: the element/node counter
+ * (bit 31 clear) and the canvas context counter (bit 31 set) cannot mint the
+ * same number while either stays under 2^31 handles. `lookupCanvasContext`
+ * and `__lookupElement` also refuse a handle from the wrong segment, so the
+ * two tables cannot read each other's numbers even if one counter did reach
+ * the boundary.
+ */
+export const CANVAS_CONTEXT_HANDLE_BIT: bigint = 1n << 31n;
+
 /** The mutable tables one instance owns. */
 export interface InstanceTables {
   elementHandles: Map<bigint, unknown>;
@@ -30,6 +48,12 @@ export interface InstanceTables {
   nodeListHandles: Map<bigint, unknown>;
   cssStyleDeclarationHandles: Map<bigint, unknown>;
   mediaQueryListHandles: Map<bigint, unknown>;
+  // Canvas DRAW CONTEXTS (`canvasShared.ts`): a `CanvasRenderingContext2D` is
+  // reached by three WIT interfaces at once (`canvas-rect`,
+  // `canvas-fill-stroke-styles`, and the `get-context` that minted it), so it
+  // cannot ride the element table without every element reader in
+  // `platformHelpers.ts` answering a context as if it were an Element.
+  canvasContextHandles: Map<bigint, unknown>;
   // `add-listener` handlers by (list handle → callback id) and the id `onchange`
   // is bound to, so `removeListener` / `dispose` can detach what was attached.
   mediaQueryListListeners: Map<bigint, Map<bigint, (event: MediaQueryListEvent) => void>>;
@@ -90,6 +114,7 @@ export class TairitsuInstance {
     nodeListHandles: new Map(),
     cssStyleDeclarationHandles: new Map(),
     mediaQueryListHandles: new Map(),
+    canvasContextHandles: new Map(),
     mediaQueryListListeners: new Map(),
     mediaQueryListOnchange: new Map(),
     listenerHandles: new Map(),
@@ -124,6 +149,8 @@ export class TairitsuInstance {
     nextNodeList: this.seed,
     nextCssStyleDeclarationHandle: this.seed,
     nextMediaQueryListHandle: this.seed,
+    // Own segment — see CANVAS_CONTEXT_HANDLE_BIT above.
+    nextCanvasContext: this.seed | CANVAS_CONTEXT_HANDLE_BIT,
     nextListenerHandle: this.seed,
     nextEventHandle: this.seed,
   };
@@ -185,9 +212,13 @@ export class TairitsuInstance {
     this.reclaimables.listeners.clear();
 
     // Every counter resets to the instance's own seed, so a disposed instance
-    // cannot hand out a number another instance already used.
+    // cannot hand out a number another instance already used. The canvas
+    // context counter resets into its own segment (bit 31), the same value it
+    // starts at — resetting it to the bare seed would put it back in the
+    // element segment and reopen the collision above.
     for (const key of Object.keys(this.counters) as (keyof typeof this.counters)[]) {
-      this.counters[key] = this.seed;
+      this.counters[key] =
+        key === "nextCanvasContext" ? this.seed | CANVAS_CONTEXT_HANDLE_BIT : this.seed;
     }
 
     // WeakMaps cannot be cleared, so the loop above skips them. The reverse
@@ -312,6 +343,7 @@ const TABLE_NAMES = [
   "__nodeListHandles",
   "__cssStyleDeclarationHandles",
   "__mediaQueryListHandles",
+  "__canvasContextHandles",
   "__mediaQueryListListeners",
   "__mediaQueryListOnchange",
   "__listenerHandles",
@@ -335,6 +367,7 @@ const COUNTER_NAMES = [
   "__nextNodeList",
   "__nextCssStyleDeclarationHandle",
   "__nextMediaQueryListHandle",
+  "__nextCanvasContext",
   "__nextListenerHandle",
   "__nextEventHandle",
 ] as const;

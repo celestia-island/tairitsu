@@ -18,7 +18,7 @@
  * `scripts/check_wit_surface.py`, which also carries the honest inventory of
  * interfaces that are still unwired):
  *
- *   1. every declared function of the six load-bearing wired interfaces is
+ *   1. every declared function of the nine load-bearing wired interfaces is
  *      either exported by the glue or listed as a known-unwired gap (adding one
  *      without wiring it, or removing a wired one, fails),
  *   2. the registry source registers each of them under the exact
@@ -55,14 +55,14 @@ const WIT_SYNC_DIR = join(REPO, "packages", "browser-worlds", "wit", "composed")
 const REGISTRY_SRC = readFileSync(join(PKG, "src", "runtime", "registry.ts"), "utf8");
 
 // ---------------------------------------------------------------------------
-// The six load-bearing interfaces this module set wires, with the WIT file that
+// The nine load-bearing interfaces this module set wires, with the WIT file that
 // declares them (the composed world a component is actually built against).
 // `document` and the rest of the registry are pinned by
-// `scripts/check_wit_ops.py` instead; these six are the ones a component built
+// `scripts/check_wit_ops.py` instead; these nine are the ones a component built
 // against `tairitsu-web` cannot instantiate without, so they get the stricter
-// per-function pin as well. (`island-markdown` is the sixth: it is reached through
-// the same registry, and a guest that calls it cannot instantiate without the
-// host export either.)
+// per-function pin as well. (`island-markdown` and the three canvas interfaces
+// are reached through the same registry, and a guest that calls one cannot
+// instantiate without the host export either.)
 // ---------------------------------------------------------------------------
 const WIRED = {
   "html-input-element": {
@@ -115,6 +115,34 @@ const WIRED = {
     wit: "_handwritten.wit",
     module: "islandMarkdown",
     unwired: [],
+  },
+  // The canvas host path. A component that draws imports all three
+  // unconditionally: `get-context` mints the handle and the other two take it as
+  // their `self` (see canvas-adapters.test.ts for the behaviour side and the
+  // context table the three of them share).
+  "html-canvas-element": {
+    wit: "_domain-html.wit",
+    module: "htmlCanvasElement",
+    // OffscreenCanvas is a handle type this runtime has no table for; the stub
+    // carries its full declared parameter list and throws not-implemented.
+    unwired: ["transfer-control-to-offscreen"],
+  },
+  "canvas-rect": {
+    wit: "_domain-html.wit",
+    module: "canvasRect",
+    unwired: [],
+  },
+  "canvas-fill-stroke-styles": {
+    wit: "_domain-html.wit",
+    module: "canvasFillStrokeStyles",
+    // The generative half, each needing an opaque CanvasGradient / CanvasPattern
+    // handle table on both sides of the boundary.
+    unwired: [
+      "create-linear-gradient",
+      "create-radial-gradient",
+      "create-conic-gradient",
+      "create-pattern",
+    ],
   },
 };
 

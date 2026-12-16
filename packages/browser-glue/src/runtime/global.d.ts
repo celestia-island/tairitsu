@@ -44,6 +44,14 @@ declare global {
   var __domRectHandles: Map<bigint, DOMRect>;
   var __cssStyleDeclarationHandles: Map<bigint, CSSStyleDeclaration>;
   var __mediaQueryListHandles: Map<bigint, MediaQueryList>;
+  /**
+   * Canvas DRAW CONTEXTS, not elements: `get-context` mints the handle and
+   * `canvas-rect` / `canvas-fill-stroke-styles` take it back as their `self`.
+   * Kept out of `__elementHandles` on purpose — 27 direct readers of that table
+   * treat every value as an Element, and a context would answer them as {0,0,0,0}
+   * or a silent no-op. See `canvasShared.ts`.
+   */
+  var __canvasContextHandles: Map<bigint, AnyValue>;
   var __mediaQueryListListeners: Map<
     bigint,
     Map<bigint, (event: MediaQueryListEvent) => void>
@@ -104,6 +112,7 @@ declare global {
   var __nextDomRectHandle: bigint;
   var __nextCssStyleDeclarationHandle: bigint;
   var __nextMediaQueryListHandle: bigint;
+  var __nextCanvasContext: bigint;
   var __nextNodeList: bigint;
   var __nextListenerHandle: bigint;
   var __nextEventHandle: bigint;

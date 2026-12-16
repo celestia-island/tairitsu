@@ -34,6 +34,13 @@ import { wheelEvent_exports } from "./wheelEvent";
 // See `islandMarkdown.ts` for the boundary — an island is host JS, not a wasm
 // component, and granting its interface is NOT a sandbox.
 import { islandMarkdown_exports } from "./islandMarkdown";
+// The canvas host path. A canvas-drawing component imports all three
+// unconditionally — `get-context` mints the handle and the other two take it as
+// their `self` — so wiring only one of them would move the instantiation failure,
+// not remove it. See `canvasShared.ts` for the one table they share.
+import { htmlCanvasElement_exports } from "./htmlCanvasElement";
+import { canvasRect_exports } from "./canvasRect";
+import { canvasFillStrokeStyles_exports } from "./canvasFillStrokeStyles";
 
 export const INTERFACES = {
   "@tairitsu-glue/document": document_exports,
@@ -64,6 +71,9 @@ export const INTERFACES = {
   "@tairitsu-glue/pointer-event": pointerEvent_exports,
   "@tairitsu-glue/wheel-event": wheelEvent_exports,
   "@tairitsu-glue/island-markdown": islandMarkdown_exports,
+  "@tairitsu-glue/html-canvas-element": htmlCanvasElement_exports,
+  "@tairitsu-glue/canvas-rect": canvasRect_exports,
+  "@tairitsu-glue/canvas-fill-stroke-styles": canvasFillStrokeStyles_exports,
 };
 
 // W5: the import map and the stringified module code are gone. The interfaces

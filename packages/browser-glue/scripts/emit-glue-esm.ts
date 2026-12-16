@@ -82,6 +82,9 @@ const EXPORT_SOURCES: Record<string, string> = {
   "pointer-event": "pointerEvent",
   "wheel-event": "wheelEvent",
   "island-markdown": "islandMarkdown",
+  "html-canvas-element": "htmlCanvasElement",
+  "canvas-rect": "canvasRect",
+  "canvas-fill-stroke-styles": "canvasFillStrokeStyles",
 };
 
 /** The exported object name inside a runtime module (`<x>_exports`). */

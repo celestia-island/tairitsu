@@ -32,7 +32,7 @@ lives in three places:
   separate, build-side job — see "Not in this cut" below.)
 
 A component without a declaration gets the default set: every interface the glue
-registry provides (28 today) plus all six shim modules. That set now includes
+registry provides (31 today) plus all six shim modules. That set now includes
 `island-markdown`, and the default grant is where the island boundary has to be said
 out loud: **`island-markdown` is host-side JS and is NOT capability-sandboxed** — once a
 component declares it and the host provides it, the island runs with full page rights
@@ -47,10 +47,10 @@ the adapter would answer *"is installed but exports no render()"* forever — a 
 error naming the wrong cause. An island the host does not install answers a named `err`,
 never an empty render. The default is **emitted
 from the registry** (`registryInterfaceNames()`), and the test in
-`packages/browser-glue/test/instance.test.ts` re-emits into a fresh directory
-and compares the emitted list with the registry's keys, the shim list with the
-six modules, and the count with 28 — so a hand edit of the emitter's map, a
-dropped interface or a new one without a matching registry entry all fail. The
+`packages/browser-glue/test/instance.test.ts` re-emits into a fresh directory and
+compares the emitted list with the registry's keys, the shim list with the six
+modules, and the count with 31 — so a hand edit of the emitter's map, a dropped
+interface or a new one without a matching registry entry all fail. The
 data file itself is a build artifact; it is not shipped as a source of truth.
 
 ## Denial semantics
