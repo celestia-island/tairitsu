@@ -1059,6 +1059,8 @@ const SRC_DIR = new URL("../src/", import.meta.url);
 /** Any declaration of a `_next*` counter, with or without a type annotation. */
 const PRIVATE_DECL = /^\s*(?:let|var|const)\s+(_next\w+)\s*(?::\s*[^=]+)?=\s*(.+?);\s*$/;
 const PRIVATE_BASE = /^privateTableBase\((\d+)\)$/;
+/** A line that starts a `_next*` binding: its declaration MUST be a complete one-line declaration. */
+const PRIVATE_DECL_START = /^\s*(?:let|var|const)\s+(_next\w+)\b/;
 /**
  * Any assignment INTO a `_next*` name, wherever it sits in the line (`=`, `+=`,
  * `-=`, …): `if (x) _nextX = 1n;`, `{ _nextX += 1n }` and `foo(); _nextX = 1n;`
@@ -1081,6 +1083,7 @@ function scanPrivateDeclarations() {
   const rows = [];
   const reseeded = [];
   const importsMissing = [];
+  const malformed = [];
   for (const file of readdirSync(SRC_DIR).filter((f) => /^glue-.*\.ts$/.test(f)).sort()) {
     const text = readFileSync(new URL(file, SRC_DIR), "utf8");
     const lines = text.split("\n");
@@ -1091,6 +1094,10 @@ function scanPrivateDeclarations() {
         const base = PRIVATE_BASE.exec(decl[2]);
         rows.push({ file, counter: decl[1], at: `${file}:${i + 1}`, init: decl[2], index: base ? BigInt(base[1]) : null });
       }
+      // A declaration that is not the complete one-line shape (a continued
+      // initialiser, no `;`, a trailing body …) would be invisible to every
+      // row check — record it so the pin refuses it instead of skipping it.
+      else if (PRIVATE_DECL_START.test(line)) malformed.push(`${file}:${i + 1}: ${line.trim()}`);
     }
     // Re-seeds: every assignment into a `_next*` name that is not its declaration.
     for (const m of text.matchAll(PRIVATE_ASSIGN)) {
@@ -1103,11 +1110,16 @@ function scanPrivateDeclarations() {
     const imports = (text.match(PRIVATE_IMPORT) ?? []).length;
     if (rows.some((r) => r.file === file) && imports !== 1) importsMissing.push(`${file}: ${imports} import line(s)`);
   }
-  return { rows, reseeded, importsMissing };
+  return { rows, reseeded, importsMissing, malformed };
 }
 
 test("MUT:private-table-source-shape — every private counter initialises at its own privateTableBase(i), its file imports it, and nothing ever re-seeds one", () => {
-  const { rows, reseeded, importsMissing } = scanPrivateDeclarations();
+  const { rows, reseeded, importsMissing, malformed } = scanPrivateDeclarations();
+  assert.deepEqual(
+    malformed,
+    [],
+    "MUT:private-table-source-shape — a `_next*` declaration is not one complete line (`let _nextX = privateTableBase(i);`): a continued initialiser hides the counter from the row checks below",
+  );
   assert.deepEqual(
     importsMissing,
     [],

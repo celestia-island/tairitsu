@@ -62,7 +62,8 @@
  * 17–31 are NOT free slices — a number minted there would be answered as a
  * canvas context and fall past the wrong-segment guard. That is why the npm
  * mirror package (`packages/npm/celestia-tairitsu-web-glue`) allocates its own
- * rows in the bit-31-clean band 10–14 (#251):
+ * rows in the bit-31-clean band: shared rows 10–14 (#251) and the mirror-private
+ * sub-segment 15 (#254):
  *
  *   0–9   runtime tables            `HANDLE_SEGMENTS` below
  *   10–14 mirror-local tables       NOT here; `MIRROR_SEGMENTS` in the mirror
