@@ -3,8 +3,9 @@
 //!
 //! The gate asks two questions of the recipe graph just gives it:
 //!
-//! 1. `bootstrap-order-check` is in the transitive dependency closure of `ci`;
-//! 2. its body is exactly one line whose shell tokens are `WIRING_COMMAND`.
+//! 1. `bootstrap-order-check` and `bootstrap-order-wiring-test` are in the
+//!    transitive dependency closure of `ci`;
+//! 2. each body is exactly one line whose shell tokens are its `WIRING*_COMMAND`.
 //!
 //! The graph comes from just's own parser. Its JSON dump format was declared
 //! stable in just 1.15.0 (the `--dump-format json` flag itself exists since
@@ -27,6 +28,13 @@ pub const CI_RECIPE: &str = "ci";
 
 /// The exact argv the wiring recipe must run.
 pub const WIRING_COMMAND: &str = "cargo run --quiet --package tairitsu-bootstrap-order -- --check";
+
+/// The recipe that must run the real-just integration test from `ci`.
+pub const WIRING_TEST_RECIPE: &str = "bootstrap-order-wiring-test";
+
+/// The exact argv the real-just integration test recipe must run.
+pub const WIRING_TEST_COMMAND: &str =
+    "cargo test --package tairitsu-bootstrap-order --test just_dump -- --ignored";
 
 /// Environment variable overriding the `just` binary.
 pub const JUST_BIN_ENV: &str = "JUST_BIN";
@@ -351,12 +359,13 @@ fn line_tokens(line: &[BodyFragment]) -> Option<Vec<String>> {
     )
 }
 
-fn body_problems(recipe: &Recipe) -> Vec<String> {
+fn body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for (index, line) in recipe.body.iter().enumerate() {
         if literal_line(line).is_none() {
             problems.push(format!(
-                "justfile: the `{WIRING_RECIPE}` recipe body line {} contains a just interpolation - the gate command must be a literal line whose tokens can be read from the dump",
+                "justfile: the `{}` recipe body line {} contains a just interpolation - the command must be a literal line whose tokens can be read from the dump",
+                recipe.name,
                 index + 1
             ));
         }
@@ -369,7 +378,7 @@ fn body_problems(recipe: &Recipe) -> Vec<String> {
         .iter()
         .map(|line| line_tokens(line).unwrap_or_default())
         .collect();
-    let expected: Vec<String> = WIRING_COMMAND
+    let expected: Vec<String> = expected_command
         .split_whitespace()
         .map(str::to_string)
         .collect();
@@ -377,13 +386,39 @@ fn body_problems(recipe: &Recipe) -> Vec<String> {
         return Vec::new();
     }
     problems.push(format!(
-        "justfile: the `{WIRING_RECIPE}` recipe body must be exactly one line whose tokens are `{WIRING_COMMAND}`, found {:?} - a comment, an echo, another flag (`--check-x`), a shell operator (`|| true`, `| cat`), or an extra line all change the command just runs",
+        "justfile: the `{}` recipe body must be exactly one line whose tokens are `{expected_command}`, found {:?} - a comment, an echo, another flag (`--check-x`), a shell operator (`|| true`, `| cat`), or an extra line all change the command just runs",
+        recipe.name,
         recipe
             .body
             .iter()
             .map(|line| literal_line(line).unwrap_or_else(|| "<interpolation>".to_string()))
             .collect::<Vec<_>>()
     ));
+    problems
+}
+
+fn recipe_problems(
+    graph: &RecipeGraph,
+    recipe_name: &str,
+    expected_command: &str,
+    missing_role: &str,
+    parameter_role: &str,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    match graph.recipes.get(recipe_name) {
+        None => problems.push(format!(
+            "justfile: no `{recipe_name}` recipe in the dump - {missing_role}"
+        )),
+        Some(recipe) => {
+            if recipe.parameters != 0 {
+                problems.push(format!(
+                    "justfile: the `{recipe_name}` recipe takes {} parameter(s) - {parameter_role}",
+                    recipe.parameters
+                ));
+            }
+            problems.extend(body_problems(recipe, expected_command));
+        }
+    }
     problems
 }
 
@@ -421,8 +456,15 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
                 "justfile: `{WIRING_RECIPE}` is not reachable from `{CI_RECIPE}` through the dependency closure - the gate would never run on a normal verification pass; put `{WIRING_RECIPE}` in the `{CI_RECIPE}` dependencies (directly or through another recipe)"
             ));
         }
+        if !reachable.contains(WIRING_TEST_RECIPE) {
+            problems.push(format!(
+                "justfile: `{WIRING_TEST_RECIPE}` is not reachable from `{CI_RECIPE}` through the dependency closure - the real-just integration test would not run in `just ci`; put `{WIRING_TEST_RECIPE}` in the `{CI_RECIPE}` dependencies (directly or through another recipe)"
+            ));
+        }
         for name in missing {
-            if name == WIRING_RECIPE && !graph.recipes.contains_key(WIRING_RECIPE) {
+            if (name == WIRING_RECIPE || name == WIRING_TEST_RECIPE)
+                && !graph.recipes.contains_key(&name)
+            {
                 continue;
             }
             problems.push(format!(
@@ -434,20 +476,20 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
             "justfile: no `{CI_RECIPE}` recipe - the gate cannot be wired into a normal verification pass"
         ));
     }
-    match graph.recipes.get(WIRING_RECIPE) {
-        None => problems.push(format!(
-            "justfile: no `{WIRING_RECIPE}` recipe in the dump - the gate cannot be run by hand or by ci"
-        )),
-        Some(recipe) => {
-            if recipe.parameters != 0 {
-                problems.push(format!(
-                    "justfile: the `{WIRING_RECIPE}` recipe takes {} parameter(s) - it must be a plain recipe so `{CI_RECIPE}` and `just {WIRING_RECIPE}` run it with no arguments",
-                    recipe.parameters
-                ));
-            }
-            problems.extend(body_problems(recipe));
-        }
-    }
+    problems.extend(recipe_problems(
+        graph,
+        WIRING_RECIPE,
+        WIRING_COMMAND,
+        "the gate cannot be run by hand or by ci",
+        "it must be a plain recipe so `ci` and `just bootstrap-order-check` run it with no arguments",
+    ));
+    problems.extend(recipe_problems(
+        graph,
+        WIRING_TEST_RECIPE,
+        WIRING_TEST_COMMAND,
+        "the real-just integration test cannot be run by ci",
+        "it must be a plain recipe so `ci` runs it with no arguments",
+    ));
     problems
 }
 

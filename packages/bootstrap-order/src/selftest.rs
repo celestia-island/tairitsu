@@ -1259,6 +1259,60 @@ mod tests {
                         serde_json::json!(5);
                 }),
             ),
+            // MUT:wiring-ci-wiring-test-dep-removed — dropping the real-just test recipe from ci must red too: ci must reach both wiring recipes.
+            (
+                "wiring-ci-wiring-test-dep-removed",
+                "`bootstrap-order-wiring-test` is not reachable from `ci` through the dependency closure",
+                Box::new(|dump| {
+                    let dependencies = dump["recipes"]["ci"]["dependencies"]
+                        .as_array_mut()
+                        .expect("ci dependencies");
+                    dependencies.retain(|dependency| {
+                        dependency["recipe"] != "bootstrap-order-wiring-test"
+                    });
+                }),
+            ),
+            // MUT:wiring-test-body-changed — the real-just test recipe body must keep its exact tokens; dropping --ignored must red.
+            (
+                "wiring-test-body-changed",
+                "recipe body must be exactly one line whose tokens are",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-wiring-test"]["body"] = serde_json::json!([[
+                        "cargo test --package tairitsu-bootstrap-order --test just_dump"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-name-missing — a recipe without `name` is a schema refusal, not a default.
+            (
+                "wiring-name-missing",
+                "has no string `name` field",
+                Box::new(|dump| {
+                    let _ = dump["recipes"]["bootstrap-order-check"]
+                        .as_object_mut()
+                        .expect("gate recipe")
+                        .remove("name");
+                }),
+            ),
+            // MUT:wiring-quiet-missing — a recipe without `quiet` is a schema refusal, not a default false.
+            (
+                "wiring-quiet-missing",
+                "has no boolean `quiet` field",
+                Box::new(|dump| {
+                    let _ = dump["recipes"]["bootstrap-order-check"]
+                        .as_object_mut()
+                        .expect("gate recipe")
+                        .remove("quiet");
+                }),
+            ),
+            // MUT:wiring-quiet-not-bool — a non-boolean `quiet` is a schema refusal too.
+            (
+                "wiring-quiet-not-bool",
+                "has no boolean `quiet` field",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-check"]["quiet"] =
+                        serde_json::json!("yes");
+                }),
+            ),
         ];
         for (id, expected, mutate) in cases {
             let mut dump = baseline.clone();
@@ -1275,6 +1329,74 @@ mod tests {
         let message = parse_dump("{not json").expect_err("invalid JSON must be refused");
         assert!(message.contains("not valid JSON"), "got {message:?}");
     }
+
+    /// Positive mutations of the fixture: the closure expands transitively,
+    /// just's quiet `@` marker is accepted on a body line, and --print-wiring
+    /// renders the quiet recipe with its `@` head.
+    ///
+    /// MUT:wiring-transitive-dep — ci -> ci-route -> both wiring recipes must
+    /// be accepted (a direct-dependency-only closure would refuse it).
+    /// MUT:wiring-at-prefix-body — a body line whose quiet marker is `@` is
+    /// still the same shell tokens.
+    /// MUT:wiring-at-prefix-print — a quiet recipe renders with `@` in
+    /// --print-wiring.
+    #[test]
+    fn just_dump_wiring_positive_shapes_are_accepted() {
+        let mut dump = fixture_dump();
+        dump["recipes"]["ci-route"] = serde_json::json!({
+            "attributes": [],
+            "body": [["echo route"]],
+            "dependencies": [
+                {"arguments": [], "recipe": "bootstrap-order-check", "star": null},
+                {"arguments": [], "recipe": "bootstrap-order-wiring-test", "star": null}
+            ],
+            "doc": null,
+            "name": "ci-route",
+            "parameters": [],
+            "priors": 2,
+            "private": false,
+            "quiet": false,
+            "namepath": "ci-route",
+            "shebang": false
+        });
+        dump["recipes"]["ci"]["dependencies"] = serde_json::json!([{
+            "arguments": [],
+            "recipe": "ci-route",
+            "star": null
+        }]);
+        assert_eq!(
+            refusal_of(&dump),
+            Ok(()),
+            "MUT:wiring-transitive-dep: ci -> ci-route -> wiring recipes must be accepted"
+        );
+
+        // MUT:wiring-at-prefix-body — the quiet marker is not a shell token.
+        let mut dump = fixture_dump();
+        dump["recipes"]["bootstrap-order-check"]["body"] = serde_json::json!([[
+            "@cargo run --quiet --package tairitsu-bootstrap-order -- --check"
+        ]]);
+        assert_eq!(
+            refusal_of(&dump),
+            Ok(()),
+            "MUT:wiring-at-prefix-body: a leading @ on the body line must be accepted"
+        );
+
+        // MUT:wiring-at-prefix-print — the quiet head is rendered back with @.
+        let mut dump = fixture_dump();
+        dump["recipes"]["bootstrap-order-check"]["quiet"] = serde_json::Value::Bool(true);
+        let graph = parse_dump(&dump.to_string()).expect("quiet fixture parses");
+        assert_eq!(
+            wiring_problems_from_graph(&graph),
+            Vec::<String>::new(),
+            "a quiet recipe must still satisfy the wiring rule"
+        );
+        let printed = print_wiring_from_graph(&graph).expect("quiet recipe renders");
+        assert!(
+            printed.starts_with(&format!("@{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n")),
+            "MUT:wiring-at-prefix-print: got {printed:?}"
+        );
+    }
+
     #[test]
     fn the_library_crate_tokenizes_its_own_grammar() {
         let tokens = tokenize("fn a() {}").expect("tokens");
@@ -1313,6 +1435,237 @@ mod tests {
         assert!(
             error.contains("exit status"),
             "the refusal must name the exit status, got {error:?}"
+        );
+    }
+
+    const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+    #[cfg(unix)]
+    static JUST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(unix)]
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("bootstrap-order-{label}-{stamp}"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        dir
+    }
+
+    #[cfg(unix)]
+    fn write_executable(dir: &std::path::Path, name: &str, contents: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, contents).expect("write fake just");
+        let mut permissions = std::fs::metadata(&path).expect("metadata").permissions();
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(&path, permissions).expect("chmod");
+        path
+    }
+
+    #[cfg(unix)]
+    fn fake_just_with_dump(dir: &std::path::Path, version: &str, dump: &str) -> std::path::PathBuf {
+        let dump_path = dir.join("dump.json");
+        std::fs::write(&dump_path, dump).expect("write dump");
+        write_executable(
+            dir,
+            "just",
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"{version}\"; exit 0; fi\ncat \"{}\"\n",
+                dump_path.display()
+            ),
+        )
+    }
+
+    #[cfg(unix)]
+    struct EnvRestore {
+        just_bin: Option<std::ffi::OsString>,
+        path: Option<std::ffi::OsString>,
+    }
+
+    #[cfg(unix)]
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            match &self.just_bin {
+                Some(value) => std::env::set_var("JUST_BIN", value),
+                None => std::env::remove_var("JUST_BIN"),
+            }
+            match &self.path {
+                Some(value) => std::env::set_var("PATH", value),
+                None => std::env::remove_var("PATH"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn with_just_env<T>(
+        just_bin: Option<&std::path::Path>,
+        path: Option<&std::path::Path>,
+        body: impl FnOnce() -> T,
+    ) -> T {
+        let _lock = JUST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = EnvRestore {
+            just_bin: std::env::var_os("JUST_BIN"),
+            path: std::env::var_os("PATH"),
+        };
+        match just_bin {
+            Some(value) => std::env::set_var("JUST_BIN", value),
+            None => std::env::remove_var("JUST_BIN"),
+        }
+        if let Some(value) = path {
+            std::env::set_var("PATH", value);
+        }
+        body()
+    }
+
+    /// MUT:wiring-check-entry-version-floor — a fake just answering
+    /// `just 1.14.9` must make `check(root)` report the version refusal
+    /// through the real entry point, not just the pure version helper.
+    #[cfg(unix)]
+    #[test]
+    fn check_refuses_an_old_just_through_the_entry_point() {
+        let dir = temp_dir("old-just");
+        let script = fake_just_with_dump(
+            &dir,
+            "just 1.14.9",
+            include_str!("../tests/fixtures/justfile.dump.json"),
+        );
+        let report = with_just_env(Some(&script), None, || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|problem| problem.contains("older than the minimum 1.15.0")),
+            "MUT:wiring-check-entry-version-floor: got {:?}",
+            report.problems
+        );
+    }
+
+    /// MUT:wiring-check-entry-dump-failure — a fake just that exits non-zero
+    /// on `--dump` must make `check(root)` report the refusal and relay
+    /// its stderr through the real entry point.
+    #[cfg(unix)]
+    #[test]
+    fn check_refuses_a_failing_just_through_the_entry_point() {
+        let dir = temp_dir("failing-just");
+        let script = write_executable(
+            &dir,
+            "just",
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"just 1.59.0\"; exit 0; fi\necho \"error: boom\" >&2\nexit 7\n",
+        );
+        let report = with_just_env(Some(&script), None, || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        let joined = report.problems.join("\n");
+        assert!(
+            joined.contains("error: boom"),
+            "MUT:wiring-check-entry-dump-failure: stderr must be relayed, got {joined:?}"
+        );
+        assert!(
+            joined.contains("exit status"),
+            "MUT:wiring-check-entry-dump-failure: the exit status must be named, got {joined:?}"
+        );
+    }
+
+    /// MUT:wiring-check-entry-ci-closure — a fake just returning valid JSON
+    /// with `bootstrap-order-check` removed from `ci` must make
+    /// `check(root)` report the closure refusal through the real entry point.
+    #[cfg(unix)]
+    #[test]
+    fn check_refuses_ci_missing_gate_through_the_entry_point() {
+        let dir = temp_dir("ci-missing-gate");
+        let mut dump: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/justfile.dump.json"))
+                .expect("fixture is JSON");
+        let dependencies = dump["recipes"]["ci"]["dependencies"]
+            .as_array_mut()
+            .expect("ci dependencies");
+        dependencies.retain(|dependency| dependency["recipe"] != "bootstrap-order-check");
+        let script = fake_just_with_dump(&dir, "just 1.59.0", &dump.to_string());
+        let report = with_just_env(Some(&script), None, || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            report.problems.iter().any(|problem| problem
+                .contains("not reachable from `ci` through the dependency closure")),
+            "MUT:wiring-check-entry-ci-closure: got {:?}",
+            report.problems
+        );
+    }
+
+    /// MUT:wiring-check-entry-just-missing — a non-executable JUST_BIN and a
+    /// missing just on an empty PATH must both make `check(root)` report a
+    /// refusal through the real entry point.
+    #[cfg(unix)]
+    #[test]
+    fn check_refuses_missing_or_non_executable_just_through_the_entry_point() {
+        let dir = temp_dir("missing-just");
+        let non_executable = dir.join("just");
+        std::fs::write(&non_executable, "#!/bin/sh\nexit 0\n").expect("write");
+        let report = with_just_env(Some(&non_executable), None, || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|problem| problem.contains("is not an executable file")),
+            "MUT:wiring-check-entry-just-missing: non-executable JUST_BIN got {:?}",
+            report.problems
+        );
+        let empty_bin = dir.join("empty-bin");
+        std::fs::create_dir_all(&empty_bin).expect("mkdir");
+        let report = with_just_env(None, Some(&empty_bin), || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|problem| problem.contains("no `just` binary found")),
+            "MUT:wiring-check-entry-just-missing: missing just got {:?}",
+            report.problems
+        );
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|problem| problem.contains("install just >= 1.15.0")),
+            "MUT:wiring-check-entry-just-missing: install hint got {:?}",
+            report.problems
+        );
+    }
+
+    /// MUT:wiring-check-entry-healthy — a fake just returning the healthy
+    /// fixture must leave `check(root)` with no problems; the entry-point
+    /// tests above must not be satisfied by a check() that refuses everything.
+    #[cfg(unix)]
+    #[test]
+    fn check_accepts_a_healthy_fake_just_through_the_entry_point() {
+        let dir = temp_dir("healthy-just");
+        let script = fake_just_with_dump(
+            &dir,
+            "just 1.59.0",
+            include_str!("../tests/fixtures/justfile.dump.json"),
+        );
+        let report = with_just_env(Some(&script), None, || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            report.problems.is_empty(),
+            "MUT:wiring-check-entry-healthy: got {:?}",
+            report.problems
         );
     }
 }

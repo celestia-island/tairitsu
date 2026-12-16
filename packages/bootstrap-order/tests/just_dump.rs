@@ -14,6 +14,22 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+fn normalize_source(dump: &str) -> String {
+    let marker = "\"source\":\"";
+    let start = dump.find(marker).expect("dump has a source field") + marker.len();
+    let bytes = dump.as_bytes();
+    let mut end = start;
+    while end < bytes.len() {
+        match bytes[end] {
+            b'\\' => end += 2,
+            b'"' => break,
+            _ => end += 1,
+        }
+    }
+    assert_eq!(bytes.get(end), Some(&b'"'), "source value is terminated");
+    format!("{}{}{}", &dump[..start], "justfile", &dump[end..])
+}
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -55,6 +71,32 @@ fn the_real_just_dump_drives_the_wiring_and_print_wiring_matches_the_justfile() 
     let root = repo_root();
     let root = root.as_path();
     let justfile = std::fs::read_to_string(root.join("justfile")).expect("justfile");
+
+    // MUT:wiring-real-fixture-bytes — the committed dump fixture must equal
+    // the real just dump byte-for-byte after normalizing only the top-level
+    // `source` path; a stale or hand-edited fixture must fail here.
+    let just = tairitsu_bootstrap_order::wiring::resolve_just()
+        .unwrap_or_else(|error| panic!("a real just is required: {error}"));
+    let dump = Command::new(&just)
+        .arg("--justfile")
+        .arg(root.join("justfile"))
+        .arg("--working-directory")
+        .arg(root)
+        .args(["--dump", "--dump-format", "json"])
+        .output()
+        .expect("run just --dump");
+    assert!(
+        dump.status.success(),
+        "just --dump must succeed; stderr: {}",
+        String::from_utf8_lossy(&dump.stderr)
+    );
+    let raw_dump = String::from_utf8(dump.stdout).expect("just dump is UTF-8");
+    assert_eq!(
+        normalize_source(&raw_dump),
+        include_str!("fixtures/justfile.dump.json"),
+        "the real just dump must equal the fixture byte-for-byte after normalizing source"
+    );
+
     let printed = run(&["--print-wiring"], root);
     assert!(
         printed.status.success(),
