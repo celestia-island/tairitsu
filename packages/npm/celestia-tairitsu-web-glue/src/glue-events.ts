@@ -372,7 +372,10 @@ export const eventTarget_exports = {
 
       // Store the listener for later reference
       const handle = globalThis.__nextListenerHandle++;
-      globalThis.__listenerHandles.set(handle, { element, type: eventType, listener });
+      // The capture flag rides along: `remove-event-listener` is WIT-2-parameter
+      // and does not carry it, but the DOM matches listeners on (type, fn, capture),
+      // so a capture listener could never be detached without it.
+      globalThis.__listenerHandles.set(handle, { element, type: eventType, listener, capture: useCapture });
 
       return handle;
     } catch (error) {
@@ -406,7 +409,7 @@ export const eventTarget_exports = {
       const listenerInfo = lookupIn(globalThis.__listenerHandles, listenerId, "listener");
 
       if (listenerInfo && listenerInfo.element === element) {
-        element.removeEventListener(listenerInfo.type, listenerInfo.listener);
+        element.removeEventListener(listenerInfo.type, listenerInfo.listener, listenerInfo.capture);
         globalThis.__listenerHandles.delete(listenerId);
       }
     } catch (error) {

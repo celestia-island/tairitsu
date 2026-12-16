@@ -46,19 +46,20 @@
  * This module takes bits 27–31 for the segment id (5 bits = 32 slices) and gives
  * each slice `2^27 = 134,217,728` numbers for its counter. Slices 0–9 (the ten
  * counters this runtime mints from) end at `10 * 2^27 = 1,342,177,280 < 2^31`,
- * so they never touch bit 31. Slice 16 IS bit 31: it is the canvas
- * draw-context segment issue #248 introduced (`CANVAS_CONTEXT_HANDLE_BIT`),
- * listed here (`canvas: 16n`) so one table of segments describes both changes.
- * The 2^31 budget therefore holds for every segment EXCEPT canvas, whose whole
- * purpose is that bit — see `test/handle-segments.test.ts`'s
+ * so they never touch bit 31. Bit 31 is the canvas draw-context bit issue #248
+ * introduced (`CANVAS_CONTEXT_HANDLE_BIT`, listed here as `canvas: 16n` so one
+ * table of segments describes both changes). It is the HIGH BIT of the 5-bit
+ * segment id, so EVERY id 16–31 sets it while only slice 16 is the canvas
+ * segment itself; the 2^31 budget therefore holds for every segment EXCEPT
+ * ids 16–31. See `test/handle-segments.test.ts`'s
  * `MUT:segment-covers-every-counter`, which asserts the exception explicitly
  * instead of excluding it silently.
  *
- * ALLOCATION TABLE (the registry for slices this module does NOT own). Bit 31
- * is not "slice 16", it is the high bit of the segment id: EVERY id 16–31 sets
- * it, and the runtime's element/node lookups test that bit rather than the
- * slice (`helpers.ts` `__lookupElement` / `__lookupNode`, `canvasShared.ts`).
- * So 17–31 are NOT free slices — a number minted there would be answered as a
+ * ALLOCATION TABLE (the registry for the slices this module does NOT own, and
+ * for the ids 17–31 that only set the canvas bit and must never be allocated).
+ * The runtime's element/node lookups test handle bit 31 rather than the slice
+ * (`helpers.ts` `__lookupElement` / `__lookupNode`, `canvasShared.ts`), so
+ * 17–31 are NOT free slices — a number minted there would be answered as a
  * canvas context and fall past the wrong-segment guard. That is why the npm
  * mirror package (`packages/npm/celestia-tairitsu-web-glue`) allocates its own
  * rows in the bit-31-clean band 10–14 (#251):

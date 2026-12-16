@@ -407,7 +407,7 @@ browser-glue-test:
 # `just init` has run, else npx the way `build-glue-runtime` fetches esbuild.
 npm-glue-test:
     cd packages/npm/celestia-tairitsu-web-glue && node --experimental-strip-types --test "test/**/*.test.mjs"
-    cd packages/npm/celestia-tairitsu-web-glue && if [ -x ../../browser-glue/node_modules/.bin/tsc ]; then ../../browser-glue/node_modules/.bin/tsc --noEmit -p tsconfig.json; else npx --yes -p typescript@6 tsc --noEmit -p tsconfig.json; fi
+    cd packages/npm/celestia-tairitsu-web-glue && if [ -x ../../browser-glue/node_modules/.bin/tsc ]; then ../../browser-glue/node_modules/.bin/tsc --noEmit -p tsconfig.json; else npx --yes -p typescript@6.0.3 tsc --noEmit -p tsconfig.json; fi
 
 # Stage 3: the library-facing host client (load a component, call it
 # synchronously). Its contract — fail-closed load, W6 capability enforcement, the

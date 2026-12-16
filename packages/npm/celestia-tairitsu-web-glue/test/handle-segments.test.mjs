@@ -933,8 +933,8 @@ test("MUT:mirror-remove-listener-arity — removeEventListener is the WIT's two 
     addEventListener(type, listener, capture) {
       attached.push([type, listener, capture]);
     },
-    removeEventListener(type, listener) {
-      detached.push([type, listener]);
+    removeEventListener(type, listener, capture) {
+      detached.push([type, listener, capture]);
     },
   };
   const elementHandle = plantElement(element);
@@ -954,8 +954,45 @@ test("MUT:mirror-remove-listener-arity — removeEventListener is the WIT's two 
   );
   assert.deepEqual(
     detached,
-    [["click", attached[0][1]]],
-    "MUT:mirror-remove-listener-arity — the host must be told the listener's own type and handler",
+    [attached[0]],
+    "MUT:mirror-remove-listener-arity — remove must detach exactly the (type, handler, capture) triple add attached",
+  );
+});
+
+test("MUT:mirror-remove-listener-capture — a capture-phase listener is detached with its own capture flag", () => {
+  resetAll();
+  // The DOM matches listeners on (type, fn, capture). `remove-event-listener` is a
+  // two-parameter WIT op and carries no capture flag, so the flag must ride along in
+  // `__listenerHandles` from add time — otherwise a capture listener is never
+  // detached while its table entry is deleted (it could never be removed again).
+  // MUT:mirror-remove-listener-capture
+  const attached = [];
+  const detached = [];
+  const element = {
+    addEventListener(type, listener, capture) {
+      attached.push([type, listener, capture]);
+    },
+    removeEventListener(type, listener, capture) {
+      detached.push([type, listener, capture]);
+    },
+  };
+  const elementHandle = plantElement(element);
+  const listenerHandle = eventTarget_exports.addEventListener(elementHandle, "click", true);
+  assert.deepEqual(
+    attached,
+    [["click", attached[0][1], true]],
+    "the host must have been asked to attach with capture=true",
+  );
+  eventTarget_exports.removeEventListener(elementHandle, listenerHandle);
+  assert.deepEqual(
+    detached,
+    [attached[0]],
+    "MUT:mirror-remove-listener-capture — the capture=true listener must be detached with the same (type, handler, true) triple it was added with",
+  );
+  assert.equal(
+    globalThis.__listenerHandles.has(listenerHandle),
+    false,
+    "MUT:mirror-remove-listener-capture — the host's listener record must be dropped too",
   );
 });
 
