@@ -1,21 +1,21 @@
 /**
  * `tairitsu-browser:full/canvas-fill-stroke-styles` glue.
  *
- * Four of the eight ops are wired and four throw `not-implemented`. The four
- * that are wired are exactly what the guest drives today:
- * `wit_platform.rs`'s `canvas_set_fill_style` calls `set-fill-style` with the
- * handle `get-context` returned. The gradients and the pattern are the
+ * Four of the eight ops are wired and four throw `not-implemented`. The guest
+ * drives ONE of the four today — `wit_platform.rs`'s `canvas_set_fill_style`
+ * calls `set-fill-style` with the handle `get-context` returned. The other
+ * three (`set-stroke-style` and the two getters) are the same string-valued
+ * property and are wired with it. The gradients and the pattern are the
  * generative half of the interface, and this slice has no opaque handle table
  * for a `CanvasGradient` / `CanvasPattern` to cross on — the guest would receive
  * a number that resolves to nothing. They fail loudly instead of returning a
  * number that looks usable.
  *
- * `get-style` / `set-style` are asymmetric on purpose, and that is the WIT's
- * own asymmetry, not a shortcut: both are declared `-> string` / `string`, but a
- * canvas fill may be a gradient or a pattern, which has no string spelling. The
- * getter therefore refuses instead of answering a CSS string that would be a lie
- * for two of the three legal values, and the guest never calls it — the whole
- * canvas effect in `wit_platform.rs` reads `get-context` and then writes.
+ * `get-*-style` reads the context's current `strokeStyle` / `fillStyle` back
+ * as the string it holds. The DOM property also accepts a `CanvasGradient` or
+ * `CanvasPattern`, but no path in this slice can put one there — the four
+ * creators above refuse — so what the getter reads is the string the matching
+ * setter wrote.
  */
 
 import { lookupCanvasContext } from "./canvasShared";

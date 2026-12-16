@@ -244,24 +244,22 @@ test("get-context answers ONE handle for one context, so the guest can cache it"
   const { element } = fakeCanvas();
   const canvasHandle = globalThis.__storeElement(element);
 
+  const before = globalThis.__canvasContextHandles.size;
   const first = canvasGlue.getContext(canvasHandle, "2d", undefined);
+  const afterFirst = globalThis.__canvasContextHandles.size;
   const second = canvasGlue.getContext(canvasHandle, "2d", undefined);
   assert.equal(second, first, "a repeated get-context must answer the same handle");
   assert.equal(
+    afterFirst,
+    before + 1,
+    "the first get-context must mint exactly one table entry",
+  );
+  assert.equal(
     globalThis.__canvasContextHandles.size,
-    countLiveContextHandles(),
-    "minting twice must not leave a stale entry behind",
+    afterFirst,
+    "a repeated get-context must not grow the table",
   );
 });
-
-/** How many entries in the context table still resolve. */
-function countLiveContextHandles() {
-  let live = 0;
-  for (const [handle, value] of globalThis.__canvasContextHandles) {
-    if (globalThis.__canvasContextHandles.get(handle) === value) live += 1;
-  }
-  return live;
-}
 
 test("get-context refuses an options string instead of dropping it", () => {
   // The WIT models getContext's ContextAttributes as `option<string>`. A canvas
@@ -298,19 +296,39 @@ test("get-context folds the case of the context id and answers none for an unkno
   );
 });
 
-test("a handle from a different table is refused, never read as an element", () => {
-  // This is the reason the context has its own table instead of riding
-  // `__elementHandles`: a canvas op handed an ELEMENT handle must fail loudly
-  // rather than drive whatever object that number happens to name.
+test("a context handle and an element handle never resolve into each other's table", () => {
+  // Both tables start their counter at the instance `seed`, so the FIRST
+  // context handle used to be numerically the FIRST element handle:
+  // `__lookupElement(contextHandle)` answered the root element and
+  // `canvas-rect.fillRect(rootHandle, …)` drove the canvas. This mints the two in
+  // the order that collided, and checks both lookups, so it does not depend on
+  // which numbers the counters happen to be at.
+  // MUT: canvas-handle-segment-shared
+  const canvasGlue = exportsOf("html-canvas-element");
   const rectGlue = exportsOf("canvas-rect");
-  const { element } = fakeCanvas();
+  const { element, context } = fakeCanvas();
   const canvasHandle = globalThis.__storeElement(element);
+  const contextHandle = canvasGlue.getContext(canvasHandle, "2d", undefined);
 
+  assert.notEqual(
+    contextHandle,
+    canvasHandle,
+    "a context handle must not be the same number as the element handle that minted it",
+  );
+  assert.throws(
+    () => globalThis.__lookupElement(contextHandle),
+    /Element handle .* not found/,
+    "a canvas context handle must not resolve as an element",
+  );
   assert.throws(
     () => rectGlue.fillRect(canvasHandle, 0, 0, 1, 1),
     /CanvasContext handle .* not found/,
     "an element handle must not resolve as a canvas context",
   );
+
+  // The context still resolves through its own table.
+  rectGlue.fillRect(contextHandle, 2, 3, 4, 5);
+  assert.equal(globalThis.__canvasContextHandles.get(contextHandle), context);
 });
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { installGlobalDelegates } from "./instance.ts";
+import { CANVAS_CONTEXT_HANDLE_BIT, installGlobalDelegates } from "./instance.ts";
 
 installGlobalDelegates();
 
@@ -130,6 +130,14 @@ globalThis.__storeText = function (text: Text | null) {
 };
 
 globalThis.__lookupElement = function (handle: bigint) {
+  // A canvas draw context has a handle in its own segment (bit 31 — see
+  // CANVAS_CONTEXT_HANDLE_BIT in instance.ts). It is not an Element, and its
+  // number must never answer as one: before the segment bit the counters'
+  // first handles coincided, so this function returned the root element for a
+  // context handle.
+  if ((handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
+    throw new Error("Element handle " + handle + " not found");
+  }
   const el = globalThis.__elementHandles.get(handle);
   if (el) return el;
   // Symmetric fallback, the mirror of `__lookupNode`'s below: a handle names a

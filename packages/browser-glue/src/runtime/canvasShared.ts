@@ -20,12 +20,24 @@
  * contexts stop resolving, and the counter is seeded from the instance id so two
  * instances never mint the same number for different objects.
  *
+ * The counter lives in its OWN segment of the handle space
+ * (`CANVAS_CONTEXT_HANDLE_BIT`, `instance.ts`). Every counter that starts at
+ * `seed` mints the same number for its first object, so before the bit the
+ * FIRST context handle was numerically the FIRST element handle: measured in
+ * one fresh instance, `__lookupElement(contextHandle)` answered the root
+ * element and `canvas-rect.fill-rect(rootElementHandle, …)` drove the canvas.
+ * `lookupCanvasContext` also refuses a handle from the element segment, and
+ * `__lookupElement` refuses one from this segment, so neither table can read
+ * the other's numbers even if a counter reaches the boundary.
+ *
  * Identity is kept in `__nodeIdentity` (object -> the ONE handle it has), this
  * runtime's reverse table for exactly this problem: the guest caches by the raw
  * number (`wit_platform.rs`'s `CanvasContext` is a `u64`), so a repeated
  * `get-context` that minted a fresh number would leave the guest unable to tell
  * two calls apart and would grow the forward table on every render.
  */
+
+import { CANVAS_CONTEXT_HANDLE_BIT } from "./instance";
 
 /**
  * The draw-context members this slice drives, spelled structurally.
@@ -62,6 +74,9 @@ export interface CanvasContext2D {
  * guest already holds rather than a number naming a second entry.
  */
 export function storeCanvasContext(context: unknown): bigint {
+  // The counter starts at this instance's `seed | CANVAS_CONTEXT_HANDLE_BIT`
+  // (`instance.ts`), so every handle minted here carries the segment bit and
+  // never equals an element/node handle number.
   const key = context as object;
   const known = globalThis.__nodeIdentity.get(key);
   if (known !== undefined) {
@@ -80,9 +95,14 @@ export function storeCanvasContext(context: unknown): bigint {
  * Resolve a canvas context handle, throwing when it is not live in this instance.
  *
  * Loud on purpose: a handle that resolved to the wrong table would make a canvas
- * op read as an Element and silently do nothing.
+ * op read as an Element and silently do nothing. A handle from the element
+ * segment (bit 31 clear) is refused before the table is even read — that is the
+ * direction the shared `seed` used to let through.
  */
 export function lookupCanvasContext(handle: bigint): CanvasContext2D {
+  if ((handle & CANVAS_CONTEXT_HANDLE_BIT) === 0n) {
+    throw new Error("CanvasContext handle " + handle + " not found");
+  }
   const context = globalThis.__canvasContextHandles?.get(handle);
   if (context === undefined) {
     throw new Error("CanvasContext handle " + handle + " not found");
