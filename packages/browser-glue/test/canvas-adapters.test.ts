@@ -297,8 +297,8 @@ test("get-context folds the case of the context id and answers none for an unkno
 });
 
 test("a context handle and an element handle never resolve into each other's table", () => {
-  // Both tables start their counter at the instance `seed`, so the FIRST
-  // context handle used to be numerically the FIRST element handle:
+  // Both counters used to start at the instance `seed`, so the FIRST
+  // context handle was numerically the FIRST element handle:
   // `__lookupElement(contextHandle)` answered the root element and
   // `canvas-rect.fillRect(rootHandle, …)` drove the canvas. This mints the two in
   // the order that collided, and checks both lookups, so it does not depend on
