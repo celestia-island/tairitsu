@@ -1578,6 +1578,50 @@ mod tests {
                         serde_json::json!(["windows"]);
                 }),
             ),
+            // MUT:wiring-example-test-body-echo-ok — replacing the guarded body
+            // with `echo ok` stops running the pin; the body rule must refuse it.
+            (
+                "wiring-example-test-body-echo-ok",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] =
+                        serde_json::json!([["echo ok"]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-echo-quoted — echoing the command text
+            // is not running it: the quoted token never matches the command's
+            // tokens, so the body rule refuses it too.
+            (
+                "wiring-example-test-body-echo-quoted",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "echo \"cargo test --package tairitsu-website --test bootstrap_order\""
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-or-true — chaining the command with
+            // `|| true` swallows its exit code even though the tokens are all
+            // there; the statement boundary after the command is what refuses it.
+            (
+                "wiring-example-test-body-or-true",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "if true; then cargo test --package tairitsu-website --test bootstrap_order || true; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-interpolation — a `{{...}}` fragment in
+            // the example-test body is refused like any other wiring recipe's.
+            (
+                "wiring-example-test-body-interpolation",
+                "contains a just interpolation",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"][0][0] =
+                        serde_json::json!([["variable", "python"]]);
+                }),
+            ),
         ];
         for (id, expected, mutate) in cases {
             let mut dump = baseline.clone();

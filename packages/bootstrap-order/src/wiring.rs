@@ -8,8 +8,9 @@
 //!    of `ci` and of `test` (the recipe CI runs);
 //! 2. the first two bodies are exactly one line whose shell tokens are their
 //!    `WIRING*_COMMAND`. The third body is a guarded shell line (the CI
-//!    workflow strips the example out of the workspace), so only its shape is
-//!    pinned: no parameter, dependency, attribute or shebang.
+//!    workflow strips the example out of the workspace), so it is pinned as a
+//!    plain recipe whose body still runs its `WIRING_EXAMPLE_COMMAND` as a
+//!    shell statement of its own, not token for token.
 //!
 //! A recipe's BODY is not the whole story: just also honours `attributes`
 //! (`[script('/bin/true')]`, `[confirm(..)]`, `[working-directory(..)]`, an
@@ -57,9 +58,15 @@ pub const WIRING_TEST_COMMAND: &str =
 /// not pinned token for token like the two above: it guards the test with a
 /// `cargo metadata` membership check, because the CI workflow strips
 /// `examples/website` out of the workspace before `just test`. What the gate
-/// pins is that both aggregates reach it and that just runs it as a plain
-/// shell recipe.
+/// pins is that both aggregates reach it, that just runs it as a plain shell
+/// recipe, and that its body still runs `WIRING_EXAMPLE_COMMAND` as a
+/// statement of its own.
 pub const WIRING_EXAMPLE_RECIPE: &str = "bootstrap-order-example-test";
+
+/// The command the example-test recipe's body must still run as a shell
+/// statement of its own (see [`example_body_problems`]).
+pub const WIRING_EXAMPLE_COMMAND: &str =
+    "cargo test --package tairitsu-website --test bootstrap_order";
 
 /// Environment variable overriding the `just` binary.
 pub const JUST_BIN_ENV: &str = "JUST_BIN";
@@ -652,6 +659,82 @@ fn recipe_problems(
     problems
 }
 
+/// The example-test recipe's body rule. The recipe is a guarded shell line (a
+/// `cargo metadata` membership check around the test), so it is not pinned
+/// token for token like the two exact-command recipes; what is pinned is that
+/// the command survives in the body as a shell statement of its own: the
+/// tokens of `expected_command` appear contiguously, after `then` / `else` /
+/// `do` (or at the start of the script) and followed by `else` / `fi` (or the
+/// end). A body that echoes the command, comments it out, or chains it with
+/// `|| true` / `| cat` is refused. This is a text pin on just's own dump, not
+/// an execution proof: a guard such as `if false; then <cmd>; fi` would still
+/// pass it.
+fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (index, line) in recipe.body.iter().enumerate() {
+        if literal_line(line).is_none() {
+            problems.push(format!(
+                "justfile: the `{}` recipe body line {} contains a just interpolation - the command must be a literal line whose tokens can be read from the dump",
+                recipe.name,
+                index + 1
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return problems;
+    }
+    // Join the body the way just hands it to the shell: a trailing `\` continues
+    // the same logical line, every other line ends one; the leading `@` is
+    // just's quiet marker, not part of the script.
+    let mut script = String::new();
+    for line in &recipe.body {
+        let text = literal_line(line).unwrap_or_default();
+        match text.strip_suffix('\\') {
+            Some(stripped) => script.push_str(stripped),
+            None => {
+                script.push_str(&text);
+                script.push('\n');
+            }
+        }
+    }
+    let script = script.trim_start();
+    let script = script.strip_prefix('@').unwrap_or(script);
+    // `;` ends a statement, so splitting on it and on whitespace leaves the
+    // words of every statement in order. Quoted text is not unquoted: a command
+    // hidden inside a string keeps its quote on the token that opens it and
+    // therefore never matches the command's tokens.
+    let tokens: Vec<&str> = script
+        .split(|character: char| character.is_whitespace() || character == ';')
+        .filter(|token| !token.is_empty())
+        .collect();
+    let wanted: Vec<&str> = expected_command.split_whitespace().collect();
+    let found = tokens
+        .windows(wanted.len())
+        .position(|window| window == wanted.as_slice());
+    let stands_alone = |index: usize| {
+        let before = if index == 0 {
+            None
+        } else {
+            Some(tokens[index - 1])
+        };
+        let after = tokens.get(index + wanted.len()).copied();
+        (
+            matches!(before, None | Some("then" | "else" | "do")),
+            matches!(after, None | Some("else" | "fi")),
+        )
+    };
+    if let Some(index) = found {
+        let (before_ok, after_ok) = stands_alone(index);
+        if before_ok && after_ok {
+            return Vec::new();
+        }
+    }
+    vec![format!(
+        "justfile: the `{}` recipe body must still run `{expected_command}` as a shell statement of its own (after `then` / `else` / `do` or at the start, followed by `else` / `fi` or the end); the guarded recipe runs the pin inside its membership check, so a body that replaces, comments out, echoes or chains the command is refused, found {:?}",
+        recipe.name, script
+    )]
+}
+
 /// The shell a justfile recipe body runs under.
 ///
 /// `None` means the justfile sets no `shell`, which is just's own default
@@ -787,6 +870,9 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
         "the example's behavioural pin cannot be run by hand, by test or by ci",
         "it must be a plain recipe so `test` and `ci` run it with no arguments",
     ));
+    if let Some(recipe) = graph.recipes.get(WIRING_EXAMPLE_RECIPE) {
+        problems.extend(example_body_problems(recipe, WIRING_EXAMPLE_COMMAND));
+    }
     problems
 }
 

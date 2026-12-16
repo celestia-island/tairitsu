@@ -405,8 +405,12 @@ bootstrap-order-wiring-test:
 # `assert_eq!(host.mounts.get(), 2)` in place of its `1`, `just
 # bootstrap-order-example-test` exits 101 on
 # `the_first_frame_renders_once_and_mounts_once ... FAILED` (`left: 1`,
-# `right: 2`). A recipe that stopped running the test, or swallowed its exit
-# code, is the mutation this comment guards against.
+# `right: 2`).
+#
+# MUT:example-test-body-pin — `wiring.rs` pins this recipe's body command
+# (`cargo test --package tairitsu-website --test bootstrap_order`) as a shell
+# statement of its own: replacing the body with `echo ok`, echoing the
+# command, or chaining it with `|| true` reddens `just bootstrap-order-check`.
 #
 # .github/workflows/test.yml strips `examples/website` out of the workspace
 # before `just test` (step `Remove e2e/website from workspace and local
