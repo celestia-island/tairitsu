@@ -15,7 +15,7 @@
  * answer what the other refuses. This module therefore IMPORTS the segment
  * table from the runtime (`handleSegments.ts`, zero-dependency; esbuild inlines
  * it into each `dist/<domain>/index.js`) instead of copying it, so the two
- * cannot drift at all. `test/handle-segments.test.mjs` pins the identity of the
+ * cannot drift at all. `test/handle-segments.test.ts` pins the identity of the
  * table object, not just the numbers.
  *
  * The mirror's seed is `0n`, not `id << 32n`: this package has no per-instance
@@ -53,7 +53,7 @@ export type { HandleSegmentName };
  * is non-zero for every id from 16 to 31.
  *
  * The free range is therefore 10–15: above the runtime's ten counters (0–9) and
- * below `canvas` (16). `test/handle-segments.test.mjs` pins that this whole table
+ * below `canvas` (16). `test/handle-segments.test.ts` pins that this whole table
  * stays bit-31-clean, so a future row added at 16+ reds the suite.
  *
  * The keys are deliberately NOT the runtime's names (`canvasCtx`, not `canvas`;
@@ -126,7 +126,7 @@ export const SEGMENTS: Record<SegmentName, bigint> = {
  *
  * The runtime rows repeat the article table in `handleSegments.ts` because that
  * table is not exported. The repetition is pinned, not trusted:
- * `test/handle-segments.test.mjs` feeds one foreign number to the runtime's own
+ * `test/handle-segments.test.ts` feeds one foreign number to the runtime's own
  * `requireSegment` and to this one, per row, and requires the two messages to be
  * EQUAL, so a reworded article on either side reds the suite instead of letting
  * the two surfaces answer the same number differently.

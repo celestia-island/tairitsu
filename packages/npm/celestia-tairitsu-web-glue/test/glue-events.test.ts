@@ -12,7 +12,7 @@
 // the TypeScript); the host facilities it reaches for are faked below, so this runs
 // with no browser and no WASM component.
 //
-// Run with: npm run test   (or: node --test "test/**/*.test.mjs")
+// Run with: npm run test   (or: node --test "test/**/*.test.ts")
 
 import assert from "node:assert/strict";
 import test from "node:test";

@@ -18,7 +18,7 @@
 // each member touches; what the DOM does with that property is the browser's
 // to answer, and is not claimed here.
 //
-// Run with: npm run test   (or: node --test "test/**/*.test.mjs")
+// Run with: npm run test   (or: node --test "test/**/*.test.ts")
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

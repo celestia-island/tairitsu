@@ -268,7 +268,7 @@ const elementHandleOfNode = (node: any): bigint | undefined => {
  * (`handle-segments.ts`). It is a parameter, not a lookup from `tableKey`, so
  * one mint site serving three counters cannot disagree with itself; which
  * slice each caller passes is pinned per call site in
- * `test/handle-segments.test.mjs`, because a wrong argument here is otherwise
+ * `test/handle-segments.test.ts`, because a wrong argument here is otherwise
  * invisible (the number still round-trips through THIS helper — it is the
  * READER of the table it landed in that refuses it).
  */

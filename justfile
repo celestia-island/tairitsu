@@ -450,21 +450,21 @@ browser-glue-test:
 # `handle-segments.ts`), and it uses the browser-glue workspace's tsc when
 # `just init` has run, else npx the way `build-glue-runtime` fetches esbuild.
 npm-glue-test:
-    cd packages/npm/celestia-tairitsu-web-glue && node --experimental-strip-types --test "test/**/*.test.mjs"
+    cd packages/npm/celestia-tairitsu-web-glue && node --experimental-strip-types --test "test/**/*.test.ts"
     cd packages/npm/celestia-tairitsu-web-glue && if [ -x ../../browser-glue/node_modules/.bin/tsc ]; then ../../browser-glue/node_modules/.bin/tsc --noEmit -p tsconfig.json; else npx --yes -p typescript@6.0.3 tsc --noEmit -p tsconfig.json; fi
 
 # Stage 3: the library-facing host client (load a component, call it
 # synchronously). Its contract — fail-closed load, W6 capability enforcement, the
 # W4 lifecycle — is plain JS, so it is tested without a browser.
 host-client-test:
-    cd packages/npm/tairitsu-host-client && node --experimental-strip-types --test "test/**/*.test.mjs"
+    cd packages/npm/tairitsu-host-client && node --experimental-strip-types --test "test/**/*.test.ts"
 
 # W3 fail-closed boot: the loader (no swallowed instantiation errors) and the
 # boot lifecycle (explicit entry, ready only after it ran) are plain JS, so
 # their contract is tested without a browser.  Browser-level coverage of the
 # same contract = `just browser-e2e` (needs shirabe + a Chromium binary).
 packager-js-test:
-    node --test "packages/packager/test/*.test.mjs"
+    node --test "packages/packager/test/*.test.ts"
     {{python}} scripts/browser_e2e.py --self-check
 
 # Browser lane of the same contract (W3): loads a real page built from
