@@ -25,8 +25,8 @@
  * both module twins), the CSS / node-list / media-query / mutation-record /
  * resize-observer / event / listener readers, `nonElementParentNode
  * .getElementById`, and the `__elementHandles` reads in `element.ts`,
- * `observers.ts` and `platformHelpers.ts` (those funnel through one
- * `elementOf` helper).
+ * `observers.ts` and `platformHelpers.ts` (those funnel through the
+ * `elementOf` / `elementOfId` chokepoints).
  *
  * NOT guarded, deliberately, because they never consume a guest handle: the
  * reverse-index builders `elementReverse.ts` (it walks `__elementHandles` to

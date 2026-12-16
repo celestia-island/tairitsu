@@ -328,9 +328,10 @@ const EXTRA_READERS: ExtraReader[] = [
     label: "pointerEvent.getPointerId",
     read: (handle) => pointerEvent_exports.getPointerId(handle),
   },
-  // `platformHelpers.ts` reads `__elementHandles` DIRECTLY at 26 call sites
+  // `platformHelpers.ts` reads `__elementHandles` at 26 call sites (25 through
+  // `elementOf`, 1 through `elementOfId`)
   // (observers, Blobs, IDB databases, audio analysers, contenteditable ops). They
-  // all go through one chokepoint (`elementOf`), so one reachable op per shape is
+  // and both chokepoints take the same guard, so one reachable op per shape is
   // enough to pin the guard; each of these is driven because it takes a handle
   // straight from the guest and answers a default instead of throwing.
   {
@@ -582,9 +583,8 @@ test("MUT:segment-covers-every-counter — the segment table and the counter bag
     const segments = Object.keys(HANDLE_SEGMENTS).sort();
     const counters = Object.keys(instance.counters).sort();
     // One segment per counter, exactly: `CounterBag` declares every counter
-    // this branch owns (canvas included — #248's counter is described here
-    // before that merge, see the PR body's merge order), so the two sets must be
-    // the same size with no exemption at all.
+    // this runtime owns (canvas included since #248 merged), so the two sets must
+    // be the same size with no exemption at all.
     assert.equal(
       segments.length,
       counters.length,
@@ -698,15 +698,12 @@ test("MUT:segment-element-direct-reads — an id-addressed op refuses a foreign 
 });
 
 test("MUT:segment-canvas-seam — #248's canvas counter lands on bit 31 through the segment table", () => {
-  // Merge order is #248 first, this PR rebased onto it (see the PR body). After that
-  // rebase `nextCanvasContext` becomes a real counter and its row in
-  // `COUNTER_SEGMENTS` (already present, "canvas") starts seeding it. The
+  // #248 merged first and this branch is rebased onto it: `nextCanvasContext` is a
+  // real counter and its row in `COUNTER_SEGMENTS` (`canvas`) seeds it. The
   // arithmetic has to land on EXACTLY the value #248 writes by hand in its own
-  // initialiser (`seed | CANVAS_CONTEXT_HANDLE_BIT`), or the rebase turns a
-  // clean merge into a behavioural change.
-  //
-  // This test does not wait for the rebase: it computes both sides for a range of
-  // instance ids.
+  // initialiser (`seed | CANVAS_CONTEXT_HANDLE_BIT`), or the segment table turns
+  // that counter into a behavioural change. Both sides are computed for a range
+  // of instance ids.
   // MUT:segment-canvas-seam
   const CANVAS_CONTEXT_HANDLE_BIT = 1n << 31n;
   for (const id of [1n, 2n, 7n, 42n, 4095n]) {
@@ -726,9 +723,9 @@ test("MUT:segment-canvas-seam — #248's canvas counter lands on bit 31 through 
   }
 
   // The dispose side: a counter in the canvas segment resets INTO the canvas
-  // segment, not to the bare seed. Simulated here because this checkout has no
-  // `nextCanvasContext` field yet (#248 owns it) — the assertion is about the
-  // value `dispose()` would write, which is the same `segmentBase` call.
+  // segment, not to the bare seed. The assertion is about the value
+  // `dispose()` writes, which is this same `segmentBase` call (the live
+  // counter itself is checked by `canvas-adapters.test.ts` on a disposed instance).
   const instance = createInstance();
   try {
     const canvasReset = segmentBase(instance.seed, "canvas");
