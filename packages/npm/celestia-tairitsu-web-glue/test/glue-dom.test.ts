@@ -18,7 +18,7 @@
 // `__storeNode(node) → handle` (identity-reusing),
 // `__elementHandles: Map<handle, element>`.
 //
-// Run with: npm run test   (or: node --test "test/**/*.test.ts")
+// Run with: npm run test   (or: node --experimental-strip-types --test "test/**/*.test.ts")
 
 import assert from "node:assert/strict";
 import test from "node:test";

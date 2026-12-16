@@ -15,7 +15,7 @@
 // The module under test is the shipped source file, imported directly (Node
 // strips the TypeScript); the host facilities it reaches for are faked below.
 //
-// Run with: npm run test   (or: node --test "test/**/*.test.ts")
+// Run with: npm run test   (or: node --experimental-strip-types --test "test/**/*.test.ts")
 
 import assert from "node:assert/strict";
 import test from "node:test";

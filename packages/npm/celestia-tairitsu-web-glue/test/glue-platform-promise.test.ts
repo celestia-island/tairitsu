@@ -13,7 +13,7 @@
 // The fake guest below mimics the wrapper on that one point: a missing string
 // argument throws, exactly like `requireString(undefined)`.
 //
-// Run with: npm run test   (or: node --test "test/**/*.test.ts")
+// Run with: npm run test   (or: node --experimental-strip-types --test "test/**/*.test.ts")
 
 import assert from "node:assert/strict";
 import test from "node:test";

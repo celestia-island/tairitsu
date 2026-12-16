@@ -464,7 +464,7 @@ host-client-test:
 # their contract is tested without a browser.  Browser-level coverage of the
 # same contract = `just browser-e2e` (needs shirabe + a Chromium binary).
 packager-js-test:
-    node --test "packages/packager/test/*.test.ts"
+    node --experimental-strip-types --test "packages/packager/test/*.test.ts"
     {{python}} scripts/browser_e2e.py --self-check
 
 # Browser lane of the same contract (W3): loads a real page built from
