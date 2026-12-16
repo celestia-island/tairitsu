@@ -16,7 +16,7 @@ use crate::wiring::{
 };
 
 /// How many assertions `selftest` runs.
-pub const EXPECTED_SELFTEST_ASSERTIONS: usize = 103;
+pub const EXPECTED_SELFTEST_ASSERTIONS: usize = 104;
 
 type Failures = Vec<String>;
 
@@ -477,13 +477,22 @@ pub fn selftest() -> Result<usize, Failures> {
         Ok((1, 59, 0)),
     );
     check.eq(
-        "just 1.15.0 is the stable-JSON floor and is accepted",
-        version_problem((1, 15, 0)),
+        "just 1.53.0 is the floor this justfile parses on and is accepted",
+        version_problem((1, 53, 0)),
         None,
     );
     check.yes(
-        "just 1.14.9 is refused as older than 1.15.0",
-        version_problem((1, 14, 9)).is_some_and(|problem| problem.contains("1.15.0")),
+        "just 1.52.9 is refused as older than 1.53.0",
+        version_problem((1, 52, 9))
+            .is_some_and(|problem| problem.contains("older than the minimum 1.53.0")),
+    );
+    check.yes(
+        "just 1.15.0 is refused: the dump format is stable there but this justfile is not",
+        version_problem((1, 15, 0)).is_some_and(|problem| {
+            problem.contains("older than the minimum 1.53.0")
+                && problem.contains("1.15.0")
+                && problem.contains("Install just >= 1.53.0")
+        }),
     );
     check.refused(
         "a non-version `just --version` line is refused",
@@ -1687,7 +1696,7 @@ mod tests {
     }
 
     /// MUT:wiring-check-entry-version-floor — a fake just answering
-    /// `just 1.14.9` must make `check(root)` report the version refusal
+    /// `just 1.52.9` must make `check(root)` report the version refusal
     /// through the real entry point, not just the pure version helper.
     #[cfg(unix)]
     #[test]
@@ -1695,7 +1704,7 @@ mod tests {
         let dir = temp_dir("old-just");
         let script = fake_just_with_dump(
             &dir,
-            "just 1.14.9",
+            "just 1.52.9",
             include_str!("../tests/fixtures/justfile.dump.json"),
         );
         let report = with_just_env(Some(&script), None, || {
@@ -1706,7 +1715,7 @@ mod tests {
             report
                 .problems
                 .iter()
-                .any(|problem| problem.contains("older than the minimum 1.15.0")),
+                .any(|problem| problem.contains("older than the minimum 1.53.0")),
             "MUT:wiring-check-entry-version-floor: got {:?}",
             report.problems
         );
@@ -1806,7 +1815,7 @@ mod tests {
             report
                 .problems
                 .iter()
-                .any(|problem| problem.contains("install just >= 1.15.0")),
+                .any(|problem| problem.contains("install just >= 1.53.0")),
             "MUT:wiring-check-entry-just-missing: install hint got {:?}",
             report.problems
         );

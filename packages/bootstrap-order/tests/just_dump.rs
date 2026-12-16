@@ -121,7 +121,7 @@ fn the_real_just_dump_drives_the_wiring_and_print_wiring_matches_the_justfile() 
     let printed = run(&["--print-wiring"], root);
     assert!(
         printed.status.success(),
-        "--print-wiring must succeed (set JUST_BIN or install just >= 1.15.0); stderr: {}",
+        "--print-wiring must succeed (set JUST_BIN or install just >= 1.53.0); stderr: {}",
         String::from_utf8_lossy(&printed.stderr)
     );
     let printed = String::from_utf8(printed.stdout).expect("--print-wiring stdout is UTF-8");

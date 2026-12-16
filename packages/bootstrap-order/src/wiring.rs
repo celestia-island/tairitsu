@@ -16,9 +16,11 @@
 //!
 //! The graph comes from just's own parser. Its JSON dump format was declared
 //! stable in just 1.15.0 (the `--dump-format json` flag itself exists since
-//! 0.10.4, but the schema was unstable before 1.15.0), so the gate refuses
-//! older just binaries instead of guessing at their shape. Every refusal is a
-//! problem: there is no text-scan fallback.
+//! 0.10.4, but the schema was unstable before 1.15.0); this repository's
+//! justfile additionally needs 1.53.0 (`set lists`, `import?`), so the gate's
+//! floor is `MIN_JUST_VERSION` and older binaries are refused outright rather
+//! than allowed to fail inside `--dump`. Every refusal is a problem: there is
+//! no text-scan fallback.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -50,10 +52,19 @@ pub const WIRING_TEST_COMMAND: &str =
 /// Environment variable overriding the `just` binary.
 pub const JUST_BIN_ENV: &str = "JUST_BIN";
 
-/// The first just release whose JSON dump format is stable. `--dump-format json`
-/// has existed since 0.10.4, but the changelog for 1.15.0 says "Stabilize JSON
-/// dump format" (#1633); the gate relies on that stable shape.
-pub const MIN_JUST_VERSION: (u64, u64, u64) = (1, 15, 0);
+/// The minimum just this gate runs with, and it is the higher of two floors:
+///
+/// * **1.15.0** — the JSON dump format was declared stable there ("Stabilize
+///   JSON dump format", #1633). `--dump-format json` itself exists since
+///   0.10.4, but the earlier schema was not stable, so the parser below relies
+///   on the 1.15.0 shape.
+/// * **1.53.0** — this repository's justfile does not PARSE on anything older:
+///   it sets `lists` (`set lists` landed in 1.53.0) and imports with
+///   `import? "./.just/celestia-devtools.just"` (`import?` is newer than the
+///   1.15.0 grammar). A 1.15.0 binary fails with `error: Unknown start of
+///   token: import?` before the gate can say anything useful about versions, so
+///   the floor is raised to the point where `--dump` actually succeeds.
+pub const MIN_JUST_VERSION: (u64, u64, u64) = (1, 53, 0);
 
 /// How a body line fragment is represented in the dump: literal text, or an
 /// interpolation (`{{...}}`). The gate only accepts a literal command line.
@@ -324,8 +335,9 @@ pub(crate) fn version_problem(version: (u64, u64, u64)) -> Option<String> {
         return None;
     }
     Some(format!(
-        "just {}.{}.{} is older than the minimum {}.{}.{} - the JSON dump format was stabilized in 1.15.0 (`--dump-format json` itself exists since 0.10.4, but the earlier schema was not stable); install a newer just",
+        "just {}.{}.{} is older than the minimum {}.{}.{} - the dump format needs 1.15.0 (stabilized there) and THIS justfile needs 1.53.0 (`set lists`, `import?`); older just fails to parse the justfile before any version advice could be printed. Install just >= {}.{}.{}",
         version.0, version.1, version.2, MIN_JUST_VERSION.0, MIN_JUST_VERSION.1, MIN_JUST_VERSION.2
+        , MIN_JUST_VERSION.0, MIN_JUST_VERSION.1, MIN_JUST_VERSION.2
     ))
 }
 
