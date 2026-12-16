@@ -179,7 +179,12 @@ test-full: build-test-wasm test-unit test-unit-dynamic test-integration
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
 # Run all checks (cargo check + run examples)
-test:
+#
+# The two bootstrap-order recipes are dependencies (not body steps) so that
+# `just test` — what .github/workflows/test.yml runs — executes the gate and the
+# real-just integration test. Wiring into `ci` alone would leave both unrun on
+# GitHub; the gate refuses either closure losing them.
+test: bootstrap-order-check bootstrap-order-wiring-test
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     @echo "Running comprehensive checks..."
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -264,7 +269,7 @@ wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
 # CI checks (format check + clippy + test)
-ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
+ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
 
 # ------
@@ -368,6 +373,23 @@ wit-generator-check:
 # a wall-clock stamp would pass all of them. This is the test that reds on it.
 wit-header-test:
     {{python}} -m pytest scripts/test_wit_generation.py -q -k GeneratedHeader
+# Gate: the bootstrap order the guides teach must stay the order the example
+# runs — use_component, then the first frame inside with_component, then
+# init_runtime, then store_initial_vnode. Render the first frame BEFORE the
+# component is registered and every use_signal of that frame binds to a
+# throwaway component: later `set` calls then mark a component nothing renders,
+# and the update disappears with no error. The behaviour is pinned by
+# `cargo test -p tairitsu-website --test bootstrap_order`; this gate pins the
+# docs to the same order (and refuses a corpus that silently shrinks).
+bootstrap-order-check:
+    cargo run --quiet --package tairitsu-bootstrap-order -- --check
+
+# The wiring gate reads the justfile through `just --dump --dump-format json`.
+# This integration test runs the real binary against the real just, so it is
+# ignored for plain `cargo test` (which must pass before just is installed) and
+# is run explicitly here by `just ci` (GitHub CI installs just via setup-just).
+bootstrap-order-wiring-test:
+    cargo test --package tairitsu-bootstrap-order --test just_dump -- --ignored
 
 # The browser-glue suite is the only function-level comparator between the WIT
 # world and the host implementation, and it needs no node_modules (node's

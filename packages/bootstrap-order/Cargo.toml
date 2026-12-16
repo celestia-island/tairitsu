@@ -1,0 +1,23 @@
+[package]
+name = "tairitsu-bootstrap-order"
+version.workspace = true
+edition.workspace = true
+description = "Gate: the bootstrap order the docs teach must be the order the example runs"
+license.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "bootstrap-order"
+path = "src/main.rs"
+
+[lib]
+name = "tairitsu_bootstrap_order"
+path = "src/lib.rs"
+
+[dependencies]
+pest = "^2"
+pest_derive = "^2"
+serde_json = { workspace = true }

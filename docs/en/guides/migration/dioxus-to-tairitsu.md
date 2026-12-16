@@ -438,55 +438,62 @@ fn App() -> Element {
 ### Tairitsu Minimal Example
 
 ```rust
-use tairitsu_vdom::{Signal, VNode, VText};
+use tairitsu_hooks::use_signal;
 use tairitsu_macros::rsx;
+use tairitsu_vdom::{runtime, VNode, VText};
+use tairitsu_web::{init_runtime, WitPlatform};
 
 fn main() {
     // Bootstrapped by browser-glue host
 }
 
-#[no_mangle]
-pub extern "C" fn tairitsu_component_bootstrap() {
-    let platform = tairitsu_web::WitPlatform::new().expect("Failed to create platform");
-    let app = App::new();
-    let vnode = app.render();
-    // mount returns the rendered vnode root element. diff patches are
-    // relative to this element — pass the SAME root to init_runtime,
-    // otherwise top-level patch indexes resolve against the mount parent
-    // and every non-first update is silently dropped.
-    let root = platform.mount_vnode_to_app(vnode).expect("Failed to mount");
-    tairitsu_web::init_runtime(root);
-}
+fn render() -> VNode {
+    // A hook called DURING the frame. `use_signal` stores its slot on
+    // whichever component is active while the frame runs, so the frame has to
+    // run inside the app's component — not before it exists.
+    let count = use_signal(|| 0i32);
+    let display = count.clone();
+    let bump = count.clone();
 
-struct App {
-    count: Signal<i32>,
-}
-
-impl App {
-    fn new() -> Self {
-        Self {
-            count: Signal::new(0),
-        }
-    }
-
-    fn render(&self) -> VNode {
-        let count = self.count.clone();
-
-        rsx! {
-            div {
-                class: "app-container",
-                h1 { "Hello Tairitsu!" }
-                p { ..txt(&format!("Count: {}", count.get())) }
-                button {
-                    onclick: move |_| {
-                        let c = count.get();
-                        count.set(c + 1);
-                    },
-                    "Increment"
-                }
+    rsx! {
+        div {
+            class: "app-container",
+            h1 { "Hello Tairitsu!" }
+            p { ..txt(&format!("Count: {}", display.get())) }
+            button {
+                onclick: move |_| bump.set(bump.get() + 1),
+                "Increment"
             }
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tairitsu_component_bootstrap() {
+    // 1. Register the app's component BEFORE anything renders. Rendered first
+    //    instead, the frame's signals belong to a throwaway component and
+    //    every later `set` marks a component nothing renders — the update
+    //    disappears, with no error.
+    let component_id = runtime::use_component(render);
+
+    // 2. Render the first frame inside that component, so its hooks land in
+    //    the app's slot space.
+    let vnode = runtime::with_component(component_id, render);
+
+    // 3. Mount it and wire the runtime. `mount_vnode_to_app` returns the
+    //    rendered root element, and diff patches are relative to it — pass
+    //    the SAME root to `init_runtime`, otherwise top-level patch indexes
+    //    resolve against the mount parent and every update after the first is
+    //    silently dropped.
+    let platform = WitPlatform::new().expect("Failed to create platform");
+    let root = platform
+        .mount_vnode_to_app(vnode.clone())
+        .expect("Failed to mount");
+    init_runtime(root);
+
+    // 4. Store the vnode that is on screen as the baseline the first update is
+    //    diffed against.
+    runtime::store_initial_vnode(component_id, vnode);
 }
 
 fn txt(value: &str) -> Vec<VNode> {
@@ -505,6 +512,7 @@ edition = "2024"
 [dependencies]
 tairitsu-vdom = { path = "../../../packages/vdom" }
 tairitsu-macros = { path = "../../../packages/macros" }
+tairitsu-hooks = { path = "../../../packages/hooks" }
 tairitsu-web = { path = "../../../packages/web", features = ["wit-bindings"] }
 anyhow = "1.0"
 

@@ -1,0 +1,140 @@
+//! Rust LEXICAL grammar for the bootstrap-order gate.
+//!
+//! This layer answers one question: where do the significant tokens sit. It
+//! does not build an AST and does not resolve types - the ruling behind it is
+//! that "lexing + a small finite state machine" is all this gate may need, so
+//! the grammar is deliberately lexical and the structural questions are asked
+//! by structure.rs over the token stream.
+//!
+//! # The token labels are the cross-language contract
+//!
+//! LineComment, BlockComment, StringLit, CharLit, Ident, RawIdent, Punct and
+//! Whitespace are language-neutral names on purpose: a TypeScript or JavaScript
+//! grammar reuses THIS list and swaps only the rules that spell a literal, so
+//! the state machine keeps working unchanged. Adding a language means adding a
+//! .pest file, not a new parser family - and never another hand-written lexer,
+//! which six review rounds measured failing.
+//!
+//! # Choices that are load-bearing, each from a measured miss
+//!
+//! * a block comment NESTS (outer / inner); ending at the first closing marker
+//!   turned the rest of the outer comment into code;
+//! * Punct is ONE character. Merging arrow / shift / ge is exactly what broke
+//!   an earlier version: the closing character of an arrow closed a generic
+//!   list early;
+//! * a string / char / raw string is a single token, so a brace inside one can
+//!   never be mistaken for a structural brace;
+//! * a lifetime is not a CharLit - the rule requires a closing quote.
+
+file = { SOI ~ token* ~ EOI }
+
+// The too-many-hashes shapes must precede `ident` and `punct`: those would
+// otherwise read the leading `r` as an identifier and the hashes as punctuation.
+// They do NOT need to precede the in-range raw-string rules - those cannot match
+// a ninth hash (raw_string_8 expects a quote after eight), so the refusal wins
+// on content, not on order. Measured: moving it after `raw_string` stays green;
+// moving it after `ident` turns the refusal into a silent mis-lex.
+token = _{ block_comment | line_comment | byte_raw_string_too_many_hashes | raw_string_too_many_hashes | byte_raw_string | raw_string | byte_string | string_lit | char_lit | raw_ident | ident | whitespace | punct }
+
+line_comment = { "//" ~ (!"\n" ~ ANY)* }
+block_comment = { "/*" ~ (block_comment | (!"*/" ~ ANY))* ~ "*/" }
+
+// A raw string closes on a quote followed by EXACTLY as many # as opened it.
+// pest has no back-reference, so the bound is written as one rule per hash
+// count: the terminator for N hashes is the distinct literal QUOTE + '#'*N,
+// and the body is anything that is not that terminator. A single generic
+// (!("\"" ~ hashes) ~ ANY)* rule ended at the FIRST quote, so
+// r#"a " } b"# lexed as a string, a brace, and text - the brace then closed a
+// body and hid the code after it.
+//
+// Counts 0..=8 are spelled out. rustc allows up to 255, and a count above the
+// highest rule does NOT stay inside the string: the lexer would fall back to
+// `r` + puncts + a plain string, the following brace would become structure,
+// and everything after it (a second render, a re-inlined step, a whole second
+// entry point) would vanish from the gate's view. So 9 or more hashes is an
+// explicit REFUSAL - the same rule as `fn_items`: refuse, never skip.
+//
+// The in-range alternatives carry distinct literal prefixes (r", r#", r##" ...),
+// so their relative order is NOT load-bearing - reversing the list stays green
+// (measured). Only the two too-many-hashes rules are order-sensitive, as above.
+raw_string_too_many_hashes = { "r" ~ "#"{9,} }
+byte_raw_string_too_many_hashes = { "br" ~ "#"{9,} }
+raw_string = { raw_string_8 | raw_string_7 | raw_string_6 | raw_string_5 | raw_string_4 | raw_string_3 | raw_string_2 | raw_string_1 | raw_string_0 }
+byte_raw_string = { byte_raw_string_8 | byte_raw_string_7 | byte_raw_string_6 | byte_raw_string_5 | byte_raw_string_4 | byte_raw_string_3 | byte_raw_string_2 | byte_raw_string_1 | byte_raw_string_0 }
+raw_string_0 = { "r\"" ~ raw_body_0 ~ "\"" }
+byte_raw_string_0 = { "br\"" ~ raw_body_0 ~ "\"" }
+raw_body_0 = { (!("\"") ~ ANY)* }
+raw_string_1 = { "r#\"" ~ raw_body_1 ~ "\"#" }
+byte_raw_string_1 = { "br#\"" ~ raw_body_1 ~ "\"#" }
+raw_body_1 = { (!("\"#") ~ ANY)* }
+raw_string_2 = { "r##\"" ~ raw_body_2 ~ "\"##" }
+byte_raw_string_2 = { "br##\"" ~ raw_body_2 ~ "\"##" }
+raw_body_2 = { (!("\"##") ~ ANY)* }
+raw_string_3 = { "r###\"" ~ raw_body_3 ~ "\"###" }
+byte_raw_string_3 = { "br###\"" ~ raw_body_3 ~ "\"###" }
+raw_body_3 = { (!("\"###") ~ ANY)* }
+raw_string_4 = { "r####\"" ~ raw_body_4 ~ "\"####" }
+byte_raw_string_4 = { "br####\"" ~ raw_body_4 ~ "\"####" }
+raw_body_4 = { (!("\"####") ~ ANY)* }
+raw_string_5 = { "r#####\"" ~ raw_body_5 ~ "\"#####" }
+byte_raw_string_5 = { "br#####\"" ~ raw_body_5 ~ "\"#####" }
+raw_body_5 = { (!("\"#####") ~ ANY)* }
+raw_string_6 = { "r######\"" ~ raw_body_6 ~ "\"######" }
+byte_raw_string_6 = { "br######\"" ~ raw_body_6 ~ "\"######" }
+raw_body_6 = { (!("\"######") ~ ANY)* }
+raw_string_7 = { "r#######\"" ~ raw_body_7 ~ "\"#######" }
+byte_raw_string_7 = { "br#######\"" ~ raw_body_7 ~ "\"#######" }
+raw_body_7 = { (!("\"#######") ~ ANY)* }
+raw_string_8 = { "r########\"" ~ raw_body_8 ~ "\"########" }
+byte_raw_string_8 = { "br########\"" ~ raw_body_8 ~ "\"########" }
+raw_body_8 = { (!("\"########") ~ ANY)* }
+
+byte_string = { "b\"" ~ (("\\" ~ ANY) | (!"\"" ~ ANY))* ~ "\"" }
+string_lit = { "\"" ~ (("\\" ~ ANY) | (!"\"" ~ ANY))* ~ "\"" }
+
+char_lit = { "'" ~ (unicode_escape | ("\\" ~ ANY) | (!"'" ~ ANY)) ~ "'" }
+unicode_escape = { "\\u{" ~ ASCII_HEX_DIGIT+ ~ "}" }
+
+raw_ident = { "r#" ~ ident }
+ident = @{ ("_" | ASCII_ALPHA) ~ ("_" | ASCII_ALPHANUMERIC)* }
+
+whitespace = { (" " | "\t" | "\r" | "\n")+ }
+punct = @{ ANY }
+
+// -- structural rules --------------------------------------------------------
+//
+// These run on the SAME grammar, so no second tokenizer exists. ws is the
+// skipped trivia; the group rules are the balancing, written in PEG rather than
+// in a Rust depth counter - that counter is where arrow, shift and ge each bit.
+
+ws = _{ (whitespace | line_comment | block_comment)* }
+
+// arrow is recognised ONLY here, as a unit, so its > can never close a generic
+// list. There is deliberately NO shift / ge rule: a greedy GtGt inside a
+// generic list swallowed the list's own closing bracket (pest's * is
+// possessive, so the failure was silent), and a shift or a comparison can only
+// appear inside a const-generic BODY - which brace_group consumes opaquely.
+arrow = { "->" }
+
+// A literal or a comment is consumed as ONE unit inside every group, so a brace
+// (or an angle) spelled inside one can never close the group. This is the same
+// class of bug as the hand-written lexer's: without it, a `}` in a comment ended
+// a function body early and hid the code after it.
+literal = _{ byte_raw_string | raw_string | byte_string | string_lit | char_lit }
+trivia_unit = _{ block_comment | line_comment }
+
+angle_group = { "<" ~ (angle_group | paren_group | bracket_group | brace_group | literal | trivia_unit | arrow | (!(">" | "->") ~ ANY))* ~ ">" }
+paren_group = { "(" ~ (paren_group | bracket_group | brace_group | literal | trivia_unit | (!")" ~ ANY))* ~ ")" }
+bracket_group = { "[" ~ (bracket_group | brace_group | literal | trivia_unit | (!"]" ~ ANY))* ~ "]" }
+brace_group = { "{" ~ (brace_group | literal | trivia_unit | (!"}" ~ ANY))* ~ "}" }
+
+fn_head = { "fn" ~ !ident_char ~ ws ~ ident }
+
+// A signature is: head, optional generic list, parameter list, then everything
+// up to the FIRST top-level body-open or semicolon. The tail is a flat token
+// run - a return type, a where clause, or nothing - because this layer must
+// not model Rust's grammar; it only has to find where the body starts.
+fn_signature = { fn_head ~ ws ~ (angle_group ~ ws)? ~ (paren_group ~ ws) ~ sig_tail }
+sig_tail = { (!("{" | ";") ~ (angle_group | paren_group | bracket_group | literal | trivia_unit | arrow | ANY))* ~ (brace_group | ";") }
+
+ident_char = _{ "_" | ASCII_ALPHANUMERIC }

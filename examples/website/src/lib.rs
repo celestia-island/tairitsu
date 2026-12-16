@@ -1,6 +1,7 @@
 //! Tairitsu Website - Documentation and Demo
 
 mod app;
+pub mod bootstrap;
 mod components;
 mod i18n;
 mod markdown;
@@ -10,35 +11,22 @@ mod theme;
 use anyhow::Result;
 
 pub use app::App;
-#[cfg(target_family = "wasm")]
-#[cfg(target_family = "wasm")]
-use tairitsu_web::wit_platform::WitElement;
-#[cfg(target_family = "wasm")]
-use tairitsu_web::WitPlatform;
 use tracing::{error, info};
 
 pub fn run_app() -> Result<()> {
     info!("Tairitsu Website starting...");
 
-    #[cfg(target_family = "wasm")]
-    {
-        let platform = WitPlatform::new()?;
-        let vnode = App.render();
-        // mount returns the rendered vnode root element; diff patches are
-        // relative to this element, so init_runtime/apply_patches must use
-        // the same root (using the mount parent resolves top-level patch
-        // indexes one level too high and silently drops updates).
-        let root_element = platform.mount_vnode_to_app(vnode.clone())?;
-        tairitsu_web::init_runtime(root_element);
-
-        let component_id = tairitsu_vdom::use_component(|| App.render());
-        tairitsu_vdom::runtime::store_initial_vnode(component_id, vnode);
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let _vnode = App.render();
-    }
+    // The bootstrap order lives in one place (bootstrap::boot_app) so the
+    // native lane, the wasm lane and the guides cannot drift apart:
+    // register the component, render the first frame inside it, wire the
+    // runtime, then store the baseline.
+    let mut host = bootstrap::platform_host()?;
+    let booted = bootstrap::boot_app(&mut host, || App.render())?;
+    info!(
+        "component {} bootstrapped ({} mounted root child node(s))",
+        booted.component_id,
+        booted.vnode.mounted_child_count()
+    );
 
     info!("Tairitsu Website loaded and rendered!");
     Ok(())
