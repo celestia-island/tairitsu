@@ -952,7 +952,7 @@ pub mod wasm_impl {
         CanvasContext, CanvasOps, ClipboardOps, ContentEditableOps, DomOps, DomRect, EventData,
         EventWitHandle, FileOps, FocusEvent, GenericEvent, GeoOps, IdbOps, KeyboardEvent,
         LayoutOps, MediaOps, MediaQueryOps, MouseEvent, ObserverOps, QueryOps, ScrollOps, TimerOps,
-        VNode,
+        VNode, WebGLContext, WebGLContextKind, WebGLObject, WebGLOps,
     };
 
     use super::event_callbacks::{
@@ -2663,6 +2663,237 @@ pub mod wasm_impl {
         }
     }
 
+    /// The WebGL subset, straight through to the handwritten `webgl` interface.
+    ///
+    /// One method per WIT op, no conversion beyond the widths: the f32 / i32
+    /// values are already GL's, and the context kind crosses as the u8 the WIT
+    /// declares (`WebGLContextKind::WIT_WEBGL` / `WIT_WEBGL2`).
+    impl WebGLOps for WitPlatform {
+        fn webgl_get_context(
+            &self,
+            element: &Self::Element,
+            kind: WebGLContextKind,
+        ) -> Option<WebGLContext> {
+            bindings::tairitsu_browser::full::webgl::get_context(element.as_raw(), kind.as_u8())
+        }
+
+        fn webgl_clear_color(
+            &self,
+            ctx: WebGLContext,
+            red: f32,
+            green: f32,
+            blue: f32,
+            alpha: f32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::clear_color(ctx, red, green, blue, alpha);
+        }
+
+        fn webgl_clear(&self, ctx: WebGLContext, mask: u32) {
+            bindings::tairitsu_browser::full::webgl::clear(ctx, mask);
+        }
+
+        fn webgl_viewport(&self, ctx: WebGLContext, x: i32, y: i32, width: i32, height: i32) {
+            bindings::tairitsu_browser::full::webgl::viewport(ctx, x, y, width, height);
+        }
+
+        fn webgl_get_error(&self, ctx: WebGLContext) -> u32 {
+            bindings::tairitsu_browser::full::webgl::get_error(ctx)
+        }
+
+        fn webgl_is_context_lost(&self, ctx: WebGLContext) -> bool {
+            bindings::tairitsu_browser::full::webgl::is_context_lost(ctx)
+        }
+
+        fn webgl_create_shader(&self, ctx: WebGLContext, kind: u32) -> WebGLObject {
+            bindings::tairitsu_browser::full::webgl::create_shader(ctx, kind)
+        }
+
+        fn webgl_shader_source(&self, ctx: WebGLContext, shader: WebGLObject, source: &str) {
+            bindings::tairitsu_browser::full::webgl::shader_source(ctx, shader, source);
+        }
+
+        fn webgl_compile_shader(&self, ctx: WebGLContext, shader: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::compile_shader(ctx, shader);
+        }
+
+        fn webgl_get_shader_parameter(
+            &self,
+            ctx: WebGLContext,
+            shader: WebGLObject,
+            pname: u32,
+        ) -> Option<bool> {
+            bindings::tairitsu_browser::full::webgl::get_shader_parameter(ctx, shader, pname)
+        }
+
+        fn webgl_get_shader_info_log(
+            &self,
+            ctx: WebGLContext,
+            shader: WebGLObject,
+        ) -> Option<String> {
+            bindings::tairitsu_browser::full::webgl::get_shader_info_log(ctx, shader)
+        }
+
+        fn webgl_delete_shader(&self, ctx: WebGLContext, shader: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::delete_shader(ctx, shader);
+        }
+
+        fn webgl_create_program(&self, ctx: WebGLContext) -> WebGLObject {
+            bindings::tairitsu_browser::full::webgl::create_program(ctx)
+        }
+
+        fn webgl_attach_shader(
+            &self,
+            ctx: WebGLContext,
+            program: WebGLObject,
+            shader: WebGLObject,
+        ) {
+            bindings::tairitsu_browser::full::webgl::attach_shader(ctx, program, shader);
+        }
+
+        fn webgl_link_program(&self, ctx: WebGLContext, program: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::link_program(ctx, program);
+        }
+
+        fn webgl_get_program_parameter(
+            &self,
+            ctx: WebGLContext,
+            program: WebGLObject,
+            pname: u32,
+        ) -> Option<bool> {
+            bindings::tairitsu_browser::full::webgl::get_program_parameter(ctx, program, pname)
+        }
+
+        fn webgl_get_program_info_log(
+            &self,
+            ctx: WebGLContext,
+            program: WebGLObject,
+        ) -> Option<String> {
+            bindings::tairitsu_browser::full::webgl::get_program_info_log(ctx, program)
+        }
+
+        fn webgl_use_program(&self, ctx: WebGLContext, program: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::use_program(ctx, program);
+        }
+
+        fn webgl_delete_program(&self, ctx: WebGLContext, program: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::delete_program(ctx, program);
+        }
+
+        fn webgl_get_attrib_location(
+            &self,
+            ctx: WebGLContext,
+            program: WebGLObject,
+            name: &str,
+        ) -> i32 {
+            bindings::tairitsu_browser::full::webgl::get_attrib_location(ctx, program, name)
+        }
+
+        fn webgl_get_uniform_location(
+            &self,
+            ctx: WebGLContext,
+            program: WebGLObject,
+            name: &str,
+        ) -> Option<WebGLObject> {
+            bindings::tairitsu_browser::full::webgl::get_uniform_location(ctx, program, name)
+        }
+
+        fn webgl_create_buffer(&self, ctx: WebGLContext) -> WebGLObject {
+            bindings::tairitsu_browser::full::webgl::create_buffer(ctx)
+        }
+
+        fn webgl_bind_buffer(&self, ctx: WebGLContext, target: u32, buffer: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::bind_buffer(ctx, target, buffer);
+        }
+
+        fn webgl_buffer_data_f32(&self, ctx: WebGLContext, target: u32, data: &[f32], usage: u32) {
+            bindings::tairitsu_browser::full::webgl::buffer_data_f32(ctx, target, data, usage);
+        }
+
+        fn webgl_buffer_data_u16(&self, ctx: WebGLContext, target: u32, data: &[u16], usage: u32) {
+            bindings::tairitsu_browser::full::webgl::buffer_data_u16(ctx, target, data, usage);
+        }
+
+        fn webgl_enable_vertex_attrib_array(&self, ctx: WebGLContext, index: u32) {
+            bindings::tairitsu_browser::full::webgl::enable_vertex_attrib_array(ctx, index);
+        }
+
+        fn webgl_vertex_attrib_pointer(
+            &self,
+            ctx: WebGLContext,
+            index: u32,
+            size: u32,
+            normalized: bool,
+            stride: u32,
+            offset: u32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::vertex_attrib_pointer(
+                ctx, index, size, normalized, stride, offset,
+            );
+        }
+
+        fn webgl_uniform_1f(&self, ctx: WebGLContext, location: WebGLObject, x: f32) {
+            bindings::tairitsu_browser::full::webgl::uniform_1f(ctx, location, x);
+        }
+
+        fn webgl_uniform_2f(&self, ctx: WebGLContext, location: WebGLObject, x: f32, y: f32) {
+            bindings::tairitsu_browser::full::webgl::uniform_2f(ctx, location, x, y);
+        }
+
+        fn webgl_uniform_3f(
+            &self,
+            ctx: WebGLContext,
+            location: WebGLObject,
+            x: f32,
+            y: f32,
+            z: f32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::uniform_3f(ctx, location, x, y, z);
+        }
+
+        fn webgl_uniform_4f(
+            &self,
+            ctx: WebGLContext,
+            location: WebGLObject,
+            x: f32,
+            y: f32,
+            z: f32,
+            w: f32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::uniform_4f(ctx, location, x, y, z, w);
+        }
+
+        fn webgl_uniform_1i(&self, ctx: WebGLContext, location: WebGLObject, x: i32) {
+            bindings::tairitsu_browser::full::webgl::uniform_1i(ctx, location, x);
+        }
+
+        fn webgl_draw_arrays(&self, ctx: WebGLContext, mode: u32, first: i32, count: i32) {
+            bindings::tairitsu_browser::full::webgl::draw_arrays(ctx, mode, first, count);
+        }
+
+        fn webgl_draw_elements(
+            &self,
+            ctx: WebGLContext,
+            mode: u32,
+            count: i32,
+            index_type: u32,
+            offset: i32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::draw_elements(
+                ctx, mode, count, index_type, offset,
+            );
+        }
+
+        fn webgl_read_pixels_rgba_u8(
+            &self,
+            ctx: WebGLContext,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+        ) -> Vec<u8> {
+            bindings::tairitsu_browser::full::webgl::read_pixels_rgba_u8(ctx, x, y, width, height)
+        }
+    }
     impl MediaOps for WitPlatform {
         fn video_play(&self, element: &Self::Element) {
             let _ = bindings::tairitsu_browser::full::html_media_element::play(element.as_raw());

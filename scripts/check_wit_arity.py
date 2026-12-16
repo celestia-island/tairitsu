@@ -91,8 +91,8 @@ WHAT THIS GATE DOES NOT DO
 Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
     python3 scripts/check_wit_arity.py --selftest  # the WIT parameter counter, on shapes
-    python3 scripts/check_wit_arity.py --list            # every DECLARED op (609 today)
-    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 329)
+    python3 scripts/check_wit_arity.py --list            # every DECLARED op (644 today)
+    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 364)
     python3 scripts/check_wit_arity.py --audit           # every file read, and its phase
 """
 
@@ -136,7 +136,7 @@ NODE_TIMEOUT_SECONDS = 180
 #
 # HOW TO UPDATE (a deliberate edit, never a blind bump):
 #   1. EXPECTED_ARITY_COMPARED = `python3 scripts/check_wit_arity.py --list-compared | wc -l`
-#      (329 today). NOT `--list`: that prints every declared op including the ~280 nobody
+#      (364 today). NOT `--list`: that prints every declared op including the ~280 nobody
 #      implements, and its count is not the number this pin holds.
 #      EXPECTED_ARITY_ALLOWED  = `grep -cv '^#' packages/browser-glue/wit-arity-allow.tsv`.
 #      The failing finding prints both numbers too, so a mismatch is self-describing;
@@ -157,7 +157,15 @@ NODE_TIMEOUT_SECONDS = 180
 # known gap is pinned by `test/canvas-adapters.test.ts` instead. 8 + 3 + 8 = 19, and
 # every digit of the difference is accounted for here. EXPECTED_ARITY_ALLOWED stays 3:
 # no allowance was added.
-EXPECTED_ARITY_COMPARED = 329
+# 329 -> 364 when the handwritten WebGL subset was wired (issue #216, the GLfloat->u64
+# defect): `webgl` declares 35 ops and exports 35, every one a call-through to the
+# context or a mint into the webgl handle table; no stubs, so nothing moved to
+# `wit-op-allow.tsv`. 35 = 1 (get-context) + 5 (framebuffer) + 15 (shaders/programs)
+# + 6 (buffers/attributes) + 7 (uniforms/drawing) + 1 (read-pixels). The eight
+# generated `web-gl-*` interfaces stay unwired (they are the u64-shaped ones this
+# interface replaces), so `--list` grew by exactly 35 as well: 609 -> 644.
+# EXPECTED_ARITY_ALLOWED stays 3: no allowance was added.
+EXPECTED_ARITY_COMPARED = 364
 EXPECTED_ARITY_ALLOWED = 3
 
 # A reason shorter than this is a placeholder, and a placeholder is how an allowance list

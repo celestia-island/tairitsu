@@ -1,0 +1,467 @@
+/**
+ * The WebGL host path: the handwritten `webgl` interface and the one handle
+ * table its contexts and GL objects share.
+ *
+ * Why this file exists: the generated `web-gl-*` interfaces map `GLfloat` to
+ * `u64` (issue #216, A1 probe report D6) and are wired nowhere, so a component
+ * could never draw through WebGL — `html-canvas-element.get-context` answers
+ * `none` for every kind but `2d` on purpose. The handwritten interface keeps
+ * the floats (`f32`), and this file pins that its adapter REALLY drives a GL
+ * context with fractions intact and that nothing else can be mistaken for one
+ * of its handles.
+ * MUT: webgl-registry-unregistered
+ *
+ * Two halves, because either alone is satisfiable by a wrong tree:
+ *   1. coverage — every op the composed WIT declares on `webgl` is exported by
+ *      the runtime table with the WIT's parameter count, in both directions;
+ *   2. behaviour — `get-context` mints a handle in the webgl segment (same
+ *      number for the same canvas + kind), every op forwards its arguments
+ *      VERBATIM to the context (floats included), and the element / canvas-2D
+ *      readers refuse webgl numbers while webgl refuses theirs.
+ *
+ * Run with: node --experimental-strip-types --test test/webgl.test.ts
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { register } from "node:module";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+register("./ts-resolve-hook.ts", import.meta.url);
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PKG = join(HERE, "..");
+const REPO = join(PKG, "..", "..");
+const WIT_FILE = join(REPO, "packages", "browser-worlds", "wit", "composed", "_handwritten.wit");
+
+// Exactly what the page runs, in the order `runtime/index.ts` imports them.
+await import(join(PKG, "src", "runtime", "handles.ts"));
+await import(join(PKG, "src", "runtime", "helpers.ts"));
+const { INTERFACES } = await import(join(PKG, "src", "runtime", "registry.ts"));
+const { CANVAS_CONTEXT_HANDLE_BIT, createInstance, disposeInstance, withInstance: runWith } = await import(
+  join(PKG, "src", "runtime", "instance.ts"),
+);
+const { HANDLE_SEGMENTS, handleSegment } = await import(join(PKG, "src", "runtime", "handleSegments.ts"));
+const { storeCanvasContext } = await import(join(PKG, "src", "runtime", "canvasShared.ts"));
+const { WEBGL_NO_OBJECT } = await import(join(PKG, "src", "runtime", "webglShared.ts"));
+
+/** The `webgl` interface block of the composed WIT, as text. */
+function webglBlock() {
+  const text = readFileSync(WIT_FILE, "utf8");
+  const start = text.indexOf("interface webgl {");
+  assert.notEqual(start, -1, "interface webgl is not in the composed handwritten WIT");
+  return text.slice(start, text.indexOf("\n}", start));
+}
+
+/** `[name, paramCount]` for every func the `webgl` interface declares (top-level commas only). */
+function declaredFunctions() {
+  const out: [string, number][] = [];
+  for (const match of webglBlock().matchAll(/^\s+([a-z][a-z0-9-]*): func\((.*?)\)(?:\s*->\s*[^;]+)?;/gm)) {
+    const params = match[2].trim();
+    let depth = 0;
+    let count = params === "" ? 0 : 1;
+    for (const ch of params) {
+      if (ch === "<" || ch === "(") depth += 1;
+      else if (ch === ">" || ch === ")") depth -= 1;
+      else if (ch === "," && depth === 0) count += 1;
+    }
+    out.push([match[1], count]);
+  }
+  return out;
+}
+
+// `uniform-1f` <-> `uniform1f`, `buffer-data-f32` <-> `bufferDataF32`: a digit after a
+// letter is a word boundary in the kebab name too.
+const camel = (name: string) => name.replace(/-([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
+
+function exportsOf() {
+  const exported = INTERFACES["@tairitsu-glue/webgl"];
+  assert.ok(exported, 'the registry must wire "@tairitsu-glue/webgl" — a WebGL-drawing component cannot instantiate without it');
+  return exported;
+}
+
+/** The GL values the adapter is allowed to supply itself (the WIT fixes them on the op). */
+const GL = { RGBA: 0x1908, UNSIGNED_BYTE: 0x1401, FLOAT: 0x1406 };
+
+interface FakeOptions {
+  /** A context string the canvas refuses (answers null). */
+  refuseKind?: string;
+  /** The context answers null from every minting op, as a lost context does. */
+  nullMint?: boolean;
+  lost?: boolean;
+}
+
+/**
+ * A fake canvas whose `getContext` answers a recording GL context. Every call is
+ * appended to `calls` as `[name, ...args]`; typed arrays are recorded by
+ * constructor and values, so a test can assert that a Float32Array — not a
+ * plain array — reached the DOM with its values intact.
+ */
+function fakeWebGLCanvas(opts: FakeOptions = {}) {
+  const calls: any[][] = [];
+  const objects = {
+    shader: { tag: "shader" },
+    program: { tag: "program" },
+    buffer: { tag: "buffer" },
+    location: { tag: "location" },
+  };
+  let pendingError = 0;
+  const record = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
+  const gl: Record<string, unknown> = {
+    clearColor: record("clearColor"),
+    clear: record("clear"),
+    viewport: record("viewport"),
+    getError() {
+      const code = pendingError;
+      pendingError = 0;
+      return code;
+    },
+    isContextLost() {
+      return !!opts.lost;
+    },
+    createShader(kind: number) {
+      calls.push(["createShader", kind]);
+      // A real context mints a NEW object per call; the fake does too, so two
+      // shaders are two handles (the identity rule is not what this exercises).
+      return opts.nullMint ? null : { tag: "shader", kind };
+    },
+    shaderSource: record("shaderSource"),
+    compileShader: record("compileShader"),
+    getShaderParameter(...a: unknown[]) { calls.push(["getShaderParameter", ...a]); return true; },
+    getShaderInfoLog(...a: unknown[]) { calls.push(["getShaderInfoLog", ...a]); return null; },
+    deleteShader: record("deleteShader"),
+    createProgram() {
+      calls.push(["createProgram"]);
+      return opts.nullMint ? null : objects.program;
+    },
+    attachShader: record("attachShader"),
+    linkProgram: record("linkProgram"),
+    getProgramParameter(...a: unknown[]) { calls.push(["getProgramParameter", ...a]); return false; },
+    getProgramInfoLog(...a: unknown[]) { calls.push(["getProgramInfoLog", ...a]); return "link failed: no varyings"; },
+    useProgram: record("useProgram"),
+    deleteProgram: record("deleteProgram"),
+    getAttribLocation(...a: unknown[]) { calls.push(["getAttribLocation", ...a]); return 1; },
+    getUniformLocation(_program: unknown, name: string) {
+      calls.push(["getUniformLocation", name]);
+      return name === "missing" ? null : objects.location;
+    },
+    createBuffer() {
+      calls.push(["createBuffer"]);
+      return opts.nullMint ? null : objects.buffer;
+    },
+    bindBuffer: record("bindBuffer"),
+    bufferData(target: number, data: ArrayLike<number>, usage: number) {
+      calls.push(["bufferData", target, data.constructor.name, Array.from(data), usage]);
+    },
+    enableVertexAttribArray: record("enableVertexAttribArray"),
+    vertexAttribPointer: record("vertexAttribPointer"),
+    uniform1f: record("uniform1f"),
+    uniform2f: record("uniform2f"),
+    uniform3f: record("uniform3f"),
+    uniform4f: record("uniform4f"),
+    uniform1i: record("uniform1i"),
+    drawArrays: record("drawArrays"),
+    drawElements: record("drawElements"),
+    readPixels(x: number, y: number, w: number, h: number, format: number, type: number, pixels: Uint8Array) {
+      calls.push(["readPixels", x, y, w, h, format, type]);
+      for (let i = 0; i < w * h * 4; i += 1) pixels[i] = (i * 7) & 0xff;
+    },
+  };
+  const setPendingError = (code: number) => {
+    pendingError = code;
+  };
+  const element = {
+    nodeType: 1,
+    width: 64,
+    height: 64,
+    getContext(id: string) {
+      calls.push(["getContext", id]);
+      if (id === opts.refuseKind) return null;
+      return id === "2d" ? {} : gl;
+    },
+  };
+  return { element, gl, objects, calls, setPendingError };
+}
+
+/** A fresh instance per test, made CURRENT while the test runs: every table starts
+ *  empty and every counter at its seed, and the accessors read that instance. */
+function withInstance(run: () => void) {
+  const instance = createInstance();
+  try {
+    runWith(instance, run);
+  } finally {
+    disposeInstance(instance);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Coverage: declared === implemented, with the WIT's parameter count.
+// ---------------------------------------------------------------------------
+test("webgl: the adapter covers the whole WIT interface, with the WIT's arity", () => {
+  const declared = declaredFunctions();
+  assert.equal(declared.length, 35, "the interface declares 35 ops; got " + declared.length);
+  const exported = exportsOf() as Record<string, unknown>;
+  const wired = Object.keys(exported).sort();
+  assert.deepEqual(wired, declared.map(([n]) => camel(n)).sort(), "declared and exported op sets differ");
+  for (const [name, params] of declared) {
+    const fn = exported[camel(name)] as (...a: unknown[]) => unknown;
+    assert.equal(typeof fn, "function", name + " is not a function");
+    assert.equal(
+      fn.length,
+      params,
+      `${name}: the adapter takes ${fn.length} parameters, the WIT declares ${params}` +
+        " — jco passes every declared argument positionally, so a count that differs binds the guest's values to the wrong names",
+    );
+  }
+});
+
+test("webgl: the registry key is the bare WIT kebab name", () => {
+  assert.ok(Object.keys(INTERFACES).includes("@tairitsu-glue/webgl"));
+});
+
+test("webgl: the floats stay floats in the WIT (the D6 defect this interface replaces)", () => {
+  // The generated `web-gl-rendering-context-base.clear-color` is `(u64, u64, u64, u64)`;
+  // the handwritten one must never regress to that shape.
+  const block = webglBlock();
+  assert.match(block, /clear-color: func\(self: context-handle, red: f32, green: f32, blue: f32, alpha: f32\)/);
+  assert.match(block, /buffer-data-f32: func\(self: context-handle, target: u32, data: list<f32>, usage: u32\)/);
+  assert.doesNotMatch(block, /uniform-4f: func\([^)]*u64/);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Behaviour: the door, the table, the segment.
+// ---------------------------------------------------------------------------
+test("get-context asks the canvas for the named kind and mints a handle in the webgl segment", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, gl, calls } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    assert.equal(typeof ctx, "bigint");
+    assert.deepEqual(calls, [["getContext", "webgl2"]], "kind 1 is the webgl2 context string");
+    assert.equal(globalThis.__webglObjectHandles.get(ctx), gl);
+    assert.equal(handleSegment(ctx), HANDLE_SEGMENTS.webgl, "the context lives in the webgl segment");
+    assert.equal(handleSegment(ctx), 15n, "webgl is the last bit-31-clean slice");
+    assert.equal(ctx & CANVAS_CONTEXT_HANDLE_BIT, 0n, "a webgl number is never read as a canvas 2D context");
+
+    const other = fakeWebGLCanvas();
+    const otherCanvas = globalThis.__storeElement(other.element);
+    const webgl1 = glue.getContext(otherCanvas, 0);
+    assert.deepEqual(other.calls, [["getContext", "webgl"]], "kind 0 is the webgl context string");
+    assert.notEqual(webgl1, ctx, "two canvases, two contexts, two numbers");
+  });
+});
+
+test("get-context answers the SAME handle for the same canvas and kind", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, calls } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const first = glue.getContext(canvas, 1);
+    const again = glue.getContext(canvas, 1);
+    assert.equal(first, again, "a canvas holds one context per kind; the guest caches by the raw number");
+    assert.equal(globalThis.__webglObjectHandles.size, 1);
+    assert.equal(calls.length, 2);
+  });
+});
+
+test("get-context answers none for an unknown kind before the DOM is touched, and for a refused context", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, calls } = fakeWebGLCanvas({ refuseKind: "webgl" });
+    const canvas = globalThis.__storeElement(element);
+    assert.equal(glue.getContext(canvas, 2), undefined, "kind 2 is not a context string");
+    assert.equal(glue.getContext(canvas, -1), undefined);
+    assert.deepEqual(calls, [], "an unknown kind must not reach the element");
+    assert.equal(glue.getContext(canvas, 0), undefined, "the DOM answered null for webgl");
+    assert.deepEqual(calls, [["getContext", "webgl"]]);
+    assert.equal(globalThis.__webglObjectHandles.size, 0, "a refused context mints nothing");
+  });
+});
+
+test("get-context answers none for an element that is not a canvas", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const div = globalThis.__storeElement({ nodeType: 1, tagName: "DIV" });
+    assert.equal(glue.getContext(div, 1), undefined);
+  });
+});
+
+test("a webgl number is refused by the element and canvas-2D readers, and theirs by webgl", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    // The element reader refuses a webgl number (its own sentence, not a table miss).
+    assert.throws(() => globalThis.__lookupElement(ctx), /wrong segment/);
+    // The webgl reader refuses an element number, a canvas-2D context number ...
+    assert.throws(() => glue.clear(canvas, 0x4000), /wrong segment/, "an element handle must not drive a GL context");
+    const twoD = storeCanvasContext({ fillStyle: "", strokeStyle: "" });
+    assert.throws(() => glue.clear(twoD, 0x4000), /wrong segment/, "a 2D context handle must not drive a GL context");
+    // ... and a webgl-segment number nobody minted is a table miss.
+    const unminted = (ctx & ~((1n << 27n) - 1n)) + 1000000n;
+    assert.equal(handleSegment(unminted), HANDLE_SEGMENTS.webgl);
+    assert.throws(() => glue.clear(unminted, 0x4000), /not found/);
+  });
+});
+
+test("a shader, program, buffer and location all land in the same table, and self must be a context", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, objects } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    const shader = glue.createShader(ctx, 0x8b31);
+    const program = glue.createProgram(ctx);
+    const buffer = glue.createBuffer(ctx);
+    const location = glue.getUniformLocation(ctx, program, "u_color");
+    const pairs: [bigint, unknown][] = [[program, objects.program], [buffer, objects.buffer], [location, objects.location]];
+    for (const [handle, object] of pairs) {
+      assert.equal(handleSegment(handle), HANDLE_SEGMENTS.webgl);
+      assert.equal(globalThis.__webglObjectHandles.get(handle), object);
+    }
+    assert.equal((globalThis.__webglObjectHandles.get(shader) as { tag: string }).tag, "shader");
+    assert.equal(new Set([shader, ...pairs.map(([h]) => h)]).size, 4, "four objects, four numbers");
+    assert.equal(glue.getUniformLocation(ctx, program, "missing"), undefined, "a missing uniform location is none");
+    assert.throws(() => glue.clear(shader, 1), /is not a context/, "a shader handle must not be accepted as self");
+  });
+});
+
+test("a null mint (lost context) answers WEBGL_NO_OBJECT, which the next op refuses by segment", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element } = fakeWebGLCanvas({ nullMint: true, lost: true });
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    assert.equal(glue.isContextLost(ctx), true);
+    assert.equal(glue.createShader(ctx, 0x8b31), WEBGL_NO_OBJECT);
+    assert.equal(WEBGL_NO_OBJECT, 0n);
+    assert.throws(() => glue.compileShader(ctx, WEBGL_NO_OBJECT), /wrong segment/, "the none must be loud at its next use");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 3. Behaviour: every op forwards its arguments verbatim, floats included.
+// ---------------------------------------------------------------------------
+test("every op reaches the context with exactly the arguments the guest passed", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, objects, calls, setPendingError } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    const one = (name: string) => {
+      const hits = calls.filter(([n]) => n === name);
+      assert.equal(hits.length, 1, `${name} must be forwarded exactly once; got ${JSON.stringify(hits)}`);
+      return hits[0];
+    };
+
+    // framebuffer — the fractions are the point (D6).
+    glue.clearColor(ctx, 0.2, 0.4, 0.6, 1.0);
+    assert.deepEqual(one("clearColor"), ["clearColor", 0.2, 0.4, 0.6, 1]);
+    glue.clear(ctx, 0x4000 | 0x100);
+    assert.deepEqual(one("clear"), ["clear", 0x4100]);
+    glue.viewport(ctx, 0, 0, 64, 64);
+    assert.deepEqual(one("viewport"), ["viewport", 0, 0, 64, 64]);
+    assert.equal(glue.getError(ctx), 0);
+    setPendingError(0x0502);
+    assert.equal(glue.getError(ctx), 0x0502);
+    assert.equal(glue.getError(ctx), 0, "reading the error clears it, as in the DOM");
+    assert.equal(glue.isContextLost(ctx), false);
+
+    // shaders and programs
+    const vs = glue.createShader(ctx, 0x8b31);
+    const fs = glue.createShader(ctx, 0x8b30);
+    assert.notEqual(vs, fs, "two createShader calls mint two handles");
+    // Structural expectations: the fake mints a fresh { tag, kind } per call, and a
+    // reference-equality pin for the table lives in the same-table test above.
+    const vsObject = { tag: "shader", kind: 0x8b31 };
+    const fsObject = { tag: "shader", kind: 0x8b30 };
+    glue.shaderSource(ctx, vs, "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }");
+    glue.compileShader(ctx, vs);
+    assert.equal(glue.getShaderParameter(ctx, vs, 0x8b81), true);
+    assert.equal(glue.getShaderInfoLog(ctx, vs), undefined, "no log is none, not an empty string");
+    glue.shaderSource(ctx, fs, "precision mediump float; void main(){ gl_FragColor = vec4(1.0, 0.5, 0.25, 1.0); }");
+    glue.compileShader(ctx, fs);
+    const program = glue.createProgram(ctx);
+    glue.attachShader(ctx, program, vs);
+    glue.attachShader(ctx, program, fs);
+    glue.linkProgram(ctx, program);
+    assert.equal(glue.getProgramParameter(ctx, program, 0x8b82), false);
+    assert.equal(glue.getProgramInfoLog(ctx, program), "link failed: no varyings");
+    glue.useProgram(ctx, program);
+    assert.equal(glue.getAttribLocation(ctx, program, "p"), 1);
+    const uColor = glue.getUniformLocation(ctx, program, "u_color");
+    assert.deepEqual(one("getAttribLocation"), ["getAttribLocation", { tag: "program" }, "p"]);
+    assert.equal(one("getUniformLocation")[1], "u_color");
+    assert.deepEqual(calls.filter(([n]) => n === "attachShader"), [
+      ["attachShader", { tag: "program" }, vsObject],
+      ["attachShader", { tag: "program" }, fsObject],
+    ]);
+
+    // buffers and attributes
+    const buffer = glue.createBuffer(ctx);
+    glue.bindBuffer(ctx, 0x8892, buffer);
+    assert.deepEqual(one("bindBuffer"), ["bindBuffer", 0x8892, { tag: "buffer" }]);
+    glue.bufferDataF32(ctx, 0x8892, [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5], 0x88e4);
+    glue.bufferDataF32(ctx, 0x8892, new Float32Array([0.25, 0.75]), 0x88e8);
+    glue.bufferDataU16(ctx, 0x8893, [0, 1, 2], 0x88e4);
+    assert.deepEqual(calls.filter(([n]) => n === "bufferData"), [
+      ["bufferData", 0x8892, "Float32Array", [-0.5, -0.5, 0.5, -0.5, 0, 0.5], 0x88e4],
+      ["bufferData", 0x8892, "Float32Array", [0.25, 0.75], 0x88e8],
+      ["bufferData", 0x8893, "Uint16Array", [0, 1, 2], 0x88e4],
+    ], "list<f32> / list<u16> reach the DOM as typed arrays with the values intact");
+    glue.enableVertexAttribArray(ctx, 1);
+    assert.deepEqual(one("enableVertexAttribArray"), ["enableVertexAttribArray", 1]);
+    glue.vertexAttribPointer(ctx, 1, 2, false, 0, 0);
+    assert.deepEqual(one("vertexAttribPointer"), ["vertexAttribPointer", 1, 2, GL.FLOAT, false, 0, 0], "type is the FLOAT the WIT fixes");
+
+    // uniforms and drawing
+    glue.uniform1f(ctx, uColor, 0.5);
+    glue.uniform2f(ctx, uColor, 0.25, 0.75);
+    glue.uniform3f(ctx, uColor, 1.0, 0.5, 0.25);
+    glue.uniform4f(ctx, uColor, 1.0, 0.5, 0.25, 1.0);
+    glue.uniform1i(ctx, uColor, -1);
+    const location = { tag: "location" };
+    assert.deepEqual(one("uniform1f"), ["uniform1f", location, 0.5]);
+    assert.deepEqual(one("uniform2f"), ["uniform2f", location, 0.25, 0.75]);
+    assert.deepEqual(one("uniform3f"), ["uniform3f", location, 1, 0.5, 0.25]);
+    assert.deepEqual(one("uniform4f"), ["uniform4f", location, 1, 0.5, 0.25, 1]);
+    assert.deepEqual(one("uniform1i"), ["uniform1i", location, -1]);
+    glue.drawArrays(ctx, 0x4, 0, 3);
+    assert.deepEqual(one("drawArrays"), ["drawArrays", 0x4, 0, 3]);
+    glue.drawElements(ctx, 0x4, 3, 0x1403, 0);
+    assert.deepEqual(one("drawElements"), ["drawElements", 0x4, 3, 0x1403, 0]);
+
+    // readback
+    const pixels = glue.readPixelsRgbaU8(ctx, 0, 0, 2, 1);
+    assert.ok(pixels instanceof Uint8Array, "readback is a list<u8>");
+    assert.deepEqual(one("readPixels"), ["readPixels", 0, 0, 2, 1, GL.RGBA, GL.UNSIGNED_BYTE]);
+    assert.deepEqual(pixels, new Uint8Array([0, 7, 14, 21, 28, 35, 42, 49]), "the bytes the DOM wrote come back unchanged (width * height * 4)");
+
+    glue.deleteShader(ctx, vs);
+    glue.deleteProgram(ctx, program);
+    assert.deepEqual(one("deleteShader"), ["deleteShader", vsObject]);
+    assert.deepEqual(one("deleteProgram"), ["deleteProgram", { tag: "program" }]);
+    assert.deepEqual(calls.filter(([n]) => n === "shaderSource").map((c) => c[1]), [vsObject, fsObject], "each shader source reaches its own shader");
+  });
+});
+
+test("dispose empties the webgl table and a disposed instance's numbers stop resolving", () => {
+  const instance = createInstance();
+  const glue = exportsOf();
+  const { element } = fakeWebGLCanvas();
+  let ctx: bigint | undefined;
+  runWith(instance, () => {
+    const canvas = globalThis.__storeElement(element);
+    ctx = glue.getContext(canvas, 1);
+    glue.createBuffer(ctx);
+    assert.equal(instance.tables.webglObjectHandles.size, 2);
+  });
+  assert.equal(disposeInstance(instance), true);
+  assert.equal(instance.tables.webglObjectHandles.size, 0);
+  // After dispose the accessors answer a fresh instance whose table is empty.
+  assert.throws(() => glue.clear(ctx as bigint, 1), /not found/);
+});

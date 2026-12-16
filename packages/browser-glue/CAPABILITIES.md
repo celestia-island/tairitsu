@@ -32,12 +32,18 @@ lives in three places:
   separate, build-side job — see "Not in this cut" below.)
 
 A component without a declaration gets the default set: every interface the glue
-registry provides (31 today) plus all six shim modules. That set now includes
+registry provides (32 today) plus all six shim modules. That set now includes
 `island-markdown`, and the default grant is where the island boundary has to be said
 out loud: **`island-markdown` is host-side JS and is NOT capability-sandboxed** — once a
 component declares it and the host provides it, the island runs with full page rights
 (network, storage, DOM; recon `A3-RECON.md` §5). What the grant buys is one auditable
 implementation plus a dependency gate, never isolation.
+
+It also includes `webgl`, the handwritten WebGL subset (issue #216): the generated
+`web-gl-*` interfaces map `GLfloat` to `u64` and are wired nowhere, so the 35 ops of
+`webgl` are the only door to a GL context. Granting it is granting the canvas the
+component already holds (a `webgl2` context on one of its elements); nothing about it
+reaches beyond that canvas.
 
 Islands are installed **programmatically only** — `globalThis.__TAIRITSU_ISLANDS__.install(…)`
 in the page lane, or `tairitsu-host-client`'s `loadComponent({ islands })` in the library
@@ -49,7 +55,7 @@ never an empty render. The default is **emitted
 from the registry** (`registryInterfaceNames()`), and the test in
 `packages/browser-glue/test/instance.test.ts` re-emits into a fresh directory and
 compares the emitted list with the registry's keys, the shim list with the six
-modules, and the count with 31 — so a hand edit of the emitter's map, a dropped
+modules, and the count with 32 — so a hand edit of the emitter's map, a dropped
 interface or a new one without a matching registry entry all fail. The
 data file itself is a build artifact; it is not shipped as a source of truth.
 

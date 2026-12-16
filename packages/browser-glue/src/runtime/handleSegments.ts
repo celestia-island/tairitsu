@@ -66,14 +66,16 @@
  *
  *   0–9   runtime tables            `HANDLE_SEGMENTS` below
  *   10–14 mirror-local tables       NOT here; `MIRROR_SEGMENTS` in the mirror
- *   15    reserved                  not allocated
+ *   15    webgl objects             `HANDLE_SEGMENTS.webgl` (the WebGL interface)
  *   16    canvas / bit 31           `CANVAS_CONTEXT_HANDLE_BIT`
  *   17–31 free ids, BIT 31 SET      must NOT be allocated (canvas bit)
  *
- * A second package that adds a table takes from 15 first, or opens the next
- * bit-31-clean number — never from 17–31. The mirror's
- * `test/handle-segments.test.mjs` `MUT:mirror-segments-avoid-bit31` pins its own
- * rows stay bit-31-clean.
+ * The bit-31-clean band is now FULL (0–15): the next table anyone adds has no
+ * slice left that the canvas-bit tests would not misread. That is the point to
+ * replace the bit-31 tests in `helpers.ts` / `canvasShared.ts` with slice tests
+ * (`requireSegment`) and open ids 17–31 — not to squeeze a table into a slice
+ * another table already owns. The mirror's `test/handle-segments.test.mjs`
+ * `MUT:mirror-segments-avoid-bit31` pins its own rows stay bit-31-clean.
  *
  * Overflow of one counter is a real, bounded failure mode and worth stating
  * exactly: a counter that mints its whole slice's worth of handles (134M) wraps
@@ -115,6 +117,13 @@ export const HANDLE_SEGMENTS = {
    * (merge order: #248 first, then this PR rebased — see the PR body).
    */
   canvas: 16n,
+  /**
+   * `__webglObjectHandles` (`webglShared.ts`): WebGL contexts and the objects
+   * they mint (shader / program / buffer / uniform location), one table for the
+   * whole `webgl` interface. The last bit-31-clean slice; see the allocation
+   * table above for what the next table must do instead.
+   */
+  webgl: 15n,
 } as const;
 
 /** The names a segment can be referred to by. */
@@ -151,6 +160,7 @@ const SEGMENT_LABEL: Record<HandleSegmentName, string> = {
   listener: "a listener",
   event: "an event",
   canvas: "a canvas-context",
+  webgl: "a webgl-object",
 };
 
 /**

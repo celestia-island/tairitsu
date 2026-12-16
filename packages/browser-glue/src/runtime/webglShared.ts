@@ -1,0 +1,126 @@
+/**
+ * The WebGL table, and the identity rule the `webgl` interface shares with the
+ * canvas 2D path (`canvasShared.ts`).
+ *
+ * One table holds every host object the interface hands out — the context and
+ * the shader / program / buffer / uniform-location objects a context mints —
+ * because one WIT interface reaches all of them and a guest holds them all as
+ * the same `object-handle` width. The table lives in its OWN segment of the
+ * handle space (`HANDLE_SEGMENTS.webgl`, the last bit-31-clean slice), so a
+ * number the element or canvas-2D tables minted is refused before any table
+ * is read, and `__lookupElement` refuses ours.
+ *
+ * Identity is kept in `__nodeIdentity` (object -> the ONE handle it has), so
+ * `get-context` asked twice for the same canvas and kind answers the same
+ * number: the DOM does (a canvas holds one context per kind), and the guest
+ * caches by the raw number.
+ */
+
+import { HANDLE_SEGMENTS, handleSegment, lookupIn } from "./handleSegments";
+
+/** The GL members the `webgl` adapter drives, spelled structurally (not lib.dom's
+ *  WebGL2RenderingContext: that one carries types these ops never touch). */
+export interface WebGLContextHost {
+  clearColor(red: number, green: number, blue: number, alpha: number): void;
+  clear(mask: number): void;
+  viewport(x: number, y: number, width: number, height: number): void;
+  getError(): number;
+  isContextLost(): boolean;
+  createShader(type: number): unknown;
+  shaderSource(shader: unknown, source: string): void;
+  compileShader(shader: unknown): void;
+  getShaderParameter(shader: unknown, pname: number): unknown;
+  getShaderInfoLog(shader: unknown): string | null;
+  deleteShader(shader: unknown): void;
+  createProgram(): unknown;
+  attachShader(program: unknown, shader: unknown): void;
+  linkProgram(program: unknown): void;
+  getProgramParameter(program: unknown, pname: number): unknown;
+  getProgramInfoLog(program: unknown): string | null;
+  useProgram(program: unknown): void;
+  deleteProgram(program: unknown): void;
+  getAttribLocation(program: unknown, name: string): number;
+  getUniformLocation(program: unknown, name: string): unknown;
+  createBuffer(): unknown;
+  bindBuffer(target: number, buffer: unknown): void;
+  bufferData(target: number, data: ArrayBufferView, usage: number): void;
+  enableVertexAttribArray(index: number): void;
+  vertexAttribPointer(
+    index: number,
+    size: number,
+    type: number,
+    normalized: boolean,
+    stride: number,
+    offset: number,
+  ): void;
+  uniform1f(location: unknown, x: number): void;
+  uniform2f(location: unknown, x: number, y: number): void;
+  uniform3f(location: unknown, x: number, y: number, z: number): void;
+  uniform4f(location: unknown, x: number, y: number, z: number, w: number): void;
+  uniform1i(location: unknown, x: number): void;
+  drawArrays(mode: number, first: number, count: number): void;
+  drawElements(mode: number, count: number, type: number, offset: number): void;
+  readPixels(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    format: number,
+    type: number,
+    pixels: ArrayBufferView,
+  ): void;
+}
+
+/**
+ * Mint (or re-use) the handle for a WebGL context or GL object.
+ *
+ * Re-use only a handle from THIS table's segment: `__nodeIdentity` is shared
+ * with the element / node / canvas stores, and a handle first minted by one of
+ * those is refused by `lookupWebglObject` — answering it here would hand the
+ * guest a number no `webgl` op can resolve.
+ */
+export function storeWebglObject(object: unknown): bigint {
+  const key = object as object;
+  const known = globalThis.__nodeIdentity.get(key);
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.webgl) {
+    // Re-register the forward entry: the identity table is a WeakMap, and a
+    // hit whose forward entry was dropped would answer with a dead handle.
+    globalThis.__webglObjectHandles.set(known, object);
+    return known;
+  }
+  const handle = globalThis.__nextWebglObject++;
+  globalThis.__webglObjectHandles.set(handle, object);
+  globalThis.__nodeIdentity.set(key, handle);
+  return handle;
+}
+
+/**
+ * The handle a minting op answers when the DOM answered `null` — a lost
+ * context makes `createShader` and friends return null instead of throwing.
+ * `0n` sits in the element segment, so `lookupWebglObject` refuses it by
+ * segment with its own sentence: loud at the next use, never a live object.
+ */
+export const WEBGL_NO_OBJECT: bigint = 0n;
+
+/**
+ * Resolve a WebGL object handle, throwing when it is not live in this instance.
+ *
+ * Two refusals with distinct messages, like every other guarded reader: the
+ * segment guard's own sentence, then this table's miss.
+ */
+export function lookupWebglObject(handle: bigint): unknown {
+  const object = lookupIn(globalThis.__webglObjectHandles, handle, "webgl");
+  if (object === undefined) {
+    throw new Error("WebGL handle " + handle + " not found");
+  }
+  return object;
+}
+
+/** Resolve a WebGL CONTEXT handle: the `self` of every op. */
+export function lookupWebglContext(self: bigint): WebGLContextHost {
+  const context = lookupWebglObject(self);
+  if (typeof (context as WebGLContextHost).clearColor !== "function") {
+    throw new Error("WebGL handle " + self + " is not a context");
+  }
+  return context as WebGLContextHost;
+}

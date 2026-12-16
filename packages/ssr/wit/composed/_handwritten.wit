@@ -312,3 +312,133 @@ interface web-socket-callbacks {
     on-web-socket-close: func(callback-id: u64, code: u16, reason: string);
     on-web-socket-error: func(callback-id: u64);
 }
+
+/// WebGL — the initial subset, handwritten so float parameters stay floats.
+///
+/// Why this file exists next to the generated `_domain-canvas.wit`: the WebIDL
+/// generator maps `GLfloat` to `u64` (issue #216, probe report D6), and a `u64`
+/// cannot carry `0.2`, a clip-space coordinate or a normalised colour channel —
+/// every real shader call needs fractions. Here the float parameters are `f32`,
+/// GL's own width, and the op set is what a first real consumer needs: clear the
+/// canvas, compile and link a program, upload one vertex buffer, draw it, read
+/// the framebuffer back. Every op is WebGL 1 shaped and runs unchanged on a
+/// `webgl2` context.
+///
+/// Handles: a context is `context-handle`; the objects a context mints
+/// (shader, program, buffer, uniform location) are `object-handle`. All of them
+/// live in ONE host table in their own segment of the handle space, so a number
+/// from the element or canvas-2D segment is refused before any table is read.
+/// GL constants (`VERTEX_SHADER`, `ARRAY_BUFFER`, `FLOAT`, …) cross as plain
+/// numbers; the host forwards them verbatim and never substitutes its own.
+interface webgl {
+    /// Host-side `WebGLRenderingContext` / `WebGL2RenderingContext`.
+    type context-handle = u64;
+    /// Host-side `WebGLShader`, `WebGLProgram`, `WebGLBuffer` or
+    /// `WebGLUniformLocation`.
+    type object-handle = u64;
+
+    /// `canvas.getContext(kind)` for an `html-canvas-element` handle, with
+    /// `kind` naming the context string the DOM takes: `0` = `"webgl"`,
+    /// `1` = `"webgl2"`. Anything else answers `none`.
+    ///
+    /// `none` is the DOM's `null`: the handle is not a canvas, or the browser
+    /// refused the context (no WebGL on this machine, one context per canvas per
+    /// type, a lost context). Asking twice for the same kind answers the SAME
+    /// handle — a canvas holds one context per kind.
+    get-context: func(canvas: u64, kind: u8) -> option<context-handle>;
+
+    // -- framebuffer ---------------------------------------------------------
+
+    /// `clearColor(red, green, blue, alpha)` — each channel 0.0..1.0, fractions kept.
+    clear-color: func(self: context-handle, red: f32, green: f32, blue: f32, alpha: f32);
+    /// `clear(mask)`; `mask` is a bitwise-or of the `*_BUFFER_BIT` constants.
+    clear: func(self: context-handle, mask: u32);
+    /// `viewport(x, y, width, height)` in drawing-buffer pixels.
+    viewport: func(self: context-handle, x: s32, y: s32, width: s32, height: s32);
+    /// `getError()`: 0 (`NO_ERROR`) or one `*_INVALID_*` constant; reading it
+    /// also clears the error, exactly as in the DOM.
+    get-error: func(self: context-handle) -> u32;
+    /// `isContextLost()`.
+    is-context-lost: func(self: context-handle) -> bool;
+
+    // -- shaders and programs -----------------------------------------------
+
+    /// `createShader(kind)` with `kind` = `VERTEX_SHADER` or `FRAGMENT_SHADER`.
+    create-shader: func(self: context-handle, kind: u32) -> object-handle;
+    /// `shaderSource(shader, source)`.
+    shader-source: func(self: context-handle, shader: object-handle, source: string);
+    /// `compileShader(shader)`.
+    compile-shader: func(self: context-handle, shader: object-handle);
+    /// `getShaderParameter(shader, pname)` for a boolean parameter
+    /// (`COMPILE_STATUS`). `none` = the DOM answered `null` (deleted shader,
+    /// unknown `pname`).
+    get-shader-parameter: func(self: context-handle, shader: object-handle, pname: u32) -> option<bool>;
+    /// `getShaderInfoLog(shader)`; `none` = no log (which is not the same as
+    /// an empty one).
+    get-shader-info-log: func(self: context-handle, shader: object-handle) -> option<string>;
+    /// `deleteShader(shader)`.
+    delete-shader: func(self: context-handle, shader: object-handle);
+    /// `createProgram()`.
+    create-program: func(self: context-handle) -> object-handle;
+    /// `attachShader(program, shader)`.
+    attach-shader: func(self: context-handle, program: object-handle, shader: object-handle);
+    /// `linkProgram(program)`.
+    link-program: func(self: context-handle, program: object-handle);
+    /// `getProgramParameter(program, pname)` for a boolean parameter
+    /// (`LINK_STATUS`); `none` = the DOM answered `null`.
+    get-program-parameter: func(self: context-handle, program: object-handle, pname: u32) -> option<bool>;
+    /// `getProgramInfoLog(program)`.
+    get-program-info-log: func(self: context-handle, program: object-handle) -> option<string>;
+    /// `useProgram(program)`.
+    use-program: func(self: context-handle, program: object-handle);
+    /// `deleteProgram(program)`.
+    delete-program: func(self: context-handle, program: object-handle);
+    /// `getAttribLocation(program, name)`: the attribute index, or -1 when the
+    /// linked program has no such active attribute (the DOM's own answer).
+    get-attrib-location: func(self: context-handle, program: object-handle, name: string) -> s32;
+    /// `getUniformLocation(program, name)`: `none` when the location does not
+    /// exist — passing that `none` on to a `uniform*` op is the DOM's no-op.
+    get-uniform-location: func(self: context-handle, program: object-handle, name: string) -> option<object-handle>;
+
+    // -- buffers and attributes ----------------------------------------------
+
+    /// `createBuffer()`.
+    create-buffer: func(self: context-handle) -> object-handle;
+    /// `bindBuffer(target, buffer)`.
+    bind-buffer: func(self: context-handle, target: u32, buffer: object-handle);
+    /// `bufferData(target, Float32Array(data), usage)` — the float array path
+    /// (`ARRAY_BUFFER` with `STATIC_DRAW` is the usual pair).
+    buffer-data-f32: func(self: context-handle, target: u32, data: list<f32>, usage: u32);
+    /// `bufferData(target, Uint16Array(data), usage)` — the 16-bit index path
+    /// (`ELEMENT_ARRAY_BUFFER`).
+    buffer-data-u16: func(self: context-handle, target: u32, data: list<u16>, usage: u32);
+    /// `enableVertexAttribArray(index)`.
+    enable-vertex-attrib-array: func(self: context-handle, index: u32);
+    /// `vertexAttribPointer(index, size, normalized, stride, offset)` for a
+    /// `FLOAT` attribute — the only client-array type this subset uploads, so
+    /// the DOM's `type` argument is fixed here rather than passed through.
+    vertex-attrib-pointer: func(self: context-handle, index: u32, size: u32, normalized: bool, stride: u32, offset: u32);
+
+    // -- uniforms and drawing ------------------------------------------------
+
+    /// `uniform1f(location, x)`.
+    uniform-1f: func(self: context-handle, location: object-handle, x: f32);
+    /// `uniform2f(location, x, y)`.
+    uniform-2f: func(self: context-handle, location: object-handle, x: f32, y: f32);
+    /// `uniform3f(location, x, y, z)`.
+    uniform-3f: func(self: context-handle, location: object-handle, x: f32, y: f32, z: f32);
+    /// `uniform4f(location, x, y, z, w)`.
+    uniform-4f: func(self: context-handle, location: object-handle, x: f32, y: f32, z: f32, w: f32);
+    /// `uniform1i(location, x)` — samplers and integer uniforms.
+    uniform-1i: func(self: context-handle, location: object-handle, x: s32);
+    /// `drawArrays(mode, first, count)`.
+    draw-arrays: func(self: context-handle, mode: u32, first: s32, count: s32);
+    /// `drawElements(mode, count, index-type, offset)`.
+    draw-elements: func(self: context-handle, mode: u32, count: s32, index-type: u32, offset: s32);
+
+    /// `readPixels(x, y, width, height, RGBA, UNSIGNED_BYTE)`: the rectangle
+    /// as `width * height * 4` bytes, bottom-up row order as GL defines it. The
+    /// format and type are fixed so the byte length is derivable from the
+    /// arguments.
+    read-pixels-rgba-u8: func(self: context-handle, x: s32, y: s32, width: s32, height: s32) -> list<u8>;
+}

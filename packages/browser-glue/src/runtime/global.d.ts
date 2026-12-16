@@ -52,6 +52,11 @@ declare global {
    * or a silent no-op. See `canvasShared.ts`.
    */
   var __canvasContextHandles: Map<bigint, AnyValue>;
+  /**
+   * WebGL contexts and the objects they mint (`webglShared.ts`): one table for
+   * the whole handwritten `webgl` interface, in its own handle segment.
+   */
+  var __webglObjectHandles: Map<bigint, AnyValue>;
   var __mediaQueryListListeners: Map<
     bigint,
     Map<bigint, (event: MediaQueryListEvent) => void>
@@ -113,6 +118,7 @@ declare global {
   var __nextCssStyleDeclarationHandle: bigint;
   var __nextMediaQueryListHandle: bigint;
   var __nextCanvasContext: bigint;
+  var __nextWebglObject: bigint;
   var __nextNodeList: bigint;
   var __nextListenerHandle: bigint;
   var __nextEventHandle: bigint;

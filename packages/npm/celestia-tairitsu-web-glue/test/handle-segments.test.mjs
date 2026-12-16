@@ -74,6 +74,7 @@ const SEGMENT_MESSAGE = {
   listener: "a listener",
   event: "an event",
   canvas: "a canvas-context",
+  webgl: "a webgl-object",
   canvasCtx: "a canvas-context",
   mql: "a media-query-list",
   fileList: "a file-list",
@@ -215,9 +216,9 @@ test("MUT:mirror-segments-reconciled — the mirror resolves the runtime's rows 
     );
   }
 
-  // The mirror-only rows: the free band 10..15, distinct from every runtime
-  // row and from each other. Pinned literally so a local edit (or a swap of
-  // two) is red here.
+  // The mirror-only rows: the free band 10..14 (15 is the runtime's `webgl` row),
+  // distinct from every runtime row and from each other. Pinned literally so a
+  // local edit (or a swap of two) is red here.
   assert.deepEqual(
     { ...MIRROR_SEGMENTS },
     {
@@ -237,8 +238,8 @@ test("MUT:mirror-segments-reconciled — the mirror resolves the runtime's rows 
       `MUT:mirror-segments-reconciled — ${name} must not shadow a runtime segment name`,
     );
     assert.ok(
-      value >= 10n && value < 16n,
-      `MUT:mirror-segments-reconciled — mirror-only segment ${name} must be in the free band 10..15, not ${value}`,
+      value >= 10n && value < 15n,
+      `MUT:mirror-segments-reconciled — mirror-only segment ${name} must be in the free band 10..14, not ${value}`,
     );
     assert.equal(
       runtimeValues.includes(value),

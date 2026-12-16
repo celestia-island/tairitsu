@@ -52,9 +52,11 @@ export type { HandleSegmentName };
  * guard exists to remove. Measured: `segmentBase(0n, seg) & CANVAS_CONTEXT_HANDLE_BIT`
  * is non-zero for every id from 16 to 31.
  *
- * The free range is therefore 10–15: above the runtime's ten counters (0–9) and
- * below `canvas` (16). `test/handle-segments.test.mjs` pins that this whole table
- * stays bit-31-clean, so a future row added at 16+ reds the suite.
+ * The free range is therefore 10–14: above the runtime's ten counters (0–9), below
+ * the runtime's `webgl` row (15, the WebGL interface's table) and below `canvas`
+ * (16). `test/handle-segments.test.mjs` pins that this whole table stays
+ * bit-31-clean and takes no runtime value, so a future row added at 15+ reds the
+ * suite.
  *
  * The keys are deliberately NOT the runtime's names (`canvasCtx`, not `canvas`;
  * `mql`, not `mediaQueryList`): these are DIFFERENT globalThis tables than the
@@ -130,6 +132,7 @@ const SEGMENT_LABEL: Record<SegmentName, string> = {
   listener: "a listener",
   event: "an event",
   canvas: "a canvas-context",
+  webgl: "a webgl-object",
   canvasCtx: "a canvas-context",
   mql: "a media-query-list",
   fileList: "a file-list",

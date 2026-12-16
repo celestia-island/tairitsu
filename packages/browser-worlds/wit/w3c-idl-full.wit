@@ -15592,6 +15592,7 @@ world w3c-idl-full {
     import console;
     import event-target;
     import island-markdown;
+    import webgl;
     import platform-helpers;
     import component-types;
     import web-socket-callbacks;

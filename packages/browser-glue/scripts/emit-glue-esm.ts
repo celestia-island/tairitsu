@@ -85,6 +85,7 @@ const EXPORT_SOURCES: Record<string, string> = {
   "html-canvas-element": "htmlCanvasElement",
   "canvas-rect": "canvasRect",
   "canvas-fill-stroke-styles": "canvasFillStrokeStyles",
+  "webgl": "webgl",
 };
 
 /** The exported object name inside a runtime module (`<x>_exports`). */
