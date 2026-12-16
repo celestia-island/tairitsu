@@ -313,23 +313,6 @@ interface web-socket-callbacks {
     on-web-socket-error: func(callback-id: u64);
 }
 
-/// WebGL — the initial subset, handwritten so float parameters stay floats.
-///
-/// Why this file exists next to the generated `_domain-canvas.wit`: the WebIDL
-/// generator maps `GLfloat` to `u64` (issue #216, probe report D6), and a `u64`
-/// cannot carry `0.2`, a clip-space coordinate or a normalised colour channel —
-/// every real shader call needs fractions. Here the float parameters are `f32`,
-/// GL's own width, and the op set is what a first real consumer needs: clear the
-/// canvas, compile and link a program, upload one vertex buffer, draw it, read
-/// the framebuffer back. Every op is WebGL 1 shaped and runs unchanged on a
-/// `webgl2` context.
-///
-/// Handles: a context is `context-handle`; the objects a context mints
-/// (shader, program, buffer, uniform location) are `object-handle`. All of them
-/// live in ONE host table in their own segment of the handle space, so a number
-/// from the element or canvas-2D segment is refused before any table is read.
-/// GL constants (`VERTEX_SHADER`, `ARRAY_BUFFER`, `FLOAT`, …) cross as plain
-/// numbers; the host forwards them verbatim and never substitutes its own.
 interface webgl {
     /// Host-side `WebGLRenderingContext` / `WebGL2RenderingContext`.
     type context-handle = u64;
