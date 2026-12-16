@@ -264,7 +264,7 @@ wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
 # CI checks (format check + clippy + test)
-ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
+ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test wasip2-closure-check browser-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
 
 # ------
@@ -360,6 +360,14 @@ wit-sync-check:
 # Gate: the generator's export-only contract matches the world it ships.
 wit-generator-check:
     {{python}} scripts/check_wit_generator.py --check
+
+# Gate: the generated WIT header is a function of the corpus, not of the clock.
+# The only consumer of the header is the committed tree itself, so nothing else
+# can notice when it stops being reproducible; `check_wit_generator.py` pins the
+# export-only contract and every byte gate regenerates all copies in one run, so
+# a wall-clock stamp would pass all of them. This is the test that reds on it.
+wit-header-test:
+    {{python}} -m pytest scripts/test_wit_generation.py -q -k GeneratedHeader
 
 # The browser-glue suite is the only function-level comparator between the WIT
 # world and the host implementation, and it needs no node_modules (node's

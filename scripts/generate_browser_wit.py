@@ -26,7 +26,6 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -1014,7 +1013,6 @@ def generate_domain_wit(
         "/// W3C/WHATWG webref: https://github.com/w3c/webref (MIT)",
         "///",
         f"/// Version: {WIT_VERSION}",
-        f"/// Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}",
         "///",
         "/// All browser objects are represented as opaque u64 handles.",
         "/// Regenerate with: just wit-gen",

@@ -9,7 +9,11 @@ Run with: pytest scripts/test_wit_generation.py -v
 
 from __future__ import annotations
 
+import datetime
 import sys
+import time
+from contextlib import contextmanager
+from datetime import timezone
 from pathlib import Path
 
 import pytest
@@ -18,15 +22,20 @@ import pytest
 scripts_dir = Path(__file__).parent
 sys.path.insert(0, str(scripts_dir))
 
+import generate_browser_wit  # noqa: E402  (imports scripts/ via sys.path above)
 from generate_browser_wit import (  # noqa: E402  (imports scripts/ via sys.path above)
     convert_type,
     camel_to_kebab,
     sanitize_wit_ident,
     parse_webidl_file,
+    generate_domain_wit,
     _parse_params,
     _parse_member,
     TYPE_ALIASES,
     WIT_KEYWORDS,
+    WIT_VERSION,
+    WebIDLInterface,
+    WebIDLMember,
 )
 
 # ------
@@ -834,3 +843,155 @@ class TestIntegration:
 
         target_ops = [m for m in target.members if m.kind == "operation"]
         assert len(target_ops) >= 2
+
+
+# ------
+# Generated header: determinism
+# ------
+
+
+def _sample_interfaces() -> list[WebIDLInterface]:
+    """Minimal corpus that renders a non-empty domain (one interface block)."""
+    return [
+        WebIDLInterface(
+            name="Document",
+            inheritance=None,
+            members=[
+                WebIDLMember(kind="operation", name="getTitle", idl_type="DOMString"),
+            ],
+            source_spec="dom",
+        )
+    ]
+
+
+@contextmanager
+def _frozen_wall_clock(epoch: float):
+    """Pin every clock the generator could reach, for the duration of the block.
+
+    Patching the stdlib alone is not enough: the generator used to bind the
+    class with `from datetime import datetime`, so the module carries its **own**
+    reference and a stdlib patch never reaches it. Both are patched here.
+    MUT:clock-shadow  Measured: with only the stdlib patched, restoring the
+    original stamp left this test green (2 passed / 2 failed on the header
+    tests, this one among the survivors); after shadowing the module binding it
+    reds. `test_render_does_not_move_with_the_clock` is the test that flips.
+    """
+    real_time, real_datetime = time.time, datetime.datetime
+    frozen = real_datetime.fromtimestamp(epoch, tz=timezone.utc)
+
+    class _FrozenDateTime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen if tz is not None else frozen.replace(tzinfo=None)
+
+        @classmethod
+        def utcnow(cls):
+            return frozen.replace(tzinfo=None)
+
+    # Whatever clock name the module holds, shadow it with the frozen class.
+    shadowed = [
+        name
+        for name in ("datetime", "time")
+        if hasattr(generate_browser_wit, name)
+    ]
+    saved = {name: getattr(generate_browser_wit, name) for name in shadowed}
+
+    time.time = lambda: epoch
+    datetime.datetime = _FrozenDateTime
+    for name in shadowed:
+        current = saved[name]
+        setattr(
+            generate_browser_wit,
+            name,
+            _FrozenDateTime if current is real_datetime else (lambda: epoch),
+        )
+    try:
+        yield
+    finally:
+        time.time = real_time
+        datetime.datetime = real_datetime
+        for name, value in saved.items():
+            setattr(generate_browser_wit, name, value)
+
+
+class TestGeneratedHeaderIsDeterministic:
+    """The generated header must be a function of the corpus, not of the clock.
+
+    It used to carry `datetime.now(timezone.utc)`, so every regeneration
+    rewrote all 23 `wit/generated/*.wit` files with a fresh wall-clock stamp -
+    23 of the 59 files a full regeneration touches - and no gate could see it,
+    because every copy is regenerated in the same run.
+    """
+
+    def test_two_renders_are_byte_identical(self) -> None:
+        first = generate_domain_wit("dom", _sample_interfaces(), ["dom"])
+        second = generate_domain_wit("dom", _sample_interfaces(), ["dom"])
+        assert first, "the sample corpus rendered nothing - the test would be vacuous"
+        assert first == second
+
+    def test_render_does_not_move_with_the_clock(self) -> None:
+        """Two different wall-clock instants must render the same bytes."""
+        with _frozen_wall_clock(1_700_000_000):
+            first = generate_domain_wit("dom", _sample_interfaces(), ["dom"])
+        with _frozen_wall_clock(1_900_000_000):
+            second = generate_domain_wit("dom", _sample_interfaces(), ["dom"])
+        assert first
+        assert first == second
+
+    def test_header_carries_no_wall_clock_stamp(self) -> None:
+        header = generate_domain_wit("dom", _sample_interfaces(), ["dom"]).splitlines()[:12]
+        assert not [line for line in header if line.startswith("/// Generated: ")]
+        assert f"/// Version: {WIT_VERSION}" in header
+
+    def test_committed_files_match_the_generator_header(self) -> None:
+        """The committed header == what `generate_domain_wit` emits, line for line.
+
+        `wit/generated/` holds two cohorts: the 23 files this generator owns
+        (`/// Auto-generated WIT interfaces - domain: ...`) and 7 written by
+        `webidl_to_wit.py`, which never carried the stamp. Only the first
+        cohort is this module's output, so it is selected by its header, not by
+        position.
+        MUT:cohort-pin  Measured: restoring the stamp in one owned file
+        (`auth.wit`) reds this test with "at index 7 diff"; the count pin and
+        the per-file header comparison both have to hold for it to pass.
+        """
+        generated_dir = (
+            Path(__file__).resolve().parent.parent
+            / "packages"
+            / "browser-worlds"
+            / "wit"
+            / "generated"
+        )
+        owned = []
+        for path in sorted(generated_dir.glob("*.wit")):
+            head = path.read_text(encoding="utf-8").splitlines()[:12]
+            if head and head[0].startswith("/// Auto-generated WIT interfaces"):
+                owned.append((path, head))
+
+        assert len(owned) == 23, (
+            f"expected the 23 generate_browser_wit.py files, found {len(owned)}: "
+            f"{[p.name for p, _ in owned]}"
+        )
+
+        for path, head in owned:
+            domain = path.stem
+            expected = generate_domain_wit(
+                domain, _sample_interfaces(), ["<specs>"]
+            ).splitlines()[:12]
+            assert expected, "the sample corpus rendered nothing"
+            # `/// Source specs:` is the only header line that depends on the
+            # corpus this test cannot load (the WebIDL cache).
+            actual_cmp = [
+                "/// Source specs: <specs>" if line.startswith("/// Source specs: ") else line
+                for line in head
+            ]
+            expected_cmp = [
+                "/// Source specs: <specs>"
+                if line.startswith("/// Source specs: ")
+                else line
+                for line in expected
+            ]
+            assert actual_cmp == expected_cmp, (
+                f"{path.name} header drifted from the generator:\n"
+                f"  committed: {actual_cmp}\n  generated: {expected_cmp}"
+            )
