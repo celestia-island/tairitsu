@@ -24,6 +24,12 @@ import test from "node:test";
 
 globalThis.__elementHandles = new Map();
 globalThis.__fileListHandles = new Map();
+
+// Handle SEGMENTS (issue #251): `unknown` is what the DOM-absent-default loop
+// feeds to every getter. It has to be an ELEMENT-slice number or the guard
+// refuses it as a foreign table's number instead of the getter answering its
+// default.
+const { SEGMENTS, handleSegment, segmentBase } = await import("../src/handle-segments.ts");
 globalThis.__nodeListHandles = new Map();
 globalThis.__validityStateHandles = new Map();
 
@@ -41,7 +47,8 @@ function store(el) {
 // 1. Unknown-handle tolerance: EVERY declared getter reads the DOM-absent
 //    default instead of trapping (derived from the exports themselves, so a
 //    new member automatically joins this row).
-const unknown = 987654321n;
+const unknown = segmentBase(0n, "element") + 999_999n;
+assert.equal(handleSegment(unknown), SEGMENTS.element, "the probe must be in the element slice");
 const defaults = {
   getString: "",
   getBool: false,

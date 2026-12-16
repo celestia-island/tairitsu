@@ -5,16 +5,18 @@
 // Handles share the globalThis.__nodeListHandles table that dom glue's
 // getChildNodes stores into — do NOT use a module-local table here.
 
+import { lookupIn } from "./handle-segments.ts";
+
 /** Type definition for u64 */
 export type u64 = bigint;
 
 export const nodeList_exports = {
   getLength(self) {
-    const list = globalThis.__nodeListHandles?.get(self);
+    const list = lookupIn(globalThis.__nodeListHandles, self, "nodeList");
     return list ? list.length : 0;
   },
   item(self, index) {
-    const list = globalThis.__nodeListHandles?.get(self);
+    const list = lookupIn(globalThis.__nodeListHandles, self, "nodeList");
     if (!list || index >= list.length) return undefined;
     const node = list[index];
     if (!node) return undefined;

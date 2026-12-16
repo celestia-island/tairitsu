@@ -24,6 +24,13 @@ import test from "node:test";
 globalThis.__elementHandles = new Map();
 globalThis.__lookupElement = (handle) => globalThis.__elementHandles.get(handle);
 
+// Handle SEGMENTS (issue #251): the glue refuses a number another table minted,
+// so a fixture that plants a handle where a reader will look has to plant it in
+// the slice THAT table mints in. `__eventHandles` is the event slice; element
+// handles live in the element slice, which starts at 0 and is checked below.
+const { segmentBase } = await import("../src/handle-segments.ts");
+const EVENT_BASE = segmentBase(0n, "event");
+
 const glue = await import("../src/glue-events.ts");
 const {
   INTERFACES,
@@ -36,7 +43,7 @@ const {
 const CALLBACKS_KEY = "tairitsu-browser:full/event-callbacks@0.2.0";
 
 let nextElementHandle = 1n;
-let nextEventHandle = 1000n;
+let nextEventHandle = EVENT_BASE + 1000n;
 
 /** Put a fake host event in the handle table and return its handle. */
 function hostEvent(fields) {
@@ -207,7 +214,7 @@ test("wheel-event getters read the host event", () => {
 });
 
 test("every getter tolerates an unknown handle", () => {
-  const missing = 999_999n;
+  const missing = EVENT_BASE + 999_999n;
 
   for (const [iface, exports] of Object.entries({
     mouse: mouseEvent_exports,
