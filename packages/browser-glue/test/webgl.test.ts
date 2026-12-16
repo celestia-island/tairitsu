@@ -243,6 +243,8 @@ test("get-context asks the canvas for the named kind and mints a handle in the w
     assert.deepEqual(calls, [["getContext", "webgl2"]], "kind 1 is the webgl2 context string");
     assert.equal(globalThis.__webglObjectHandles.get(ctx), gl);
     assert.equal(handleSegment(ctx), HANDLE_SEGMENTS.webgl, "the context lives in the webgl segment");
+    // Deliberate literal pin (the segment table's number must not move silently;
+    // update both this and HANDLE_SEGMENTS together if it ever does).
     assert.equal(handleSegment(ctx), 15n, "webgl is the last bit-31-clean slice");
     assert.equal(ctx & CANVAS_CONTEXT_HANDLE_BIT, 0n, "a webgl number is never read as a canvas 2D context");
 
@@ -363,8 +365,10 @@ test("every op reaches the context with exactly the arguments the guest passed",
     assert.deepEqual(one("clearColor"), ["clearColor", 0.2, 0.4, 0.6, 1]);
     glue.clear(ctx, 0x4000 | 0x100);
     assert.deepEqual(one("clear"), ["clear", 0x4100]);
-    glue.viewport(ctx, 0, 0, 64, 64);
-    assert.deepEqual(one("viewport"), ["viewport", 0, 0, 64, 64]);
+    // Distinct adjacent values on purpose: with equal pairs a transposed
+    // (x,y) or (width,height) would be invisible (R1 finding on this test).
+    glue.viewport(ctx, 1, 2, 64, 48);
+    assert.deepEqual(one("viewport"), ["viewport", 1, 2, 64, 48]);
     assert.equal(glue.getError(ctx), 0);
     setPendingError(0x0502);
     assert.equal(glue.getError(ctx), 0x0502);
@@ -415,8 +419,9 @@ test("every op reaches the context with exactly the arguments the guest passed",
     ], "list<f32> / list<u16> reach the DOM as typed arrays with the values intact");
     glue.enableVertexAttribArray(ctx, 1);
     assert.deepEqual(one("enableVertexAttribArray"), ["enableVertexAttribArray", 1]);
-    glue.vertexAttribPointer(ctx, 1, 2, false, 0, 0);
-    assert.deepEqual(one("vertexAttribPointer"), ["vertexAttribPointer", 1, 2, GL.FLOAT, false, 0, 0], "type is the FLOAT the WIT fixes");
+    // Distinct stride / offset: with 0/0 a swap was invisible (R1 finding).
+    glue.vertexAttribPointer(ctx, 1, 2, false, 8, 12);
+    assert.deepEqual(one("vertexAttribPointer"), ["vertexAttribPointer", 1, 2, GL.FLOAT, false, 8, 12], "type is the FLOAT the WIT fixes");
 
     // uniforms and drawing
     glue.uniform1f(ctx, uColor, 0.5);
@@ -449,6 +454,44 @@ test("every op reaches the context with exactly the arguments the guest passed",
   });
 });
 
+test("a webgl object first reached as a NODE still answers a handle its own table resolves", () => {
+  // `__nodeIdentity` is shared with the node / text / element / canvas stores.
+  // When the SAME object was stored as a node first, its known number sits in the
+  // ELEMENT segment; re-using it would make get-context answer a number that every
+  // webgl op then refuses by segment (a usable-looking dead handle — the class the
+  // segment work exists to end). The store must mint in its own segment instead.
+  // MUT:webgl-identity-segment-reuse
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, gl, calls } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    // The GL context object also lives in the node domain here on purpose.
+    (gl as unknown as { nodeType: number }).nodeType = 1;
+    const asNode = globalThis.__storeNode(gl as unknown as Node);
+    assert.notEqual(globalThis.__nodeIdentity.get(gl), undefined, "the context now carries a node-segment identity handle");
+    const ctx = glue.getContext(canvas, 1);
+    assert.notEqual(ctx, asNode, "the context must NOT re-use the node-segment number");
+    assert.equal(handleSegment(ctx), HANDLE_SEGMENTS.webgl, "the answered handle is minted in the webgl segment");
+    glue.clear(ctx, 0x4000);
+    assert.deepEqual(calls.filter(([n]) => n === "clear"), [["clear", 0x4000]], "the answered handle must drive the GL context");
+  });
+});
+
+test("read-pixels-rgba-u8 refuses a negative size instead of clamping it silently", () => {
+  // The WIT contract is width * height * 4 bytes; a clamped buffer with an
+  // unclamped DOM call would be two different rectangles in one op (R1 finding).
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, calls } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    assert.throws(() => glue.readPixelsRgbaU8(ctx, 0, 0, -3, 1), /negative/, "negative width must throw");
+    assert.throws(() => glue.readPixelsRgbaU8(ctx, 0, 0, 1, -1), /negative/, "negative height must throw");
+    assert.equal(calls.filter(([n]) => n === "readPixels").length, 0, "a refused call must not reach the DOM");
+    const zero = glue.readPixelsRgbaU8(ctx, 0, 0, 0, 4);
+    assert.equal(zero.length, 0, "a zero width is a legal empty rectangle");
+  });
+});
 test("dispose empties the webgl table and a disposed instance's numbers stop resolving", () => {
   const instance = createInstance();
   const glue = exportsOf();

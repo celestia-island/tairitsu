@@ -55,9 +55,10 @@ function mint(object: unknown): bigint {
 
 export const webgl_exports = {
   /**
-   * `get-context(canvas, kind)` — the door into the interface. The canvas is an
-   * element handle (refused if it is not one), the kind is 0 (`webgl`) / 1
-   * (`webgl2`); any other kind answers `none` before the DOM is touched. A
+   * `get-context(canvas, kind)` — the door into the interface. The canvas must
+   * be a live element handle (a foreign or dead handle makes `__lookupElement`
+   * throw, like every other element-taking op); the kind is 0 (`webgl`) / 1
+   * (`webgl2`), any other kind answers `none` before the DOM is touched. A
    * second call for the same canvas and kind answers the SAME handle.
    */
   getContext(canvas: bigint, kind: number): bigint | undefined {
@@ -193,7 +194,14 @@ export const webgl_exports = {
   },
 
   readPixelsRgbaU8(self: bigint, x: number, y: number, width: number, height: number): Uint8Array {
-    const pixels = new Uint8Array(Math.max(0, width) * Math.max(0, height) * 4);
+    // The WIT contract is width * height * 4 bytes. A negative size cannot name
+    // a rectangle: throw rather than clamp the buffer while forwarding the raw
+    // arguments to the DOM (the two would disagree on the same call). A zero
+    // width or height is a legal empty rectangle.
+    if (width < 0 || height < 0) {
+      throw new Error("webgl.read-pixels-rgba-u8: negative size " + width + "x" + height + " is not a rectangle");
+    }
+    const pixels = new Uint8Array(width * height * 4);
     lookupWebglContext(self).readPixels(x, y, width, height, RGBA, UNSIGNED_BYTE, pixels);
     return pixels;
   },

@@ -10,10 +10,14 @@
  * number the element or canvas-2D tables minted is refused before any table
  * is read, and `__lookupElement` refuses ours.
  *
- * Identity is kept in `__nodeIdentity` (object -> the ONE handle it has), so
- * `get-context` asked twice for the same canvas and kind answers the same
- * number: the DOM does (a canvas holds one context per kind), and the guest
- * caches by the raw number.
+ * Identity reuse goes through `__nodeIdentity` (object -> the last handle a
+ * store gave it), restricted to handles from THIS table's own segment — the
+ * other stores ignore handles minted here for the same reason. A repeated
+ * `get-context` for the same canvas and kind answers the same number (the DOM
+ * holds one context per kind; the guest caches by the raw number). An object
+ * that was first stored as a node or an element keeps that number for that
+ * domain and gets a webgl-segment number here; one object can carry several
+ * numbers across the domains, never two in the same domain.
  */
 
 import { HANDLE_SEGMENTS, handleSegment, lookupIn } from "./handleSegments";
@@ -83,9 +87,10 @@ export function storeWebglObject(object: unknown): bigint {
   const key = object as object;
   const known = globalThis.__nodeIdentity.get(key);
   if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.webgl) {
-    // Re-register the forward entry: the identity table is a WeakMap, and a
-    // hit whose forward entry was dropped would answer with a dead handle.
-    globalThis.__webglObjectHandles.set(known, object);
+    // The forward entry is present: within a live instance nothing removes a
+    // single table entry (dispose clears whole tables and replaces
+    // `nodeIdentity` wholesale, so a hit can only name a handle this instance
+    // minted and still holds).
     return known;
   }
   const handle = globalThis.__nextWebglObject++;

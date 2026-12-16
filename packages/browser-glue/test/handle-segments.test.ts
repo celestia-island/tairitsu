@@ -59,12 +59,13 @@ const { COUNTER_SEGMENTS: COUNTER_SEGMENT_MAP } = (await import(
   RUNTIME + "instance.ts"
 )) as unknown as { COUNTER_SEGMENTS: Record<string, string> };
 const {
+  CANVAS_CONTEXT_HANDLE_BIT,
   COUNTER_NAMES,
   createInstance,
   disposeInstance,
   setCurrentInstance,
   installGlobalDelegates,
-} = runtime as unknown as Runtime & { COUNTER_NAMES: readonly string[] };
+} = runtime as unknown as Runtime & { CANVAS_CONTEXT_HANDLE_BIT: bigint; COUNTER_NAMES: readonly string[] };
 const { HANDLE_SEGMENTS, handleSegment, requireSegment, segmentBase, TABLE_SEGMENT_STRIDE } =
   await import(RUNTIME + "handleSegments.ts");
 
@@ -87,6 +88,8 @@ const { wheelEvent_exports } = await import(RUNTIME + "wheelEvent.ts");
 const { pointerEvent_exports } = await import(RUNTIME + "pointerEvent.ts");
 const { nonElementParentNode_exports } = await import(RUNTIME + "nonElementParentNode.ts");
 const { platformHelpers_exports } = await import(RUNTIME + "platformHelpers.ts");
+const { canvasRect_exports } = await import(RUNTIME + "canvasRect.ts");
+const { webgl_exports } = await import(RUNTIME + "webgl.ts");
 // Installs `globalThis.__lookupCssStyleDeclaration` — the reader this file drives
 // for the CSS-declaration row (the module, not the export object, owns it).
 await import(RUNTIME + "elementCssInlineStyle.ts");
@@ -105,6 +108,7 @@ const SEGMENT_MESSAGE: Record<string, string> = {
   listener: "a listener handle (wrong segment)",
   event: "an event handle (wrong segment)",
   canvas: "a canvas-context handle (wrong segment)",
+  webgl: "a webgl-object handle (wrong segment)",
 };
 
 /** One row per handle table that has a counter: how to mint, and how to read. */
@@ -181,6 +185,13 @@ const ROWS: Row[] = [
     accessor: "__nextHandle",
     table: "elementHandles",
     read: (handle) => globalThis.__lookupElement(handle),
+    // #248's canvas arm comes first in `__lookupElement`: a bit-31 handle is
+    // answered with the "not found" sentence, not the guard's (both are
+    // refusals; the arm is pinned by `MUT:segment-canvas-arm-all-copies`).
+    refusal: (handle) =>
+      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+        ? "Element handle " + handle + " not found"
+        : wrongSegment(handle, "element"),
   },
   {
     counter: "nextNodeList",
@@ -250,6 +261,26 @@ const ROWS: Row[] = [
     table: "eventHandles",
     read: (handle) => event_exports.getEventType(handle),
   },
+  {
+    counter: "nextCanvasContext",
+    segment: "canvas",
+    accessor: "__nextCanvasContext",
+    table: "canvasContextHandles",
+    // `canvas-rect.fill-rect` resolves its `self` through `lookupCanvasContext`,
+    // whose wrong-segment sentence predates the label table ("canvas context",
+    // no hyphen) — pinned verbatim here so the two cannot drift silently.
+    read: (handle) => canvasRect_exports.fillRect(handle, 0, 0, 0, 0),
+    refusal: (handle) => "handle " + handle + " is not a canvas context handle (wrong segment)",
+  },
+  {
+    counter: "nextWebglObject",
+    segment: "webgl",
+    accessor: "__nextWebglObject",
+    table: "webglObjectHandles",
+    // `webgl.clear` resolves its `self` through `lookupWebglContext` ->
+    // `lookupWebglObject` -> `lookupIn`, so the guard fires before the table.
+    read: (handle) => webgl_exports.clear(handle, 0),
+  },
 ];
 
 /**
@@ -281,17 +312,29 @@ const EXTRA_READERS: ExtraReader[] = [
     read: (handle) => globalThis.__lookupNode(handle),
     // `__lookupNode`'s miss text is its own ("Node handle N not found"); the
     // wrong-segment refusal is the shared sentence, so the guard is what fires.
-    refusal: (handle) => wrongSegment(handle, "element"),
+    // #248's canvas arm fires FIRST for a bit-31 handle (same order as element).
+    refusal: (handle) =>
+      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+        ? "Node handle " + handle + " not found"
+        : wrongSegment(handle, "element"),
   },
   {
     segment: "element",
     label: "helpers.lookupElement (module twin)",
     read: (handle) => moduleLookupElement(handle),
+    refusal: (handle) =>
+      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+        ? "Element handle " + handle + " not found"
+        : wrongSegment(handle, "element"),
   },
   {
     segment: "element",
     label: "helpers.lookupNode (module twin)",
     read: (handle) => moduleLookupNode(handle),
+    refusal: (handle) =>
+      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+        ? "Node handle " + handle + " not found"
+        : wrongSegment(handle, "element"),
   },
   {
     segment: "element",
@@ -378,6 +421,8 @@ const SEGMENT_TABLE: Record<string, string> = {
   mediaQueryList: "mediaQueryListHandles",
   listener: "listenerHandles",
   event: "eventHandles",
+  canvas: "canvasContextHandles",
+  webgl: "webglObjectHandles",
 };
 
 /** The DOMRect table: a counter and a minting site, and no reader of its own. */
@@ -594,6 +639,10 @@ test("MUT:segment-covers-every-counter — the segment table and the counter bag
     assert.ok(
       segments.includes("canvas"),
       "MUT:segment-covers-every-counter — the canvas segment #248 needs is missing",
+    );
+    assert.ok(
+      segments.includes("webgl"),
+      "MUT:segment-covers-every-counter — the webgl segment the WebGL interface needs is missing",
     );
     // …and `COUNTER_NAMES` (the `globalThis.__next*` accessor list, a second list
     // only because a runtime loop cannot turn a type into identifiers) is exactly

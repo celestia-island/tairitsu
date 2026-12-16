@@ -70,11 +70,12 @@
  *   16    canvas / bit 31           `CANVAS_CONTEXT_HANDLE_BIT`
  *   17–31 free ids, BIT 31 SET      must NOT be allocated (canvas bit)
  *
- * The bit-31-clean band is now FULL (0–15): the next table anyone adds has no
- * slice left that the canvas-bit tests would not misread. That is the point to
- * replace the bit-31 tests in `helpers.ts` / `canvasShared.ts` with slice tests
- * (`requireSegment`) and open ids 17–31 — not to squeeze a table into a slice
- * another table already owns. The mirror's `test/handle-segments.test.mjs`
+ * Every id of the bit-31-clean band 0–15 is allocated now (`canvas: 16n` sits
+ * outside it, and sets the bit): the next table anyone adds has no bit-31-clean
+ * slice left that the canvas-bit tests would not misread. That is
+ * the point to replace the bit-31 tests in `helpers.ts` / `canvasShared.ts`
+ * with slice tests (`requireSegment`) and open ids 17–31 — not to squeeze a
+ * table into a slice another table already owns. The mirror's `test/handle-segments.test.mjs`
  * `MUT:mirror-segments-avoid-bit31` pins its own rows stay bit-31-clean.
  *
  * Overflow of one counter is a real, bounded failure mode and worth stating

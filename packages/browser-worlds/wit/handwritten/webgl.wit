@@ -27,9 +27,12 @@ interface webgl {
     /// `kind` naming the context string the DOM takes: `0` = `"webgl"`,
     /// `1` = `"webgl2"`. Anything else answers `none`.
     ///
-    /// `none` is the DOM's `null`: the handle is not a canvas, or the browser
-    /// refused the context (no WebGL on this machine, one context per canvas per
-    /// type, a lost context). Asking twice for the same kind answers the SAME
+    /// `none` is the DOM's `null`: the browser refused the context (no WebGL on
+    /// this machine, one context per canvas per type, a lost context) or the
+    /// element is not a canvas (its `getContext` is not a function). A `canvas`
+    /// handle that is not a live element handle is refused before the DOM is
+    /// touched — the host throws, like every other element-taking op; it is not
+    /// an arm of this `none`. Asking twice for the same kind answers the SAME
     /// handle — a canvas holds one context per kind.
     get-context: func(canvas: u64, kind: u8) -> option<context-handle>;
 

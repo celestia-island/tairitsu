@@ -27,9 +27,9 @@ world browser-full {
     import console;
     import event-target;
     import island-markdown;
-    import webgl;
     import platform-helpers;
     import component-types;
+    import webgl;
     import credential;
     import credential-user-data;
     import credentials-container;
