@@ -1424,6 +1424,42 @@ mod tests {
                     let _ = dump.as_object_mut().expect("object").remove("settings");
                 }),
             ),
+            // MUT:wiring-settings-default-script — `set default-script` makes
+            // `Recipe::is_script` true for every recipe, so the gate runs through
+            // script-interpreter instead of the shell while its body is unchanged.
+            (
+                "wiring-settings-default-script",
+                "a gate recipe must run as a shell command, not a script file",
+                Box::new(|dump| {
+                    dump["settings"]["default_script"] = serde_json::Value::Bool(true);
+                }),
+            ),
+            // MUT:wiring-settings-script-interpreter — a non-null
+            // `script-interpreter` is refused (just 1.59 skips the field in its
+            // dump, so this is the forward-compatible shape).
+            (
+                "wiring-settings-script-interpreter",
+                "`settings.script_interpreter` is set",
+                Box::new(|dump| {
+                    dump["settings"]["script_interpreter"] =
+                        serde_json::json!(["/bin/true"]);
+                }),
+            ),
+            // MUT:wiring-gate-recipe-deps — a gate recipe with a dependency runs
+            // that dependency first; the body can be intact and still not be the
+            // only thing executed.
+            (
+                "wiring-gate-recipe-deps",
+                "a gate recipe must have no dependencies",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-check"]["dependencies"] =
+                        serde_json::json!([{
+                            "arguments": [],
+                            "recipe": "wit-sync-check",
+                            "star": null
+                        }]);
+                }),
+            ),
             // MUT:wiring-test-closure-dep-removed — `ci` alone is not enough:
             // .github/workflows/test.yml runs `just test`, so dropping the gate
             // from `test` must red while `ci` still carries it.
@@ -1546,6 +1582,26 @@ mod tests {
             printed.starts_with(&format!("@{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n")),
             "MUT:wiring-at-prefix-print: got {printed:?}"
         );
+
+        // MUT:wiring-settings-indentation-absent — a just 1.53.0 dump predates
+        // `settings.indentation` (1.56.0), so its absence must parse and fall
+        // back to a four-space render.
+        let mut dump = fixture_dump();
+        let _ = dump["settings"]
+            .as_object_mut()
+            .expect("settings")
+            .remove("indentation");
+        let graph = parse_dump(&dump.to_string()).expect("1.53-shaped dump parses");
+        assert_eq!(
+            wiring_problems_from_graph(&graph),
+            Vec::<String>::new(),
+            "MUT:wiring-settings-indentation-absent: a dump without indentation is healthy"
+        );
+        assert_eq!(
+            print_wiring_from_graph(&graph).expect("renders"),
+            format!("{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n"),
+            "MUT:wiring-settings-indentation-absent: four spaces when indentation is absent"
+        );
     }
 
     /// MUT:wiring-print-indent — --print-wiring must render the justfile's own
@@ -1567,6 +1623,19 @@ mod tests {
             pinned,
             format!("{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n"),
             "MUT:wiring-print-indent: the default render is four spaces"
+        );
+        // MUT:wiring-print-indent-settings — the graph's own
+        // `settings.indentation` must be honoured by print_wiring_from_graph
+        // (the `or_else(graph.indentation)` arm), not only an explicit indent.
+        let mut dump: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/justfile.dump.json"))
+                .expect("fixture JSON");
+        dump["settings"]["indentation"] = serde_json::json!("\t");
+        let tab_graph = parse_dump(&dump.to_string()).expect("tab indentation parses");
+        assert_eq!(
+            print_wiring_from_graph(&tab_graph).expect("renders"),
+            format!("{WIRING_RECIPE}:\n\t{WIRING_COMMAND}\n"),
+            "MUT:wiring-print-indent-settings: settings.indentation must drive the render"
         );
     }
 

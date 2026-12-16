@@ -64,6 +64,10 @@ pub const JUST_BIN_ENV: &str = "JUST_BIN";
 ///   1.53.0). A 1.15.0 binary fails with `error: Unknown start of token:
 ///   import?` before the gate can say anything useful about versions, so the
 ///   floor is raised to the point where `--dump` actually succeeds.
+///
+/// At 1.53.0 the dump always carries `attributes` (added 1.39.0) while
+/// `settings.indentation` is absent until 1.56.0; the parser tolerates the
+/// absent field and `--print-wiring` falls back to four spaces.
 pub const MIN_JUST_VERSION: (u64, u64, u64) = (1, 53, 0);
 
 /// How a body line fragment is represented in the dump: literal text, or an
@@ -101,6 +105,15 @@ pub struct RecipeGraph {
     /// `None` when the justfile leaves it free (just then accepts any single
     /// consistent indent, including a tab).
     pub indentation: Option<String>,
+    /// `settings.default_script`. `Recipe::is_script` is
+    /// `shebang || settings.default_script`, so this one flag turns every
+    /// recipe - the gate included - into a script executed by
+    /// `script-interpreter` instead of the shell, with the body text unchanged.
+    pub default_script: bool,
+    /// `settings.script_interpreter` when a dump carries it. just 1.59 marks
+    /// the field `#[serde(skip)]`, so it is absent there; the gate still refuses
+    /// it when present (and refuses `default_script` outright).
+    pub script_interpreter: Option<Value>,
 }
 
 /// Parse and validate one recipe from the dump.
@@ -260,6 +273,32 @@ fn parse_indentation(settings: Option<Value>) -> Result<Option<String>, String> 
     }
 }
 
+fn parse_default_script(settings: Option<Value>) -> Result<bool, String> {
+    let Some(object) = parse_settings(settings)? else {
+        return Ok(false);
+    };
+    match object.get("default_script") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(flag)) => Ok(*flag),
+        Some(_) => Err("just dump: `settings.default_script` is not a boolean".to_string()),
+    }
+}
+
+fn parse_script_interpreter(settings: Option<Value>) -> Result<Option<Value>, String> {
+    let Some(object) = parse_settings(settings)? else {
+        return Ok(None);
+    };
+    // just serializes the field as `script_interpreter`; accept the kebab
+    // spelling too in case a future dump uses the justfile setting name.
+    let value = object
+        .get("script_interpreter")
+        .or_else(|| object.get("script-interpreter"));
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => Ok(Some(value.clone())),
+    }
+}
+
 /// Parse the complete `just --dump --dump-format json` output.
 ///
 /// Missing or mistyped fields are refusals, never defaults: the gate must not
@@ -291,11 +330,15 @@ pub(crate) fn parse_dump(text: &str) -> Result<RecipeGraph, String> {
             .clone(),
     );
     let shell = parse_shell(settings.clone())?;
-    let indentation = parse_indentation(settings)?;
+    let indentation = parse_indentation(settings.clone())?;
+    let default_script = parse_default_script(settings.clone())?;
+    let script_interpreter = parse_script_interpreter(settings)?;
     Ok(RecipeGraph {
         recipes,
         shell,
         indentation,
+        default_script,
+        script_interpreter,
     })
 }
 
@@ -537,6 +580,18 @@ fn recipe_problems(
                     recipe.parameters
                 ));
             }
+            // A gate recipe carries no dependencies: just runs them before the
+            // body, so `bootstrap-order-check: side-effect` runs an injected
+            // recipe and only THEN prints the green line. The wiring closures
+            // already pull the gate in by name; a gate recipe needs nothing
+            // else.
+            if !recipe.dependencies.is_empty() {
+                problems.push(format!(
+                    "justfile: the `{recipe_name}` recipe has {} dependency(ies) {:?} - a gate recipe must have no dependencies: just runs them before the body, so they can inject side effects or change what the body sees",
+                    recipe.dependencies.len(),
+                    recipe.dependencies
+                ));
+            }
             // A gate recipe carries no attribute. The allowlist is empty on
             // purpose: `[script(/bin/true)]` replaces the body outright,
             // `[confirm(..)]` refuses to run non-interactively,
@@ -615,6 +670,16 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
     let mut problems = Vec::new();
     if let Some(problem) = shell_problem(graph.shell.as_ref()) {
         problems.push(problem);
+    }
+    if graph.default_script {
+        problems.push(
+            "justfile: `settings.default_script` is true - a gate recipe must run as a shell command, not a script file: with default-script just executes every recipe body (the gate included) through `script-interpreter`, so the body text is no longer the command that runs".to_string(),
+        );
+    }
+    if let Some(interpreter) = &graph.script_interpreter {
+        problems.push(format!(
+            "justfile: `settings.script_interpreter` is set ({interpreter}) - a gate recipe must run as a shell command, not a script file: just would hand every script recipe to that interpreter instead of the shell"
+        ));
     }
     if let Some(ci) = graph.recipes.get(CI_RECIPE) {
         if ci.parameters != 0 {
