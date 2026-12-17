@@ -84,3 +84,10 @@ Cargo.lock
 
 # mimosa security-scan state
 .mimosa/
+
+# MoonBit examples build into target/ (`just moonbit-qr-example`,
+# `just moonbit-reserved-example`). These two lines are the leftovers from when
+# the QR recipe wrote into the source directory; kept so an old checkout with a
+# stale `gen-tree` does not get committed by accident.
+examples/moonbit-qr/gen-tree/
+examples/moonbit-qr/*.wasm
