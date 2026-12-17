@@ -143,8 +143,8 @@ function fakeWebGLCanvas(opts: FakeOptions = {}) {
     useProgram: record("useProgram"),
     deleteProgram: record("deleteProgram"),
     getAttribLocation(...a: unknown[]) { calls.push(["getAttribLocation", ...a]); return 1; },
-    getUniformLocation(_program: unknown, name: string) {
-      calls.push(["getUniformLocation", name]);
+    getUniformLocation(program: unknown, name: string) {
+      calls.push(["getUniformLocation", program, name]);
       return name === "missing" ? null : objects.location;
     },
     createBuffer() {
@@ -395,8 +395,11 @@ test("every op reaches the context with exactly the arguments the guest passed",
     };
 
     // framebuffer — the fractions are the point (D6).
-    glue.clearColor(ctx, 0.2, 0.4, 0.6, 1.0);
-    assert.deepEqual(one("clearColor"), ["clearColor", 0.2, 0.4, 0.6, 1]);
+    // No argument equals the constant a regression would hard-code (round-9
+    // adversarial finding: alpha 1.0, normalized false, first 0, x 0 were
+    // invisible to a dropped or default-substituted argument).
+    glue.clearColor(ctx, 0.2, 0.4, 0.6, 0.75);
+    assert.deepEqual(one("clearColor"), ["clearColor", 0.2, 0.4, 0.6, 0.75]);
     glue.clear(ctx, 0x4000 | 0x100);
     assert.deepEqual(one("clear"), ["clear", 0x4100]);
     // Distinct adjacent values on purpose: with equal pairs a transposed
@@ -433,7 +436,7 @@ test("every op reaches the context with exactly the arguments the guest passed",
     assert.equal(glue.getAttribLocation(ctx, program, "p"), 1);
     const uColor = glue.getUniformLocation(ctx, program, "u_color");
     assert.deepEqual(one("getAttribLocation"), ["getAttribLocation", { tag: "program" }, "p"]);
-    assert.equal(one("getUniformLocation")[1], "u_color");
+    assert.equal(one("getUniformLocation")[2], "u_color");
     assert.deepEqual(calls.filter(([n]) => n === "attachShader"), [
       ["attachShader", { tag: "program" }, vsObject],
       ["attachShader", { tag: "program" }, fsObject],
@@ -454,8 +457,8 @@ test("every op reaches the context with exactly the arguments the guest passed",
     glue.enableVertexAttribArray(ctx, 1);
     assert.deepEqual(one("enableVertexAttribArray"), ["enableVertexAttribArray", 1]);
     // Distinct stride / offset: with 0/0 a swap was invisible (R1 finding).
-    glue.vertexAttribPointer(ctx, 1, 2, false, 8, 12);
-    assert.deepEqual(one("vertexAttribPointer"), ["vertexAttribPointer", 1, 2, GL.FLOAT, false, 8, 12], "type is the FLOAT the WIT fixes");
+    glue.vertexAttribPointer(ctx, 1, 2, true, 8, 12);
+    assert.deepEqual(one("vertexAttribPointer"), ["vertexAttribPointer", 1, 2, GL.FLOAT, true, 8, 12], "type is the FLOAT the WIT fixes; normalized reaches the DOM as given");
 
     // uniforms and drawing
     glue.uniform1f(ctx, uColor, 0.5);
@@ -469,15 +472,15 @@ test("every op reaches the context with exactly the arguments the guest passed",
     assert.deepEqual(one("uniform3f"), ["uniform3f", location, 1, 0.5, 0.25]);
     assert.deepEqual(one("uniform4f"), ["uniform4f", location, 1, 0.5, 0.25, 1]);
     assert.deepEqual(one("uniform1i"), ["uniform1i", location, -1]);
-    glue.drawArrays(ctx, 0x4, 0, 3);
-    assert.deepEqual(one("drawArrays"), ["drawArrays", 0x4, 0, 3]);
+    glue.drawArrays(ctx, 0x4, 2, 3);
+    assert.deepEqual(one("drawArrays"), ["drawArrays", 0x4, 2, 3]);
     glue.drawElements(ctx, 0x4, 3, 0x1403, 0);
     assert.deepEqual(one("drawElements"), ["drawElements", 0x4, 3, 0x1403, 0]);
 
     // readback
-    const pixels = glue.readPixelsRgbaU8(ctx, 0, 0, 2, 1);
+    const pixels = glue.readPixelsRgbaU8(ctx, 3, 1, 2, 1);
     assert.ok(pixels instanceof Uint8Array, "readback is a list<u8>");
-    assert.deepEqual(one("readPixels"), ["readPixels", 0, 0, 2, 1, GL.RGBA, GL.UNSIGNED_BYTE]);
+    assert.deepEqual(one("readPixels"), ["readPixels", 3, 1, 2, 1, GL.RGBA, GL.UNSIGNED_BYTE]);
     assert.deepEqual(pixels, new Uint8Array([0, 7, 14, 21, 28, 35, 42, 49]), "the bytes the DOM wrote come back unchanged (width * height * 4)");
 
     glue.deleteShader(ctx, vs);
@@ -485,6 +488,48 @@ test("every op reaches the context with exactly the arguments the guest passed",
     assert.deepEqual(one("deleteShader"), ["deleteShader", vsObject]);
     assert.deepEqual(one("deleteProgram"), ["deleteProgram", { tag: "program" }]);
     assert.deepEqual(calls.filter(([n]) => n === "shaderSource").map((c) => c[1]), [vsObject, fsObject], "each shader source reaches its own shader");
+
+    // MUT:webgl-forwarding-every-argument — the nine ops whose arguments no
+    // earlier assertion covered (round-9 adversarial finding): the DOM must
+    // receive the RESOLVED object (never the raw bigint handle), the exact
+    // source text, and the exact pname — a raw-handle edit throws in a real
+    // browser, but a dropped text or a hardcoded pname is silent.
+    const shaderSourceCalls = calls.filter(([n]) => n === "shaderSource");
+    assert.deepEqual(shaderSourceCalls, [
+      ["shaderSource", vsObject, "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }"],
+      ["shaderSource", fsObject, "precision mediump float; void main(){ gl_FragColor = vec4(1.0, 0.5, 0.25, 1.0); }"],
+    ], "the source text reaches its own shader, both times");
+    assert.deepEqual(calls.filter(([n]) => n === "compileShader"), [
+      ["compileShader", vsObject],
+      ["compileShader", fsObject],
+    ], "each compile reaches its own shader");
+    assert.deepEqual(one("getShaderParameter"), ["getShaderParameter", vsObject, 0x8b81], "the shader object and the pname, both forwarded");
+    assert.deepEqual(one("getShaderInfoLog"), ["getShaderInfoLog", vsObject]);
+    assert.deepEqual(one("linkProgram"), ["linkProgram", { tag: "program" }]);
+    assert.deepEqual(one("getProgramParameter"), ["getProgramParameter", { tag: "program" }, 0x8b82]);
+    assert.deepEqual(one("getProgramInfoLog"), ["getProgramInfoLog", { tag: "program" }]);
+    assert.deepEqual(one("useProgram"), ["useProgram", { tag: "program" }]);
+    assert.deepEqual(one("getUniformLocation"), ["getUniformLocation", { tag: "program" }, "u_color"], "the program object and the name, both forwarded");
+  });
+});
+
+// The `option<bool>` null arm: a status query answering null (an unusable
+// shader, a lost parameter) must cross as the WIT none, never as `false`.
+// MUT:webgl-optional-bool-null-arm
+test("a null status query answers none, not false", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    const shader = glue.createShader(ctx, 0x8b31);
+    const program = glue.createProgram(ctx);
+    // Make the fake answer null for these two queries only.
+    const gl = element.getContext("webgl2") as Record<string, (...a: unknown[]) => unknown>;
+    gl.getShaderParameter = () => null;
+    gl.getProgramParameter = () => null;
+    assert.equal(glue.getShaderParameter(ctx, shader, 0x8b81), undefined, "null status is none");
+    assert.equal(glue.getProgramParameter(ctx, program, 0x8b82), undefined, "null status is none");
   });
 });
 
