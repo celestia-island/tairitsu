@@ -99,7 +99,7 @@ impl ChildCache {
 #[derive(Debug, Default)]
 pub struct PatchMemo {
     children: HashMap<u64, ChildCache>,
-    node_types: HashMap<u64, u8>,
+    node_types: HashMap<u64, u16>,
 }
 
 impl PatchMemo {
@@ -125,12 +125,12 @@ impl PatchMemo {
     }
 
     /// Cached node type for `handle`.
-    pub fn cached_node_type(&self, handle: u64) -> Option<u8> {
+    pub fn cached_node_type(&self, handle: u64) -> Option<u16> {
         self.node_types.get(&handle).copied()
     }
 
     /// Record the node type of `handle`.
-    pub fn store_node_type(&mut self, handle: u64, node_type: u8) {
+    pub fn store_node_type(&mut self, handle: u64, node_type: u16) {
         self.node_types.insert(handle, node_type);
     }
 
@@ -277,7 +277,7 @@ mod tests {
     /// memo is meant to remove.
     struct FakeDom {
         children: HashMap<u64, Vec<u64>>,
-        node_types: HashMap<u64, u8>,
+        node_types: HashMap<u64, u16>,
         list_handles: HashMap<u64, u64>,
         next_list: u64,
         node_type_calls: usize,
@@ -308,7 +308,7 @@ mod tests {
             self.node_types.insert(parent, 1);
         }
 
-        fn node_type(&mut self, memo: &mut PatchMemo, handle: u64) -> u8 {
+        fn node_type(&mut self, memo: &mut PatchMemo, handle: u64) -> u16 {
             if let Some(t) = memo.cached_node_type(handle) {
                 return t;
             }

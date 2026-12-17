@@ -1838,10 +1838,16 @@ pub mod wasm_impl {
                     }
                 },
                 append_child: |parent, child| {
-                    bindings::tairitsu_browser::full::node::append_child(parent, child)
+                    let appended =
+                        bindings::tairitsu_browser::full::node::append_child(parent, child);
+                    with_patch_memo(|memo| memo.note_append(parent, child));
+                    appended
                 },
                 remove_child: |parent, child| {
-                    bindings::tairitsu_browser::full::node::remove_child(parent, child)
+                    let removed =
+                        bindings::tairitsu_browser::full::node::remove_child(parent, child);
+                    with_patch_memo(|memo| memo.note_child_removed(parent, child));
+                    removed
                 },
                 get_computed_style_value: |el, prop| {
                     let style =
@@ -3945,10 +3951,10 @@ pub mod wasm_impl {
     /// flushes; clear() (navigation / a full cache clear) drops it.
     fn node_type_of(handle: u64) -> u16 {
         if let Some(cached) = with_patch_memo(|memo| memo.cached_node_type(handle)) {
-            return cached as u16;
+            return cached;
         }
         let node_type = bindings::tairitsu_browser::full::node::get_node_type(handle);
-        with_patch_memo(|memo| memo.store_node_type(handle, node_type as u8));
+        with_patch_memo(|memo| memo.store_node_type(handle, node_type));
         node_type
     }
 
