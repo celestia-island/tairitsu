@@ -196,8 +196,10 @@ NODE_TIMEOUT_SECONDS = 180
 EXPECTED_ARITY_COMPARED = 364
 EXPECTED_ARITY_ALLOWED = 3
 # The mirror arm's pins, same shape and same rule (an EQUALITY, changed only with every
-# digit accounted for). 324 against the runtime's 329, every op of the difference named:
-#   * 21 ops the runtime compares and the mirror does not export: the canvas host path's
+# digit accounted for). 324 against the runtime's 364, every op of the difference named:
+#   * 56 ops the runtime compares and the mirror does not export: the 35 `webgl` ops (the
+#     mirror publishes no WebGL glue; the runtime's 364 above includes them) plus the
+#     canvas host path's
 #     full-signature stubs (canvas-fill-stroke-styles 7, canvas-rect 1, html-canvas-element
 #     7 — the mirror publishes those three interfaces with fewer ops and no stubs),
 #     island-markdown.render (host-only JS, not mirrored), media-query-list
@@ -208,8 +210,10 @@ EXPECTED_ARITY_ALLOWED = 3
 #     get-inner-html / request-fullscreen, html-input-element get-files / get-form /
 #     get-labels / get-list / get-validity / set-files, html-option-element.get-form,
 #     node.get-parent-node, window.get-scroll-y.
-# 329 - 21 + 16 = 324. The three allowances are the three adapters the mirror arm found
-# disagreeing on the day it was wired (create-element, request-fullscreen: a trailing
+# Before `webgl` (#263) the runtime pin was 329 and the first list was 21: 329 - 21 + 16
+# = 324. Today: 364 - 56 + 16 = 324 — the mirror pin did not move because the mirror
+# publishes no webgl glue. The three allowances are the three adapters the mirror arm
+# found disagreeing on the day it was wired (create-element, request-fullscreen: a trailing
 # `options` the adapter omits; exec-command: a recorded defect — see the mirror's tsv).
 EXPECTED_MIRROR_ARITY_COMPARED = 324
 EXPECTED_MIRROR_ARITY_ALLOWED = 3
