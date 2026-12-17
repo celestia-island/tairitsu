@@ -402,10 +402,12 @@ test("every op reaches the context with exactly the arguments the guest passed",
     const ctx = glue.getContext(canvas, 1);
     const one = (name: string) => {
       const hits = calls.filter(([n]) => n === name);
-      // Lazy message: a raw-handle regression puts a bigint in `hits`, and an
-      // eager JSON.stringify would throw BEFORE this assertion — reporting a
-      // serialization crash instead of the mismatch (round-9 mutation seat).
-      assert.equal(hits.length, 1, () => `${name} must be forwarded exactly once; got ${hits.length}`);
+      // The message interpolates only the COUNT, never the rows: a raw-handle
+      // regression puts a bigint in `hits`, and JSON.stringify would throw
+      // before this assertion could report the mismatch (round-9 mutation seat).
+      // A plain string, not a function — Node's assert.equal does not invoke a
+      // function message, it prints its source (round-4 mutation seat).
+      assert.equal(hits.length, 1, `${name} must be forwarded exactly once; got ${hits.length}`);
       return hits[0];
     };
     /** The two-call form: an argument hard-coded to ONE value can only be
@@ -413,7 +415,7 @@ test("every op reaches the context with exactly the arguments the guest passed",
      *  finding — a single call cannot distinguish pass-through from a constant). */
     const pair = (name: string) => {
       const hits = calls.filter(([n]) => n === name);
-      assert.equal(hits.length, 2, () => `${name} must be forwarded exactly twice; got ${hits.length}`);
+      assert.equal(hits.length, 2, `${name} must be forwarded exactly twice; got ${hits.length}`);
       return hits;
     };
 
