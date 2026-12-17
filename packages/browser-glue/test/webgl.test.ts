@@ -445,8 +445,9 @@ test("every op reaches the context with exactly the arguments the guest passed",
     //      transposition reds (round 1);
     //   3. object arguments are asserted as the RESOLVED DOM object, so a raw
     //      bigint handle reds (round 9 of #263).
-    // Measured twice, independently: 49 mutations across these three classes
-    // (adversarial seat) and 65 more (mutation seat) — 0 survive.
+    // MUT:webgl-forwarding-every-argument covers all three clauses; measured
+    // twice, independently: 49 mutations across them (adversarial seat) and 65
+    // more (mutation seat) — 0 survive.
     glue.viewport(ctx, 3, 5, 64, 48);
     glue.viewport(ctx, 7, 11, 320, 240);
     assert.deepEqual(pair("viewport"), [
