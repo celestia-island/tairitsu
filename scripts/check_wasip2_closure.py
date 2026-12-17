@@ -999,6 +999,12 @@ def selftest() -> int:
     fake_cargo.chmod(0o755)
     probe_dir = Path(tempfile.mkdtemp(prefix="cg-probe-hikari-"))
     (probe_dir / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+    # Bound here, not inside the try: the finally below names them, and an
+    # early `return 1` (a FAIL line) would otherwise raise UnboundLocalError
+    # from the cleanup — an exit 1 colliding with the "forbidden package" code
+    # this file guards (s3-delta: measured on two failing paths).
+    probe_git = None
+    probe_nogit = None
     saved_entries = DELIVERY_CRATES
     saved_env = os.environ.get(HIKARI_ENV)
     try:
@@ -1151,8 +1157,10 @@ def selftest() -> int:
             os.environ[HIKARI_ENV] = saved_env
         shutil.rmtree(fake_bin, ignore_errors=True)
         shutil.rmtree(probe_dir, ignore_errors=True)
-        shutil.rmtree(probe_git, ignore_errors=True)
-        shutil.rmtree(probe_nogit, ignore_errors=True)
+        if probe_git is not None:
+            shutil.rmtree(probe_git, ignore_errors=True)
+        if probe_nogit is not None:
+            shutil.rmtree(probe_nogit, ignore_errors=True)
 
     # The raw-text belt-and-braces re-run is a THIRD `cargo tree` per entry. Its
     # failure must come back as rc 2; escaping as a `GateError` would exit 1,
