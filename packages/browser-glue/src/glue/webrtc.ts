@@ -1204,6 +1204,7 @@ export function getTransceivers(self: bigint): (bigint)[] {
 export function addTrack(self: bigint, track: bigint, streams: (bigint)[]): bigint {
   const obj = lookupRTCPeerConnection(self);
   const _callResult = obj.addTrack(lookupOptionMediaStreamTrack(track) as any, ...Array.from(streams).map((h: bigint) => lookupMediaStream(h)));
+  if (_callResult === null) return 0n;
   const handle = _nextRtcRtpSender++;
   _rtcRtpSenderHandles.set(handle, _callResult);
   return handle;
@@ -1223,6 +1224,7 @@ export function removeTrack(self: bigint, sender: bigint): void {
 export function addTransceiver(self: bigint, trackOrKind: string, init: bigint | undefined): bigint {
   const obj = lookupRTCPeerConnection(self);
   const _callResult = obj.addTransceiver(trackOrKind as any, init as any);
+  if (_callResult === null) return 0n;
   const handle = _nextRtcRtpTransceiver++;
   _rtcRtpTransceiverHandles.set(handle, _callResult);
   return handle;
@@ -1262,6 +1264,7 @@ export function getSctp(self: bigint): bigint | undefined {
 export function createDataChannel(self: bigint, label: string, dataChannelDict: bigint | undefined): bigint {
   const obj = lookupRTCPeerConnection(self);
   const _callResult = obj.createDataChannel(label as any, dataChannelDict as any);
+  if (_callResult === null) return 0n;
   const handle = _nextRTCDataChannel++;
   _rtcDataChannelhandles.set(handle, _callResult);
   return handle;
@@ -1384,6 +1387,7 @@ export function getSdp(self: bigint): string {
 export function RtcSessionDescriptionToJson(self: bigint): bigint {
   const obj = lookupRTCSessionDescription(self);
   const _callResult = obj.toJSON();
+  if (_callResult === null) return 0n;
   const handle = _nextAny++;
   _anyHandles.set(handle, _callResult);
   return handle;
@@ -1601,6 +1605,7 @@ export function RtcIceCandidateGetUrl(self: bigint): string | undefined {
 export function RtcIceCandidateToJson(self: bigint): bigint {
   const obj = lookupRTCIceCandidate(self);
   const _callResult = obj.toJSON();
+  if (_callResult === null) return 0n;
   const handle = _nextAny++;
   _anyHandles.set(handle, _callResult);
   return handle;

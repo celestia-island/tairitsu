@@ -1696,6 +1696,7 @@ export function AudioDataCopyTo(self: bigint, destination: bigint, options: any)
 export function AudioDataClone(self: bigint): bigint {
   const obj = lookupAudioData(self);
   const _callResult = obj.clone();
+  if (_callResult === null) return 0n;
   const handle = _nextAudioData++;
   _audioDatahandles.set(handle, _callResult);
   return handle;
@@ -1920,6 +1921,7 @@ export function pollCopyTo(requestId: bigint): { ok: true; value: bigint } | { o
 export function VideoFrameClone(self: bigint): bigint {
   const obj = lookupVideoFrame(self);
   const _callResult = obj.clone();
+  if (_callResult === null) return 0n;
   const handle = _nextVideoFrame++;
   _videoFramehandles.set(handle, _callResult);
   return handle;
@@ -2016,6 +2018,7 @@ export function getFullRange(self: bigint): boolean | undefined {
 export function toJson(self: bigint): bigint {
   const obj = lookupVideoColorSpace(self);
   const _callResult = obj.toJSON();
+  if (_callResult === null) return 0n;
   const handle = _nextAny++;
   _anyHandles.set(handle, _callResult);
   return handle;
@@ -2851,6 +2854,7 @@ export function copyTexSubImage2D(self: bigint, target: bigint, level: bigint, x
 export function createBuffer(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createBuffer();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2862,6 +2866,7 @@ export function createBuffer(self: bigint): bigint {
 export function createFramebuffer(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createFramebuffer();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2873,6 +2878,7 @@ export function createFramebuffer(self: bigint): bigint {
 export function createProgram(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createProgram();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2884,6 +2890,7 @@ export function createProgram(self: bigint): bigint {
 export function createRenderbuffer(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createRenderbuffer();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2907,6 +2914,7 @@ export function createShader(self: bigint, type: bigint): bigint | undefined {
 export function createTexture(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createTexture();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4269,6 +4277,7 @@ export function clearBufferfi(self: bigint, buffer: bigint, drawbuffer: bigint, 
 export function createQuery(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createQuery();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4335,6 +4344,7 @@ export function getQueryParameter(self: bigint, query: bigint, pname: bigint): b
 export function createSampler(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createSampler();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4452,6 +4462,7 @@ export function getSyncParameter(self: bigint, sync: bigint, pname: bigint): big
 export function createTransformFeedback(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createTransformFeedback();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4631,6 +4642,7 @@ export function uniformBlockBinding(self: bigint, program: bigint, uniformBlockI
 export function createVertexArray(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createVertexArray();
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;

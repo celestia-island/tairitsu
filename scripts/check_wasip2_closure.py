@@ -289,6 +289,27 @@ def _deliveries() -> tuple[Delivery, ...]:
     return tuple(out)
 
 
+def _checkout_revision(directory: Path) -> str:
+    """The short git revision of an asserted checkout, or "".
+
+    The sibling default is documented (see `HIKARI_MANIFEST_DIR` above), and the
+    report already names the discovery source — but a reader could not tell
+    WHICH hikari that sibling actually is. An OTHER-VERSION sibling would make
+    this gate judge a hikari that is not the locked one (round-9 seam S3). The
+    revision is printed so the fact is visible; it never changes the verdict —
+    locating the workspace is still the documented rule. (A dirty tree is NOT
+    visible here: `rev-parse --short HEAD` answers the same sha either way.)
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(directory), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
 def resolve_manifest(entry: Delivery) -> tuple[Path | None, str]:
     """`(--manifest-path` directory, how it was found). `None` = this workspace.
 
@@ -585,13 +606,14 @@ def check(cargo: str, strict: bool = False) -> int:
         f"crates on `--target {TARGET}`"
     )
     for label, directory, source in asserted:
+        rev = _checkout_revision(Path(directory))
         hint = (
             f"  ({source}; not {HIKARI_ENV}, so set that to assert a specific "
             "hikari checkout)"
             if source.startswith("sibling")
             else ""
         )
-        print(f"    asserted {label} from {directory}{hint}")
+        print(f"    asserted {label} from {directory}{' @ ' + rev if rev else ''}{hint}")
     return 0
 
 
@@ -977,6 +999,12 @@ def selftest() -> int:
     fake_cargo.chmod(0o755)
     probe_dir = Path(tempfile.mkdtemp(prefix="cg-probe-hikari-"))
     (probe_dir / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+    # Bound here, not inside the try: the finally below names them, and an
+    # early `return 1` (a FAIL line) would otherwise raise UnboundLocalError
+    # from the cleanup — an exit 1 colliding with the "forbidden package" code
+    # this file guards (s3-delta: measured on two failing paths).
+    probe_git = None
+    probe_nogit = None
     saved_entries = DELIVERY_CRATES
     saved_env = os.environ.get(HIKARI_ENV)
     try:
@@ -1034,6 +1062,40 @@ def selftest() -> int:
             )
             return 1
         print("ok   the asserted hikari directory and its source are reported")
+
+        # The revision suffix: `_checkout_revision` answers the checkout's short sha,
+        # and the report carries it. Pinned here rather than by grepping the source
+        # (the file's own doctrine); a neutered `return ""` reds this case.
+        probe_git = Path(tempfile.mkdtemp(prefix="cg-probe-rev-"))
+        for argv in ([ "git", "-C", str(probe_git), "init", "-q" ], [ "git", "-C", str(probe_git), "config", "user.email", "probe@example.invalid" ], [ "git", "-C", str(probe_git), "config", "user.name", "probe" ]):
+            subprocess.run(argv, capture_output = True, check = True)
+        (probe_git / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(probe_git), "add", "Cargo.toml"], capture_output = True, check = True)
+        subprocess.run(["git", "-C", str(probe_git), "commit", "-q", "--no-verify", "-m", "probe"], capture_output = True, check = True)
+        want_rev = subprocess.run(["git", "-C", str(probe_git), "rev-parse", "--short", "HEAD"], capture_output = True, text = True, check = True).stdout.strip()
+        got_rev = _checkout_revision(probe_git)
+        if got_rev != want_rev:
+            print(
+                f"FAIL _checkout_revision answered {got_rev!r}, the probe checkout is at {want_rev!r}",
+                file=sys.stderr,
+            )
+            return 1
+        probe_nogit = Path(tempfile.mkdtemp(prefix = "cg-probe-nogit-"))
+        if _checkout_revision(probe_nogit) != "":
+            print("FAIL a non-git directory must answer an empty revision", file=sys.stderr)
+            return 1
+        os.environ[HIKARI_ENV] = str(probe_git)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc_rev = check(str(fake_cargo))
+        rev_stdout = out.getvalue()
+        if rc_rev != 0 or f"{probe_git} @ {want_rev}" not in rev_stdout:
+            print(
+                f"FAIL the report did not carry the checkout revision (rc={rc_rev}): {rev_stdout!r}",
+                file=sys.stderr,
+            )
+            return 1
+        print("ok   the asserted checkout's revision is reported")
 
         # `--strict` must turn a skip into a non-zero exit. Driven through the
         # same fake cargo with an entry that cannot be located and no env var,
@@ -1095,6 +1157,10 @@ def selftest() -> int:
             os.environ[HIKARI_ENV] = saved_env
         shutil.rmtree(fake_bin, ignore_errors=True)
         shutil.rmtree(probe_dir, ignore_errors=True)
+        if probe_git is not None:
+            shutil.rmtree(probe_git, ignore_errors=True)
+        if probe_nogit is not None:
+            shutil.rmtree(probe_nogit, ignore_errors=True)
 
     # The raw-text belt-and-braces re-run is a THIRD `cargo tree` per entry. Its
     # failure must come back as rc 2; escaping as a `GateError` would exit 1,

@@ -703,6 +703,7 @@ export function removeTrack(self: bigint, track: bigint): void {
 export function MediaStreamClone(self: bigint): bigint {
   const obj = lookupMediaStream(self);
   const _callResult = obj.clone();
+  if (_callResult === null) return 0n;
   const handle = _nextMediaStream++;
   _mediaStreamHandles.set(handle, _callResult);
   return handle;
@@ -873,6 +874,7 @@ export function MediaStreamTrackSetOnended(self: bigint, value: bigint): void {
 export function MediaStreamTrackClone(self: bigint): bigint {
   const obj = lookupMediaStreamTrack(self);
   const _callResult = obj.clone();
+  if (_callResult === null) return 0n;
   const handle = _nextMediaStreamTrack++;
   _mediaStreamTrackHandles.set(handle, _callResult);
   return handle;
@@ -2457,6 +2459,7 @@ export function SpeechRecognitionResultGetLength(self: bigint): bigint {
 export function SpeechRecognitionResultItem(self: bigint, index: number): bigint {
   const obj = lookupSpeechRecognitionResult(self);
   const _callResult = obj.item(Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextSpeechRecognitionAlternative++;
   _speechRecognitionAlternativehandles.set(handle, _callResult);
   return handle;
@@ -2511,6 +2514,7 @@ export function SpeechRecognitionResultListGetLength(self: bigint): bigint {
 export function SpeechRecognitionResultListItem(self: bigint, index: number): bigint {
   const obj = lookupSpeechRecognitionResultList(self);
   const _callResult = obj.item(Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextSpeechRecognitionResult++;
   _speechRecognitionResulthandles.set(handle, _callResult);
   return handle;

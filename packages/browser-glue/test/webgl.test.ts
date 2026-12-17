@@ -91,6 +91,11 @@ interface FakeOptions {
   /** The context answers null from every minting op (a creation failure; a LOST
    *  context still returns objects in Chromium, so this is the fake's own arm). */
   nullMint?: boolean;
+  /** The context answers `undefined` from every minting op — not what a
+   *  conforming WebIDL implementation does (a nullable interface return is
+   *  `T | null`), but an implementation may, and `mint()` defends against it
+   *  (round-10 mutation S3: the arm was dead and unpinned). */
+  undefinedMint?: boolean;
   lost?: boolean;
 }
 
@@ -102,10 +107,11 @@ interface FakeOptions {
  */
 function fakeWebGLCanvas(opts: FakeOptions = {}) {
   const calls: any[][] = [];
+  // `location` is the only shared object left: the three factories mint a
+  // FRESH object per call (so a memoised mint is observable), and the fake no
+  // longer needs stand-ins for them (s3-adv: `shader`/`program`/`buffer` became
+  // unreferenced when the minting changed).
   const objects = {
-    shader: { tag: "shader" },
-    program: { tag: "program" },
-    buffer: { tag: "buffer" },
     location: { tag: "location" },
   };
   let pendingError = 0;
@@ -126,7 +132,9 @@ function fakeWebGLCanvas(opts: FakeOptions = {}) {
       calls.push(["createShader", kind]);
       // A real context mints a NEW object per call; the fake does too, so two
       // shaders are two handles (the identity rule is not what this exercises).
-      return opts.nullMint ? null : { tag: "shader", kind };
+      if (opts.nullMint) return null;
+      if (opts.undefinedMint) return undefined;
+      return { tag: "shader", kind };
     },
     shaderSource: record("shaderSource"),
     compileShader: record("compileShader"),
@@ -138,7 +146,12 @@ function fakeWebGLCanvas(opts: FakeOptions = {}) {
     deleteShader: record("deleteShader"),
     createProgram() {
       calls.push(["createProgram"]);
-      return opts.nullMint ? null : objects.program;
+      // A real context mints a FRESH object per call, so the fake does too —
+      // with one shared object a memoised mint would be unobservable and its
+      // identity pin hollow (round-9 adversarial S3).
+      if (opts.nullMint) return null;
+      if (opts.undefinedMint) return undefined;
+      return { tag: "program" };
     },
     attachShader: record("attachShader"),
     linkProgram: record("linkProgram"),
@@ -161,7 +174,10 @@ function fakeWebGLCanvas(opts: FakeOptions = {}) {
     },
     createBuffer() {
       calls.push(["createBuffer"]);
-      return opts.nullMint ? null : objects.buffer;
+      // Fresh per call, as the DOM does (see createProgram above).
+      if (opts.nullMint) return null;
+      if (opts.undefinedMint) return undefined;
+      return { tag: "buffer" };
     },
     bindBuffer: record("bindBuffer"),
     bufferData(target: number, data: ArrayLike<number>, usage: number) {
@@ -364,13 +380,31 @@ test("a shader, program, buffer and location all land in the same table, and sel
     const program = glue.createProgram(ctx);
     const buffer = glue.createBuffer(ctx);
     const location = glue.getUniformLocation(ctx, program, "u_color");
-    const pairs: [bigint, unknown][] = [[program, objects.program], [buffer, objects.buffer], [location, objects.location]];
-    for (const [handle, object] of pairs) {
+    // The fake mints a fresh object per call, so the table row is asserted by
+    // TAG — the handle must resolve to the object the DOM minted, whichever
+    // object that was (round-9 adversarial S3: with one shared object a
+    // memoised mint was unobservable).
+    const pairs: [bigint, string][] = [[program, "tag:program"], [buffer, "tag:buffer"]];
+    for (const [handle, expected] of pairs) {
       assert.equal(handleSegment(handle), HANDLE_SEGMENTS.webgl);
-      assert.equal(globalThis.__webglObjectHandles.get(handle), object);
+      const minted = globalThis.__webglObjectHandles.get(handle) as { tag: string };
+      assert.equal(`tag:${minted.tag}`, expected);
     }
+    assert.equal(globalThis.__webglObjectHandles.get(location), objects.location);
+    // MUT:webgl-mint-identity — a memoised createProgram/createBuffer (one
+    // object for two mints) reds this: two mints must be two numbers AND two
+    // objects, exactly like createShader's pin below.
+    const program2 = glue.createProgram(ctx);
+    const buffer2 = glue.createBuffer(ctx);
+    assert.notEqual(program2, program, "two createProgram calls mint two handles");
+    assert.notEqual(buffer2, buffer, "two createBuffer calls mint two handles");
+    assert.notEqual(
+      globalThis.__webglObjectHandles.get(program2),
+      globalThis.__webglObjectHandles.get(program),
+      "two createProgram calls store two objects",
+    );
     assert.equal((globalThis.__webglObjectHandles.get(shader) as { tag: string }).tag, "shader");
-    assert.equal(new Set([shader, ...pairs.map(([h]) => h)]).size, 4, "four objects, four numbers");
+    assert.equal(new Set([shader, program, buffer, location]).size, 4, "four objects, four numbers");
     assert.equal(glue.getUniformLocation(ctx, program, "missing"), undefined, "a missing uniform location is none");
     assert.throws(() => glue.clear(shader, 1), /is not a context/, "a shader handle must not be accepted as self");
   });
@@ -388,6 +422,23 @@ test("a null mint (the DOM refusing to create) answers WEBGL_NO_OBJECT, which th
     assert.equal(glue.createBuffer(ctx), WEBGL_NO_OBJECT, "create-buffer answers the same none");
     assert.equal(WEBGL_NO_OBJECT, 0n);
     assert.throws(() => glue.compileShader(ctx, WEBGL_NO_OBJECT), /wrong segment/, "the none must be loud at its next use");
+  });
+});
+
+// MUT:webgl-mint-undefined-arm — `mint()` defends against BOTH null and
+// undefined. A conforming WebIDL implementation answers `T | null`, so the
+// undefined arm is defensive; it was dead and unpinned (round-10 mutation S3).
+// Dropping `|| object === undefined` from mint() reds this test.
+test("an undefined mint also answers WEBGL_NO_OBJECT, not a stored undefined", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element } = fakeWebGLCanvas({ undefinedMint: true });
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    assert.equal(glue.createShader(ctx, 0x8b31), WEBGL_NO_OBJECT, "an undefined mint is the loud none");
+    assert.equal(glue.createProgram(ctx), WEBGL_NO_OBJECT);
+    assert.equal(glue.createBuffer(ctx), WEBGL_NO_OBJECT);
+    assert.throws(() => glue.compileShader(ctx, WEBGL_NO_OBJECT), /wrong segment/);
   });
 });
 

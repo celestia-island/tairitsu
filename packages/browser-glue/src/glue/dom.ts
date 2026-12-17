@@ -847,6 +847,7 @@ export function getCurrentTarget(self: bigint): bigint | undefined {
 export function composedPath(self: bigint): bigint {
   const obj = lookupEvent(self);
   const _callResult = obj.composedPath();
+  if (_callResult === null) return 0n;
   const handle = _nextEventTargetList++;
   _eventTargetListHandles.set(handle, _callResult);
   return handle;
@@ -1350,6 +1351,7 @@ export function querySelector(self: bigint, selectors: string): bigint | undefin
 export function querySelectorAll(self: bigint, selectors: string): bigint {
   const obj = lookupParentNode(self);
   const _callResult = obj.querySelectorAll(selectors);
+  if (_callResult === null) return 0n;
   const handle = _nextNodeList++;
   _nodeListHandles.set(handle, _callResult);
   return handle;
@@ -1639,6 +1641,7 @@ export function disconnect(self: bigint): void {
 export function takeRecords(self: bigint): bigint {
   const obj = lookupMutationObserver(self);
   const _callResult = obj.takeRecords();
+  if (_callResult === null) return 0n;
   const handle = _nextMutationRecordList++;
   _mutationRecordListHandles.set(handle, _callResult);
   return handle;
@@ -1959,6 +1962,7 @@ export function normalize(self: bigint): void {
 export function cloneNode(self: bigint, subtree: boolean | undefined): bigint {
   const obj = lookupNode(self);
   const _callResult = obj.cloneNode(subtree);
+  if (_callResult === null) return 0n;
   const handle = _nextNode++;
   _nodeHandles.set(handle, _callResult);
   return handle;
@@ -2026,6 +2030,7 @@ export function isDefaultNamespace(self: bigint, namespace: string | undefined):
 export function insertBefore(self: bigint, node: bigint, child: bigint | undefined): bigint {
   const obj = lookupNode(self);
   const _callResult = obj.insertBefore(lookupNode(node), lookupOptionNode(child));
+  if (_callResult === null) return 0n;
   const handle = _nextNode++;
   _nodeHandles.set(handle, _callResult);
   return handle;
@@ -2037,6 +2042,7 @@ export function insertBefore(self: bigint, node: bigint, child: bigint | undefin
 export function appendChild(self: bigint, node: bigint): bigint {
   const obj = lookupNode(self);
   const _callResult = obj.appendChild(lookupNode(node));
+  if (_callResult === null) return 0n;
   const handle = _nextNode++;
   _nodeHandles.set(handle, _callResult);
   return handle;
@@ -2048,6 +2054,7 @@ export function appendChild(self: bigint, node: bigint): bigint {
 export function replaceChild(self: bigint, node: bigint, child: bigint): bigint {
   const obj = lookupNode(self);
   const _callResult = obj.replaceChild(lookupNode(node), lookupNode(child));
+  if (_callResult === null) return 0n;
   const handle = _nextNode++;
   _nodeHandles.set(handle, _callResult);
   return handle;
@@ -2059,6 +2066,7 @@ export function replaceChild(self: bigint, node: bigint, child: bigint): bigint 
 export function removeChild(self: bigint, child: bigint): bigint {
   const obj = lookupNode(self);
   const _callResult = obj.removeChild(lookupNode(child));
+  if (_callResult === null) return 0n;
   const handle = _nextNode++;
   _nodeHandles.set(handle, _callResult);
   return handle;
@@ -2103,6 +2111,7 @@ function lookupOptionDOMImplementation(handle: bigint | undefined): DOMImplement
 export function createDocumentType(self: bigint, name: string, publicId: string, systemId: string): bigint {
   const obj = lookupDOMImplementation(self);
   const _callResult = obj.createDocumentType(name, publicId as any, systemId as any);
+  if (_callResult === null) return 0n;
   const handle = _nextDocumentType++;
   _documentTypeHandles.set(handle, _callResult);
   return handle;
@@ -2114,6 +2123,7 @@ export function createDocumentType(self: bigint, name: string, publicId: string,
 export function createDocument(self: bigint, namespace: string | undefined, qualifiedName: string, doctype: bigint | undefined): bigint {
   const obj = lookupDOMImplementation(self);
   const _callResult = obj.createDocument(namespace as any, qualifiedName as any, lookupOptionDocumentType(doctype));
+  if (_callResult === null) return 0n;
   const handle = _nextDocument++;
   _documentHandles.set(handle, _callResult);
   return handle;
@@ -2125,6 +2135,7 @@ export function createDocument(self: bigint, namespace: string | undefined, qual
 export function createHtmlDocument(self: bigint, title: string | undefined): bigint {
   const obj = lookupDOMImplementation(self);
   const _callResult = obj.createHTMLDocument(title as any);
+  if (_callResult === null) return 0n;
   const handle = _nextDocument++;
   _documentHandles.set(handle, _callResult);
   return handle;
@@ -2427,6 +2438,7 @@ export function setNamedItemNs(self: bigint, attr: bigint): bigint | undefined {
 export function removeNamedItem(self: bigint, qualifiedName: string): bigint {
   const obj = lookupNamedNodeMap(self);
   const _callResult = obj.removeNamedItem(qualifiedName as any);
+  if (_callResult === null) return 0n;
   const handle = _nextAttr++;
   _attrHandles.set(handle, _callResult);
   return handle;
@@ -2438,6 +2450,7 @@ export function removeNamedItem(self: bigint, qualifiedName: string): bigint {
 export function removeNamedItemNs(self: bigint, namespace: string | undefined, localName: string): bigint {
   const obj = lookupNamedNodeMap(self);
   const _callResult = obj.removeNamedItemNS(namespace as any, localName as any);
+  if (_callResult === null) return 0n;
   const handle = _nextAttr++;
   _attrHandles.set(handle, _callResult);
   return handle;
@@ -2622,6 +2635,7 @@ export type TextHandle = bigint;
 export function splitText(self: bigint, offset: number): bigint {
   const obj = lookupText(self);
   const _callResult = obj.splitText(offset);
+  if (_callResult === null) return 0n;
   const handle = _nextText++;
   _textHandles.set(handle, _callResult);
   return handle;
@@ -3287,6 +3301,7 @@ function lookupOptionXPathExpression(handle: bigint | undefined): XPathExpressio
 export function XPathExpressionEvaluate(self: bigint, contextNode: bigint, type: number | undefined, result: bigint | undefined): bigint {
   const obj = lookupXPathExpression(self);
   const _callResult = obj.evaluate(lookupNode(contextNode), Number(type), lookupOptionXpathResult(result));
+  if (_callResult === null) return 0n;
   const handle = _nextXpathResult++;
   _xpathResultHandles.set(handle, _callResult);
   return handle;
@@ -3366,6 +3381,7 @@ function lookupOptionXPathEvaluatorBase(handle: bigint | undefined): XPathEvalua
 export function createExpression(self: bigint, expression: string, resolver: bigint | undefined): bigint {
   const obj = lookupXPathEvaluatorBase(self);
   const _callResult = obj.createExpression(expression, resolver as any);
+  if (_callResult === null) return 0n;
   const handle = _nextXpathExpression++;
   _xpathExpressionHandles.set(handle, _callResult);
   return handle;
@@ -3377,6 +3393,7 @@ export function createExpression(self: bigint, expression: string, resolver: big
 export function createNsResolver(self: bigint, nodeResolver: bigint): bigint {
   const obj = lookupXPathEvaluatorBase(self);
   const _callResult = obj.createNSResolver(lookupNode(nodeResolver));
+  if (_callResult === null) return 0n;
   const handle = _nextXpathNsResolver++;
   _xpathNsResolverHandles.set(handle, _callResult);
   return handle;
@@ -3388,6 +3405,7 @@ export function createNsResolver(self: bigint, nodeResolver: bigint): bigint {
 export function XPathEvaluatorBaseEvaluate(self: bigint, expression: string, contextNode: bigint, resolver: bigint | undefined, type: number | undefined, result: bigint | undefined): bigint {
   const obj = lookupXPathEvaluatorBase(self);
   const _callResult = obj.evaluate(expression, lookupNode(contextNode), resolver as any, type, lookupOptionXpathResult(result));
+  if (_callResult === null) return 0n;
   const handle = _nextXpathResult++;
   _xpathResultHandles.set(handle, _callResult);
   return handle;
@@ -3434,6 +3452,7 @@ export function importStylesheet(self: bigint, style: bigint): void {
 export function transformToFragment(self: bigint, source: bigint, output: bigint): bigint {
   const obj = lookupXSLTProcessor(self);
   const _callResult = obj.transformToFragment(lookupNode(source), lookupDocument(output));
+  if (_callResult === null) return 0n;
   const handle = _nextDocumentFragment++;
   _documentFragmentHandles.set(handle, _callResult);
   return handle;
@@ -3445,6 +3464,7 @@ export function transformToFragment(self: bigint, source: bigint, output: bigint
 export function transformToDocument(self: bigint, source: bigint): bigint {
   const obj = lookupXSLTProcessor(self);
   const _callResult = obj.transformToDocument(lookupNode(source));
+  if (_callResult === null) return 0n;
   const handle = _nextDocument++;
   _documentHandles.set(handle, _callResult);
   return handle;

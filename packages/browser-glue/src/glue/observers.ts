@@ -492,6 +492,7 @@ export function IntersectionObserverDisconnect(self: bigint): void {
 export function takeRecords(self: bigint): bigint {
   const obj = lookupIntersectionObserver(self);
   const _callResult = obj.takeRecords();
+  if (_callResult === null) return 0n;
   const handle = _nextAny++;
   _anyHandles.set(handle, _callResult);
   return handle;
