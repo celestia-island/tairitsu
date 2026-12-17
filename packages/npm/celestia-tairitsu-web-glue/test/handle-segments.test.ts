@@ -27,8 +27,9 @@
  * pinned to their literal numbers so a local edit cannot pass unchecked.
  *
  * And the three pins that close the ways a correct-looking table can still be
- * wrong: `MUT:mirror-segments-avoid-bit31` (bit 31 of the handle is the canvas
- * bit, so ids 16–31 are NOT free), `MUT:mirror-segment-mint-sites-read-back`
+ * wrong: `MUT:mirror-segments-avoid-bit31` (ids 16–31 are the runtime's own
+ * allocation band — canvas 16, webgl 17 — so the mirror's rows must stay
+ * below it), `MUT:mirror-segment-mint-sites-read-back`
  * (the three mint sites that are not a table's first mint), and
  * `MUT:mirror-remove-listener-arity` (`remove-event-listener` is a two-parameter
  * WIT op; jco binds positionally, so `tsc` cannot see this one).
@@ -75,6 +76,7 @@ const SEGMENT_MESSAGE = {
   listener: "a listener",
   event: "an event",
   canvas: "a canvas-context",
+  webgl: "a webgl-object",
   canvasCtx: "a canvas-context",
   mql: "a media-query-list",
   fileList: "a file-list",
@@ -216,9 +218,9 @@ test("MUT:mirror-segments-reconciled — the mirror resolves the runtime's rows 
     );
   }
 
-  // The mirror-only rows: the free band 10..15, distinct from every runtime
-  // row and from each other. Pinned literally so a local edit (or a swap of
-  // two) is red here.
+  // The mirror-only rows: the free band 10..15 (15 is the mirror's private row),
+  // distinct from every runtime row and from each other. Pinned literally so a
+  // local edit (or a swap of two) is red here.
   assert.deepEqual(
     { ...MIRROR_SEGMENTS },
     {
@@ -687,12 +689,13 @@ test("MUT:mirror-segment-mint-sites-read-back — each extra mint site lands in 
   }
 });
 
-test("MUT:mirror-segments-avoid-bit31 — no mirror row sets CANVAS_CONTEXT_HANDLE_BIT, so the runtime cannot answer it as canvas", () => {
+test("MUT:mirror-segments-avoid-bit31 — every mirror row sits in the bit-31-clean allocation band (10–14 shared, 15 private)", () => {
   const CANVAS_CONTEXT_HANDLE_BIT = 1n << 31n;
-  // The runtime tests the BIT, not the slice id: every segment id 16..31 sets
-  // handle bit 31, so `__lookupElement` / `__lookupNode` (helpers.ts) and
-  // `canvasShared.ts:109` would read such a number as a canvas context and
-  // answer "not found" instead of the wrong-segment sentence.
+  // The runtime reads the SLICE now (helpers.ts / canvasShared.ts compare
+  // `handleSegment(handle) === HANDLE_SEGMENTS.canvas`), so a bit-31 mirror row
+  // would be refused with the ordinary wrong-segment sentence — but it would
+  // still sit in the band the runtime allocates from (canvas 16, webgl 17, …),
+  // so the mirror stays below bit 31 and this pin keeps it there.
   assert.equal(
     segmentBase(0n, "canvas"),
     CANVAS_CONTEXT_HANDLE_BIT,
@@ -703,7 +706,7 @@ test("MUT:mirror-segments-avoid-bit31 — no mirror row sets CANVAS_CONTEXT_HAND
     assert.equal(
       base & CANVAS_CONTEXT_HANDLE_BIT,
       0n,
-      `MUT:mirror-segments-avoid-bit31 — segment ${name} (base ${base}) sets handle bit 31; a runtime element reader would answer it as canvas, past the wrong-segment guard`,
+      `MUT:mirror-segments-avoid-bit31 — segment ${name} (base ${base}) sets handle bit 31; it would sit in the runtime's allocation band (canvas 16, webgl 17, …)`,
     );
   }
 });

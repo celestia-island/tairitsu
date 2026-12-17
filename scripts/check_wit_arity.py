@@ -112,8 +112,8 @@ Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
     python3 scripts/check_wit_arity.py --selftest  # the WIT parameter counter, on shapes
     python3 scripts/check_wit_arity.py --check --mirror   # both implementations
-    python3 scripts/check_wit_arity.py --list            # every DECLARED op (609 today)
-    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 329)
+    python3 scripts/check_wit_arity.py --list            # every DECLARED op (644 today)
+    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 364)
     python3 scripts/check_wit_arity.py --list-compared --mirror   # the mirror's pin: 324
     python3 scripts/check_wit_arity.py --audit           # every file read, and its phase
 """
@@ -164,7 +164,7 @@ NODE_TIMEOUT_SECONDS = 180
 #
 # HOW TO UPDATE (a deliberate edit, never a blind bump):
 #   1. EXPECTED_ARITY_COMPARED = `python3 scripts/check_wit_arity.py --list-compared | wc -l`
-#      (329 today). NOT `--list`: that prints every declared op including the ~280 nobody
+#      (364 today). NOT `--list`: that prints every declared op including the ~280 nobody
 #      implements, and its count is not the number this pin holds.
 #      EXPECTED_ARITY_ALLOWED  = `grep -cv '^#' packages/browser-glue/wit-arity-allow.tsv`.
 #      The failing finding prints both numbers too, so a mismatch is self-describing;
@@ -185,12 +185,22 @@ NODE_TIMEOUT_SECONDS = 180
 # known gap is pinned by `test/canvas-adapters.test.ts` instead. 8 + 3 + 8 = 19, and
 # every digit of the difference is accounted for here. EXPECTED_ARITY_ALLOWED stays 3:
 # no allowance was added.
-EXPECTED_ARITY_COMPARED = 329
+# 329 -> 364 when the handwritten WebGL subset was wired (issue #216, the GLfloat->u64
+# defect): `webgl` declares 35 ops and exports 35, every one a call-through to the
+# context or a mint into the webgl handle table; no stubs, so nothing moved to
+# `wit-op-allow.tsv`. 35 = 1 (get-context) + 5 (framebuffer) + 15 (shaders/programs)
+# + 6 (buffers/attributes) + 7 (uniforms/drawing) + 1 (read-pixels). The eight
+# generated `web-gl-*` interfaces stay unwired (they are the u64-shaped ones this
+# interface replaces), so `--list` grew by exactly 35 as well: 609 -> 644.
+# EXPECTED_ARITY_ALLOWED stays 3: no allowance was added.
+EXPECTED_ARITY_COMPARED = 364
 EXPECTED_ARITY_ALLOWED = 3
 # The mirror arm's pins, same shape and same rule (an EQUALITY, changed only with every
-# digit accounted for). 324 against the runtime's 329, every op of the difference named:
-#   * 21 ops the runtime compares and the mirror does not export: the canvas host path's
-#     full-signature stubs (canvas-fill-stroke-styles 7, canvas-rect 1, html-canvas-element
+# digit accounted for). 324 against the runtime's 364, every op of the difference named:
+#   * 56 ops the runtime compares and the mirror does not export: the 35 `webgl` ops (the
+#     mirror publishes no WebGL glue; the runtime's 364 above includes them) plus the
+#     canvas host path's full-signature stubs (canvas-fill-stroke-styles 7, canvas-rect 1,
+#     html-canvas-element
 #     7 — the mirror publishes those three interfaces with fewer ops and no stubs),
 #     island-markdown.render (host-only JS, not mirrored), media-query-list
 #     get/set-onchange, mutation-record get-added-nodes / get-removed-nodes,
@@ -200,8 +210,10 @@ EXPECTED_ARITY_ALLOWED = 3
 #     get-inner-html / request-fullscreen, html-input-element get-files / get-form /
 #     get-labels / get-list / get-validity / set-files, html-option-element.get-form,
 #     node.get-parent-node, window.get-scroll-y.
-# 329 - 21 + 16 = 324. The three allowances are the three adapters the mirror arm found
-# disagreeing on the day it was wired (create-element, request-fullscreen: a trailing
+# Before `webgl` (#263) the runtime pin was 329 and the first list was 21: 329 - 21 + 16
+# = 324. Today: 364 - 56 + 16 = 324 — the mirror pin did not move because the mirror
+# publishes no webgl glue. The three allowances are the three adapters the mirror arm
+# found disagreeing on the day it was wired (create-element, request-fullscreen: a trailing
 # `options` the adapter omits; exec-command: a recorded defect — see the mirror's tsv).
 EXPECTED_MIRROR_ARITY_COMPARED = 324
 EXPECTED_MIRROR_ARITY_ALLOWED = 3
@@ -220,7 +232,7 @@ WIT_INTERFACE_RE = re.compile(r"^interface\s+([a-z0-9-]+)\s*\{", re.MULTILINE)
 # A blind spot, stated rather than assumed away: a func head at COLUMN 0 (no indentation)
 # is invisible to this pattern, and the ops gate line-anchored reader does not see it
 # either - so declaration-disagreement cannot fire for that shape, because both readers
-# miss the same func. What covers it is the pair of exact count pins (609 declared, 329
+# miss the same func. What covers it is the pair of exact count pins (644 declared, 364
 # compared): a func that silently leaves the world moves a number and reds. That is a
 # backstop, not a detection of the shape.
 WIT_FUNC_HEAD_RE = re.compile(r"^[ \t]+([a-z0-9][a-z0-9-]*)\s*:\s*func\b", re.MULTILINE)
@@ -1429,7 +1441,7 @@ def list_pairs(only_compared: bool = False) -> int:
     Without the flag the unimplemented ops are listed too, which is useful for diffing
     the world but is NOT the number EXPECTED_ARITY_COMPARED holds — that distinction is
     why this flag exists (the how-to-update note used to point at the full listing,
-    which yields 609 rather than 329). With --mirror the listing is the mirror arm's, and
+    which yields 644 rather than 364). With --mirror the listing is the mirror arm's, and
     the pin it yields is EXPECTED_MIRROR_ARITY_COMPARED.
     """
     world = read_world()

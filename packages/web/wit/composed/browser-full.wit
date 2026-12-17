@@ -7,8 +7,8 @@
 /// Regenerate with: just wit-gen
 package tairitsu-browser:full@0.2.0;
 
-/// Full browser world — 577 interfaces total
-/// (20 handwritten + 557 W3C auto-generated).
+/// Full browser world — 578 interfaces total
+/// (21 handwritten + 557 W3C auto-generated).
 world browser-full {
     import event-callbacks;
     import timer-callbacks;
@@ -29,6 +29,7 @@ world browser-full {
     import island-markdown;
     import platform-helpers;
     import component-types;
+    import webgl;
     import credential;
     import credential-user-data;
     import credentials-container;

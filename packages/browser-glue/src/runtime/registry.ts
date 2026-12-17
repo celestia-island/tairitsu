@@ -41,6 +41,10 @@ import { islandMarkdown_exports } from "./islandMarkdown";
 import { htmlCanvasElement_exports } from "./htmlCanvasElement";
 import { canvasRect_exports } from "./canvasRect";
 import { canvasFillStrokeStyles_exports } from "./canvasFillStrokeStyles";
+// The WebGL subset: handwritten WIT so the float parameters stay floats (the
+// generated `web-gl-*` interfaces map GLfloat to u64, issue #216, and are wired
+// nowhere). Contexts and the objects they mint share one handle segment.
+import { webgl_exports } from "./webgl";
 
 export const INTERFACES = {
   "@tairitsu-glue/document": document_exports,
@@ -74,6 +78,7 @@ export const INTERFACES = {
   "@tairitsu-glue/html-canvas-element": htmlCanvasElement_exports,
   "@tairitsu-glue/canvas-rect": canvasRect_exports,
   "@tairitsu-glue/canvas-fill-stroke-styles": canvasFillStrokeStyles_exports,
+  "@tairitsu-glue/webgl": webgl_exports,
 };
 
 // W5: the import map and the stringified module code are gone. The interfaces

@@ -43,14 +43,13 @@ export type { HandleSegmentName };
 
 /**
  * The segment id has FIVE bits of the handle (27–31), and bit 31 of that field is
- * the same bit as #248's `CANVAS_CONTEXT_HANDLE_BIT`. So the ids 16–31 are not
- * free: every one of them sets handle bit 31, and the runtime tests THAT BIT, not
- * the whole slice, to decide a number is a canvas context
- * (`helpers.ts` `__lookupElement` / `__lookupNode`, `canvasShared.ts:109`).
- * A mirror row up there would be answered as canvas — falling past the runtime's
- * wrong-segment guard into a "not found" — which is exactly the confusion the
- * guard exists to remove. Measured: `segmentBase(0n, seg) & CANVAS_CONTEXT_HANDLE_BIT`
- * is non-zero for every id from 16 to 31.
+ * the same bit as #248's `CANVAS_CONTEXT_HANDLE_BIT`. The ids 16–31 all set that
+ * bit; the runtime's rows up there (`canvas` 16, `webgl` 17) are read by SLICE, so
+ * the bit itself is no longer what decides a canvas context. A mirror row up there
+ * would still be refused by every runtime reader (wrong slice) — but it would sit
+ * in the band the runtime allocates from, so the mirror stays below it. Measured:
+ * `segmentBase(0n, seg) & CANVAS_CONTEXT_HANDLE_BIT` is non-zero for every id from
+ * 16 to 31.
  *
  * The free range is therefore 10–15: above the runtime's ten counters (0–9) and
  * below `canvas` (16). `test/handle-segments.test.ts` pins that this whole table
@@ -143,6 +142,7 @@ const SEGMENT_LABEL: Record<SegmentName, string> = {
   listener: "a listener",
   event: "an event",
   canvas: "a canvas-context",
+  webgl: "a webgl-object",
   canvasCtx: "a canvas-context",
   mql: "a media-query-list",
   fileList: "a file-list",

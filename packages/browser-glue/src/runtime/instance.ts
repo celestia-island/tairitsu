@@ -62,6 +62,11 @@ export interface InstanceTables {
   // cannot ride the element table without every element reader in
   // `platformHelpers.ts` answering a context as if it were an Element.
   canvasContextHandles: Map<bigint, unknown>;
+  // WebGL CONTEXTS AND OBJECTS (`webglShared.ts`): the whole handwritten `webgl`
+  // interface — contexts, shaders, programs, buffers, uniform locations — in one
+  // table with its own segment, for the same reason the 2D contexts left the
+  // element table: an element reader must never answer a GL object as an Element.
+  webglObjectHandles: Map<bigint, unknown>;
   // `add-listener` handlers by (list handle → callback id) and the id `onchange`
   // is bound to, so `removeListener` / `dispose` can detach what was attached.
   mediaQueryListListeners: Map<bigint, Map<bigint, (event: MediaQueryListEvent) => void>>;
@@ -123,6 +128,7 @@ export class TairitsuInstance {
     cssStyleDeclarationHandles: new Map(),
     mediaQueryListHandles: new Map(),
     canvasContextHandles: new Map(),
+    webglObjectHandles: new Map(),
     mediaQueryListListeners: new Map(),
     mediaQueryListOnchange: new Map(),
     listenerHandles: new Map(),
@@ -362,6 +368,7 @@ const TABLE_NAMES = [
   "__cssStyleDeclarationHandles",
   "__mediaQueryListHandles",
   "__canvasContextHandles",
+  "__webglObjectHandles",
   "__mediaQueryListListeners",
   "__mediaQueryListOnchange",
   "__listenerHandles",
@@ -401,6 +408,7 @@ export interface CounterBag {
   nextListenerHandle: bigint;
   nextEventHandle: bigint;
   nextCanvasContext: bigint;
+  nextWebglObject: bigint;
 }
 
 /**
@@ -424,6 +432,9 @@ export const COUNTER_SEGMENTS: Record<keyof CounterBag, HandleSegmentName> = {
   nextEventHandle: "event",
   // #248's counter, in the slice that branch reserves (`HANDLE_SEGMENTS.canvas`).
   nextCanvasContext: "canvas",
+  // The `webgl` interface's one table (`webglShared.ts`), in slice 17 — the
+  // first free slice above the bit-31-clean band (16 is canvas; safe: the readers test the slice).
+  nextWebglObject: "webgl",
 };
 
 /**
@@ -462,6 +473,7 @@ export const COUNTER_NAMES = [
   "__nextCssStyleDeclarationHandle",
   "__nextMediaQueryListHandle",
   "__nextCanvasContext",
+  "__nextWebglObject",
   "__nextListenerHandle",
   "__nextEventHandle",
 ] as const;

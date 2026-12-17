@@ -15,6 +15,7 @@ pub mod query;
 pub mod scroll;
 pub mod timer;
 pub mod r#trait;
+pub mod webgl;
 
 pub use canvas::CanvasOps;
 pub use clipboard::ClipboardOps;
@@ -36,3 +37,4 @@ pub use r#trait::{
 };
 pub use scroll::ScrollOps;
 pub use timer::TimerOps;
+pub use webgl::{WebGLContext, WebGLContextKind, WebGLObject, WebGLOps};

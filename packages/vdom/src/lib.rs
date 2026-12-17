@@ -47,11 +47,13 @@ pub use events::{
     TransitionEvent, WheelEvent,
 };
 pub use patch::Patch;
+pub use platform::webgl;
 pub use platform::{
     CanvasContext, CanvasOps, ClipboardOps, ContentEditableOps, ContentEditableState, DomOps,
     DomRect, ElementHandle, EventHandle, FileOps, GeoOps, GeoPosition, GeoPositionError, IdbOps,
     LayoutOps, ListenerOptions, MediaOps, MediaQueryOps, MutationObserverInit, MutationRecord,
     ObserverOps, Platform, QueryOps, ResizeObserverEntry, ResizeObserverSize, ScrollOps, TimerOps,
+    WebGLContext, WebGLContextKind, WebGLObject, WebGLOps,
 };
 pub use portal::{FixedPosition, Portal, PortalManager, PortalMaskMode, PortalPosition};
 pub use reactive::{
