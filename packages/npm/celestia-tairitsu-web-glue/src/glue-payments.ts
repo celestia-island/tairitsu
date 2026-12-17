@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * payments glue — implements the `tairitsu-browser:payments` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(210);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,11 +253,11 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for event-handler values */
 const _eventHandlerHandles = new Map<bigint, EventHandler>();
-let _nextEventHandler = 1n;
+let _nextEventHandler = privateTableBase(211);
 
 /** Handle table for payment-address values */
 const _paymentAddresshandles = new Map<bigint, PaymentAddress>();
-let _nextPaymentAddress = 1n;
+let _nextPaymentAddress = privateTableBase(212);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -304,7 +306,7 @@ export type PaymentRequestHandle = bigint;
 
 /** Handle table for PaymentRequest instances */
 const _paymentRequesthandles = new Map<bigint, PaymentRequest>();
-let _nextPaymentRequest = 1n;
+let _nextPaymentRequest = privateTableBase(213);
 
 /** Lookup a PaymentRequest by handle, throwing if not found. */
 function lookupPaymentRequest(handle: bigint): PaymentRequest {
@@ -538,7 +540,7 @@ export type PaymentResponseHandle = bigint;
 
 /** Handle table for PaymentResponse instances */
 const _paymentResponsehandles = new Map<bigint, PaymentResponse>();
-let _nextPaymentResponse = 1n;
+let _nextPaymentResponse = privateTableBase(214);
 
 /** Lookup a PaymentResponse by handle, throwing if not found. */
 function lookupPaymentResponse(handle: bigint): PaymentResponse {
@@ -745,7 +747,7 @@ export type PaymentMethodChangeEventHandle = bigint;
 
 /** Handle table for PaymentMethodChangeEvent instances */
 const _paymentMethodChangeEventhandles = new Map<bigint, PaymentMethodChangeEvent>();
-let _nextPaymentMethodChangeEvent = 1n;
+let _nextPaymentMethodChangeEvent = privateTableBase(215);
 
 /** Lookup a PaymentMethodChangeEvent by handle, throwing if not found. */
 function lookupPaymentMethodChangeEvent(handle: bigint): PaymentMethodChangeEvent {
@@ -792,7 +794,7 @@ export type PaymentRequestUpdateEventHandle = bigint;
 
 /** Handle table for PaymentRequestUpdateEvent instances */
 const _paymentRequestUpdateEventhandles = new Map<bigint, PaymentRequestUpdateEvent>();
-let _nextPaymentRequestUpdateEvent = 1n;
+let _nextPaymentRequestUpdateEvent = privateTableBase(216);
 
 /** Lookup a PaymentRequestUpdateEvent by handle, throwing if not found. */
 function lookupPaymentRequestUpdateEvent(handle: bigint): PaymentRequestUpdateEvent {

@@ -180,11 +180,12 @@ test-full: build-test-wasm test-unit test-unit-dynamic test-integration
 
 # Run all checks (cargo check + run examples)
 #
-# The two bootstrap-order recipes are dependencies (not body steps) so that
-# `just test` — what .github/workflows/test.yml runs — executes the gate and the
-# real-just integration test. Wiring into `ci` alone would leave both unrun on
-# GitHub; the gate refuses either closure losing them.
-test: bootstrap-order-check bootstrap-order-wiring-test npm-glue-test
+# The three bootstrap-order recipes are dependencies (not body steps) so that
+# `just test` — what .github/workflows/test.yml runs — reaches the gate, the
+# real-just integration test and the example's behavioural pin. Wiring into
+# `ci` alone would leave all three unrun on GitHub; the gate refuses either
+# closure losing any of the three.
+test: bootstrap-order-check bootstrap-order-wiring-test bootstrap-order-example-test npm-glue-test
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     @echo "Running comprehensive checks..."
     @echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -269,7 +270,7 @@ wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
 # CI checks (format check + clippy + test)
-ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test wasip2-closure-check browser-glue-test npm-glue-test host-client-test packager-js-test fmt-check clippy test
+ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test bootstrap-order-example-test wasip2-closure-check browser-glue-test npm-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
 
 # ------
@@ -391,6 +392,49 @@ bootstrap-order-check:
 bootstrap-order-wiring-test:
     cargo test --package tairitsu-bootstrap-order --test just_dump -- --ignored
 
+# The behaviour behind the gate. `bootstrap-order-check` compares call
+# sequences in the source and the docs; only running the example shows that a
+# first-frame `use_signal` binds to the app's component (#217), and that is
+# what `examples/website/tests/bootstrap_order.rs` proves. The file had no
+# automatic caller (#236): `test` compiles `tests/` (step 1/9,
+# `--all-targets`) but its step 9/9 runs `--lib` only. This recipe is the
+# caller, a dependency of `test` and `ci` like the two above.
+#
+# MUT:example-test-entry-runs-the-pin — a red assertion in
+# examples/website/tests/bootstrap_order.rs reddens this recipe: with
+# `assert_eq!(host.mounts.get(), 2)` in place of its `1`, `just
+# bootstrap-order-example-test` exits 101 on
+# `the_first_frame_renders_once_and_mounts_once ... FAILED` (`left: 1`,
+# `right: 2`).
+#
+# MUT:example-test-body-pin — `wiring.rs` pins this recipe's body command
+# (`cargo test --package tairitsu-website --test bootstrap_order`) as a shell
+# statement of its own: replacing the body with `echo ok`, echoing the
+# command, or chaining it with `|| true` reddens `just bootstrap-order-check`.
+#
+# .github/workflows/test.yml strips `examples/website` out of the workspace
+# before `just test` (step `Remove e2e/website from workspace and local
+# patches`; #236 names the example's hikari git dependency as the reason), and
+# `cargo test -p tairitsu-website` cannot find a package that is not there.
+# Only that exact state skips, loudly: the package missing from
+# `cargo metadata --no-deps`.
+# Wherever it is a workspace member — a full checkout, `just ci` — the test
+# runs and its exit code is the recipe's.
+#
+# MUT:example-test-skip-is-narrow — with the `"examples/website"` member line
+# removed from Cargo.toml (the strip test.yml applies) the recipe prints the
+# SKIP line and exits 0; with the guard removed, that same tree exits 101 on
+# `package ID specification `tairitsu-website` did not match any packages`;
+# a `cargo metadata` that itself fails (an unclosed table in Cargo.toml)
+# exits 101 with no SKIP line.
+bootstrap-order-example-test:
+    @members="$(cargo metadata --no-deps --format-version 1)" || exit $?; \
+    if printf '%s' "$members" | grep -q '"name":"tairitsu-website"'; then \
+        cargo test --package tairitsu-website --test bootstrap_order; \
+    else \
+        echo "SKIP bootstrap-order-example-test: tairitsu-website is not a workspace member (examples/website stripped before just test, as .github/workflows/test.yml does); the pin runs from a full checkout, e.g. just ci"; \
+    fi
+
 # The browser-glue suite is the only function-level comparator between the WIT
 # world and the host implementation, and it needs no node_modules (node's
 # --experimental-strip-types resolves the TS sources through the repo hook).
@@ -406,21 +450,21 @@ browser-glue-test:
 # `handle-segments.ts`), and it uses the browser-glue workspace's tsc when
 # `just init` has run, else npx the way `build-glue-runtime` fetches esbuild.
 npm-glue-test:
-    cd packages/npm/celestia-tairitsu-web-glue && node --experimental-strip-types --test "test/**/*.test.mjs"
+    cd packages/npm/celestia-tairitsu-web-glue && node --experimental-strip-types --test "test/**/*.test.ts"
     cd packages/npm/celestia-tairitsu-web-glue && if [ -x ../../browser-glue/node_modules/.bin/tsc ]; then ../../browser-glue/node_modules/.bin/tsc --noEmit -p tsconfig.json; else npx --yes -p typescript@6.0.3 tsc --noEmit -p tsconfig.json; fi
 
 # Stage 3: the library-facing host client (load a component, call it
 # synchronously). Its contract — fail-closed load, W6 capability enforcement, the
 # W4 lifecycle — is plain JS, so it is tested without a browser.
 host-client-test:
-    cd packages/npm/tairitsu-host-client && node --experimental-strip-types --test "test/**/*.test.mjs"
+    cd packages/npm/tairitsu-host-client && node --experimental-strip-types --test "test/**/*.test.ts"
 
 # W3 fail-closed boot: the loader (no swallowed instantiation errors) and the
 # boot lifecycle (explicit entry, ready only after it ran) are plain JS, so
 # their contract is tested without a browser.  Browser-level coverage of the
 # same contract = `just browser-e2e` (needs shirabe + a Chromium binary).
 packager-js-test:
-    node --test "packages/packager/test/*.test.mjs"
+    node --experimental-strip-types --test "packages/packager/test/*.test.ts"
     {{python}} scripts/browser_e2e.py --self-check
 
 # Browser lane of the same contract (W3): loads a real page built from
@@ -496,11 +540,12 @@ wit-ops-check:
 # 2, written 3) returned `ok` while detaching nothing.
 #
 # The implementation side is MEASURED, never parsed: the gate imports the runtime modules
-# under node --experimental-strip-types and reads Function.length off the real INTERFACES
-# table. Only the WIT is parsed, and it is small. Parameters that differ are recorded, one
-# direction per line, in packages/browser-glue/wit-arity-allow.tsv.
+# (and, with --mirror, the npm mirror's glue modules) under node --experimental-strip-types
+# and reads Function.length off the real INTERFACES tables. Only the WIT is parsed, and it
+# is small. Parameters that differ are recorded, one direction per line, in
+# packages/browser-glue/wit-arity-allow.tsv (the mirror keeps its own list beside its src/).
 wit-arity-check:
-    {{python}} scripts/check_wit_arity.py --check
+    {{python}} scripts/check_wit_arity.py --check --mirror
     {{python}} scripts/check_wit_arity_inventory.py --check
 
 # Step 1: Fetch W3C/WHATWG WebIDL spec files into target/tairitsu-wit/webidl-cache/

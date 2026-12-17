@@ -56,26 +56,30 @@
  * instead of excluding it silently.
  *
  * ALLOCATION TABLE (the registry for the slices this module does NOT own, and
- * for the ids 17–31 that only set the canvas bit and must never be allocated).
- * The runtime's element/node lookups test handle bit 31 rather than the slice
- * (`helpers.ts` `__lookupElement` / `__lookupNode`, `canvasShared.ts`), so
- * 17–31 are NOT free slices — a number minted there would be answered as a
- * canvas context and fall past the wrong-segment guard. That is why the npm
- * mirror package (`packages/npm/celestia-tairitsu-web-glue`) allocates its own
- * rows in the bit-31-clean band 10–14 (#251):
+ * for ids 17–31, which all set handle bit 31). The element/node and canvas
+ * readers used to test that bit to recognise a canvas context, which is why
+ * 17–31 were forbidden; they test the slice now, so the ids are allocable. That
+ * is why the npm mirror package (`packages/npm/celestia-tairitsu-web-glue`)
+ * allocates its own rows in the bit-31-clean band: shared rows 10–14 (#251) and
+ * the mirror-private sub-segment 15 (#254):
  *
  *   0–9   runtime tables            `HANDLE_SEGMENTS` below
  *   10–14 mirror-local tables       NOT here; `MIRROR_SEGMENTS` in the mirror
- *   15    webgl objects             `HANDLE_SEGMENTS.webgl` (the WebGL interface)
+ *   15    mirror-private tables     NOT here; `MIRROR_SEGMENTS.private` (#254),
+ *                                   sub-sliced 2^18 per table by `privateTableBase`
  *   16    canvas / bit 31           `CANVAS_CONTEXT_HANDLE_BIT`
- *   17–31 free ids, BIT 31 SET      must NOT be allocated (canvas bit)
+ *   17    webgl objects             `HANDLE_SEGMENTS.webgl` (the WebGL interface)
+ *   18–31 free ids, BIT 31 SET      allocable the same way 17 was (see below)
  *
- * Every id of the bit-31-clean band 0–15 is allocated now (`canvas: 16n` sits
- * outside it, and sets the bit): the next table anyone adds has no bit-31-clean
- * slice left that the canvas-bit tests would not misread. That is
- * the point to replace the bit-31 tests in `helpers.ts` / `canvasShared.ts`
- * with slice tests (`requireSegment`) and open ids 17–31 — not to squeeze a
- * table into a slice another table already owns. The mirror's `test/handle-segments.test.mjs`
+ * 15 was the last bit-31-clean id, so 17–31 are the only ids left. They all set
+ * handle bit 31 — which is why they used to be forbidden: the element/node and
+ * canvas readers tested THAT BIT to recognise a canvas context. They now test the
+ * SLICE (`handleSegment(handle) === HANDLE_SEGMENTS.canvas` in `helpers.ts` /
+ * `canvasShared.ts`), so a number minted in 17–31 is refused with the ordinary
+ * wrong-segment sentence instead of being mistaken for a canvas context. A new
+ * table takes 18, then 19, … — never a used id, and never below 16 (that band
+ * is full). The mirror's
+ * `packages/npm/celestia-tairitsu-web-glue/test/handle-segments.test.ts`
  * `MUT:mirror-segments-avoid-bit31` pins its own rows stay bit-31-clean.
  *
  * Overflow of one counter is a real, bounded failure mode and worth stating
@@ -121,10 +125,10 @@ export const HANDLE_SEGMENTS = {
   /**
    * `__webglObjectHandles` (`webglShared.ts`): WebGL contexts and the objects
    * they mint (shader / program / buffer / uniform location), one table for the
-   * whole `webgl` interface. The last bit-31-clean slice; see the allocation
-   * table above for what the next table must do instead.
+   * whole `webgl` interface. The first id above the bit-31-clean band; see the
+   * allocation table above for why that is safe.
    */
-  webgl: 15n,
+  webgl: 17n,
 } as const;
 
 /** The names a segment can be referred to by. */

@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * notifications glue — implements the `tairitsu-browser:notifications` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(199);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,27 +253,27 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for boolean values */
 const _booleanHandles = new Map<bigint, boolean>();
-let _nextBoolean = 1n;
+let _nextBoolean = privateTableBase(200);
 
 /** Handle table for navigation-preload-manager values */
 const _navigationPreloadManagerhandles = new Map<bigint, NavigationPreloadManager>();
-let _nextNavigationPreloadManager = 1n;
+let _nextNavigationPreloadManager = privateTableBase(201);
 
 /** Handle table for number values */
 const _numberHandles = new Map<bigint, number>();
-let _nextNumber = 1n;
+let _nextNumber = privateTableBase(202);
 
 /** Handle table for number-list values */
 const _numberListHandles = new Map<bigint, number[]>();
-let _nextNumberList = 1n;
+let _nextNumberList = privateTableBase(203);
 
 /** Handle table for service-worker values */
 const _serviceWorkerhandles = new Map<bigint, ServiceWorker>();
-let _nextServiceWorker = 1n;
+let _nextServiceWorker = privateTableBase(204);
 
 /** Handle table for string values */
 const _stringHandles = new Map<bigint, string>();
-let _nextString = 1n;
+let _nextString = privateTableBase(205);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -388,7 +390,7 @@ export type NotificationHandle = bigint;
 
 /** Handle table for Notification instances */
 const _notificationHandles = new Map<bigint, Notification>();
-let _nextNotification = 1n;
+let _nextNotification = privateTableBase(206);
 
 /** Lookup a Notification by handle, throwing if not found. */
 function lookupNotification(handle: bigint): Notification {
@@ -716,7 +718,7 @@ export type ServiceWorkerRegistrationHandle = bigint;
 
 /** Handle table for ServiceWorkerRegistration instances */
 const _serviceWorkerRegistrationhandles = new Map<bigint, ServiceWorkerRegistration>();
-let _nextServiceWorkerRegistration = 1n;
+let _nextServiceWorkerRegistration = privateTableBase(207);
 
 /** Lookup a ServiceWorkerRegistration by handle, throwing if not found. */
 function lookupServiceWorkerRegistration(handle: bigint): ServiceWorkerRegistration {
@@ -980,7 +982,7 @@ export type NotificationEventHandle = bigint;
 
 /** Handle table for NotificationEvent instances */
 const _notificationEventhandles = new Map<bigint, NotificationEvent>();
-let _nextNotificationEvent = 1n;
+let _nextNotificationEvent = privateTableBase(208);
 
 /** Lookup a NotificationEvent by handle, throwing if not found. */
 function lookupNotificationEvent(handle: bigint): NotificationEvent {
@@ -1023,7 +1025,7 @@ export type ServiceWorkerGlobalScopeHandle = bigint;
 
 /** Handle table for ServiceWorkerGlobalScope instances */
 const _serviceWorkerGlobalScopehandles = new Map<bigint, ServiceWorkerGlobalScope>();
-let _nextServiceWorkerGlobalScope = 1n;
+let _nextServiceWorkerGlobalScope = privateTableBase(209);
 
 /** Lookup a ServiceWorkerGlobalScope by handle, throwing if not found. */
 function lookupServiceWorkerGlobalScope(handle: bigint): ServiceWorkerGlobalScope {

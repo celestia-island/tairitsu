@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * device glue — implements the `tairitsu-browser:device` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(53);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,79 +253,79 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for battery-manager values */
 const _batteryManagerHandles = new Map<bigint, BatteryManager>();
-let _nextBatteryManager = 1n;
+let _nextBatteryManager = privateTableBase(54);
 
 /** Handle table for clipboard values */
 const _clipboardHandles = new Map<bigint, Clipboard>();
-let _nextClipboard = 1n;
+let _nextClipboard = privateTableBase(55);
 
 /** Handle table for credentials-container values */
 const _credentialsContainerHandles = new Map<bigint, CredentialsContainer>();
-let _nextCredentialsContainer = 1n;
+let _nextCredentialsContainer = privateTableBase(56);
 
 /** Handle table for float-32-list values */
 const _float32ListHandles = new Map<bigint, readonly number[]>();
-let _nextFloat32List = 1n;
+let _nextFloat32List = privateTableBase(57);
 
 /** Handle table for gamepad values */
 const _gamepadHandles = new Map<bigint, Gamepad>();
-let _nextGamepad = 1n;
+let _nextGamepad = privateTableBase(58);
 
 /** Handle table for gamepad-button-list values */
 const _gamepadButtonListHandles = new Map<bigint, readonly GamepadButton[]>();
-let _nextGamepadButtonList = 1n;
+let _nextGamepadButtonList = privateTableBase(59);
 
 /** Handle table for gamepad-list values */
 const _gamepadListHandles = new Map<bigint, Gamepad[]>();
-let _nextGamepadList = 1n;
+let _nextGamepadList = privateTableBase(60);
 
 /** Handle table for geolocation values */
 const _geolocationHandles = new Map<bigint, Geolocation>();
-let _nextGeolocation = 1n;
+let _nextGeolocation = privateTableBase(61);
 
 /** Handle table for geolocation-coordinates values */
 const _geolocationCoordinatesHandles = new Map<bigint, GeolocationCoordinates>();
-let _nextGeolocationCoordinates = 1n;
+let _nextGeolocationCoordinates = privateTableBase(62);
 
 /** Handle table for media-capabilities values */
 const _mediaCapabilitiesHandles = new Map<bigint, MediaCapabilities>();
-let _nextMediaCapabilities = 1n;
+let _nextMediaCapabilities = privateTableBase(63);
 
 /** Handle table for media-devices values */
 const _mediaDevicesHandles = new Map<bigint, MediaDevices>();
-let _nextMediaDevices = 1n;
+let _nextMediaDevices = privateTableBase(64);
 
 /** Handle table for media-session values */
 const _mediaSessionHandles = new Map<bigint, MediaSession>();
-let _nextMediaSession = 1n;
+let _nextMediaSession = privateTableBase(65);
 
 /** Handle table for number values */
 const _numberHandles = new Map<bigint, number>();
-let _nextNumber = 1n;
+let _nextNumber = privateTableBase(66);
 
 /** Handle table for permissions values */
 const _permissionsHandles = new Map<bigint, Permissions>();
-let _nextPermissions = 1n;
+let _nextPermissions = privateTableBase(67);
 
 /** Handle table for position-callback values */
 const _positionCallbackHandles = new Map<bigint, PositionCallback>();
-let _nextPositionCallback = 1n;
+let _nextPositionCallback = privateTableBase(68);
 
 /** Handle table for position-error-callback values */
 const _positionErrorCallbackHandles = new Map<bigint, PositionErrorCallback>();
-let _nextPositionErrorCallback = 1n;
+let _nextPositionErrorCallback = privateTableBase(69);
 
 /** Handle table for promise-void values */
 const _promiseVoidHandles = new Map<bigint, Promise<void>>();
-let _nextPromiseVoid = 1n;
+let _nextPromiseVoid = privateTableBase(70);
 
 /** Handle table for service-worker-container values */
 const _serviceWorkerContainerHandles = new Map<bigint, ServiceWorkerContainer>();
-let _nextServiceWorkerContainer = 1n;
+let _nextServiceWorkerContainer = privateTableBase(71);
 
 /** Handle table for user-activation values */
 const _userActivationHandles = new Map<bigint, UserActivation>();
-let _nextUserActivation = 1n;
+let _nextUserActivation = privateTableBase(72);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -1001,7 +1003,7 @@ export type GamepadButtonHandle = bigint;
 
 /** Handle table for GamepadButton instances */
 const _gamepadButtonhandles = new Map<bigint, GamepadButton>();
-let _nextGamepadButton = 1n;
+let _nextGamepadButton = privateTableBase(73);
 
 /** Lookup a GamepadButton by handle, throwing if not found. */
 function lookupGamepadButton(handle: bigint): GamepadButton {
@@ -1052,7 +1054,7 @@ export type GamepadHapticActuatorHandle = bigint;
 
 /** Handle table for GamepadHapticActuator instances */
 const _gamepadHapticActuatorhandles = new Map<bigint, GamepadHapticActuator>();
-let _nextGamepadHapticActuator = 1n;
+let _nextGamepadHapticActuator = privateTableBase(74);
 
 /** Lookup a GamepadHapticActuator by handle, throwing if not found. */
 function lookupGamepadHapticActuator(handle: bigint): GamepadHapticActuator {
@@ -1163,7 +1165,7 @@ export type GamepadEventHandle = bigint;
 
 /** Handle table for GamepadEvent instances */
 const _gamepadEventhandles = new Map<bigint, GamepadEvent>();
-let _nextGamepadEvent = 1n;
+let _nextGamepadEvent = privateTableBase(75);
 
 /** Lookup a GamepadEvent by handle, throwing if not found. */
 function lookupGamepadEvent(handle: bigint): GamepadEvent {
@@ -1201,7 +1203,7 @@ export type WindowEventHandlersHandle = bigint;
 
 /** Handle table for WindowEventHandlers instances */
 const _windowEventhandlesrshandles = new Map<bigint, WindowEventHandlers>();
-let _nextWindowEventrs = 1n;
+let _nextWindowEventrs = privateTableBase(76);
 
 /** Lookup a WindowEventHandlers by handle, throwing if not found. */
 function lookupWindowEventrs(handle: bigint): WindowEventHandlers {
@@ -1609,7 +1611,7 @@ export type GeolocationPositionHandle = bigint;
 
 /** Handle table for GeolocationPosition instances */
 const _geolocationPositionhandles = new Map<bigint, GeolocationPosition>();
-let _nextGeolocationPosition = 1n;
+let _nextGeolocationPosition = privateTableBase(77);
 
 /** Lookup a GeolocationPosition by handle, throwing if not found. */
 function lookupGeolocationPosition(handle: bigint): GeolocationPosition {
@@ -1759,7 +1761,7 @@ export type GeolocationPositionErrorHandle = bigint;
 
 /** Handle table for GeolocationPositionError instances */
 const _geolocationPositionErrorhandles = new Map<bigint, GeolocationPositionError>();
-let _nextGeolocationPositionError = 1n;
+let _nextGeolocationPositionError = privateTableBase(78);
 
 /** Lookup a GeolocationPositionError by handle, throwing if not found. */
 function lookupGeolocationPositionError(handle: bigint): GeolocationPositionError {
@@ -1806,7 +1808,7 @@ export type ScreenOrientationHandle = bigint;
 
 /** Handle table for ScreenOrientation instances */
 const _screenOrientationhandles = new Map<bigint, ScreenOrientation>();
-let _nextScreenOrientation = 1n;
+let _nextScreenOrientation = privateTableBase(79);
 
 /** Lookup a ScreenOrientation by handle, throwing if not found. */
 function lookupScreenOrientation(handle: bigint): ScreenOrientation {

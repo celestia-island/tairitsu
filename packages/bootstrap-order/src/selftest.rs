@@ -1500,6 +1500,232 @@ mod tests {
                         .remove("test");
                 }),
             ),
+            // MUT:wiring-ci-example-test-dep-removed — dropping the example
+            // test recipe from BOTH aggregates must red: the ci closure no
+            // longer reaches it (the `test` edge alone still reaches it, which
+            // is the point of requiring both).
+            (
+                "wiring-ci-example-test-dep-removed",
+                "`bootstrap-order-example-test` is not reachable from `ci` through the dependency closure",
+                Box::new(|dump| {
+                    for aggregate in ["ci", "test"] {
+                        let dependencies = dump["recipes"][aggregate]["dependencies"]
+                            .as_array_mut()
+                            .expect("aggregate dependencies");
+                        dependencies.retain(|dependency| {
+                            dependency["recipe"] != "bootstrap-order-example-test"
+                        });
+                    }
+                }),
+            ),
+            // MUT:wiring-test-closure-example-test-dep-removed — the test
+            // closure rule applies to the example test recipe too: dropped
+            // from `test` while `ci` still names it directly must red.
+            (
+                "wiring-test-closure-example-test-dep-removed",
+                "`bootstrap-order-example-test` is not reachable from `test` through the dependency closure",
+                Box::new(|dump| {
+                    let dependencies = dump["recipes"]["test"]["dependencies"]
+                        .as_array_mut()
+                        .expect("test dependencies");
+                    dependencies.retain(|dependency| {
+                        dependency["recipe"] != "bootstrap-order-example-test"
+                    });
+                }),
+            ),
+            // MUT:wiring-example-test-recipe-missing — a dump without the
+            // example test recipe is a refusal, never an empty shape.
+            (
+                "wiring-example-test-recipe-missing",
+                "no `bootstrap-order-example-test` recipe in the dump",
+                Box::new(|dump| {
+                    let _ = dump["recipes"]
+                        .as_object_mut()
+                        .expect("recipes")
+                        .remove("bootstrap-order-example-test");
+                }),
+            ),
+            // MUT:wiring-example-test-parameters — a parameterised example test
+            // recipe cannot be run bare by `test` or `ci`.
+            (
+                "wiring-example-test-parameters",
+                "`bootstrap-order-example-test` recipe takes 1 parameter",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["parameters"]
+                        .as_array_mut()
+                        .expect("parameters")
+                        .push(serde_json::json!({"name": "x"}));
+                }),
+            ),
+            // MUT:wiring-example-test-recipe-deps — a dependency on the example
+            // test recipe runs first; the pin can be intact and still not be
+            // the only thing executed.
+            (
+                "wiring-example-test-recipe-deps",
+                "`bootstrap-order-example-test` recipe has 1 dependency(ies)",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["dependencies"] =
+                        serde_json::json!([{"arguments": [], "recipe": "wit-sync-check", "star": null}]);
+                }),
+            ),
+            // MUT:wiring-example-test-attrib-os — an os gate decides at parse
+            // time whether the example test recipe exists on this platform.
+            (
+                "wiring-example-test-attrib-os",
+                "`bootstrap-order-example-test` recipe carries 1 attribute(s)",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["attributes"] =
+                        serde_json::json!(["windows"]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-echo-ok — replacing the guarded body
+            // with `echo ok` stops running the pin; the body rule must refuse it.
+            (
+                "wiring-example-test-body-echo-ok",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] =
+                        serde_json::json!([["echo ok"]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-echo-quoted — echoing the command text
+            // is not running it: the quoted token never matches the command's
+            // tokens, so the body rule refuses it too.
+            (
+                "wiring-example-test-body-echo-quoted",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "echo \"cargo test --package tairitsu-website --test bootstrap_order\""
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-or-true — chaining the command with
+            // `|| true` swallows its exit code even though the tokens are all
+            // there; the statement boundary after the command is what refuses it.
+            (
+                "wiring-example-test-body-or-true",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "if true; then cargo test --package tairitsu-website --test bootstrap_order || true; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-interpolation — a `{{...}}` fragment in
+            // the example-test body is refused like any other wiring recipe's.
+            (
+                "wiring-example-test-body-interpolation",
+                "contains a just interpolation",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"][0][0] =
+                        serde_json::json!([["variable", "python"]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-comment-keyword-then — a `# then <cmd>;
+            // fi` body is only a comment: the `#` starts a word comment, the
+            // command is not at a command position, and the body must be refused
+            // (counting the literal word `then` behind a `#` accepted it once).
+            (
+                "wiring-example-test-body-comment-keyword-then",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "# then cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-echo-then-comment — `echo ok # then <cmd>;
+            // fi` runs only `echo ok`; the commented keyword must not make the
+            // command look like it stands at a command position.
+            (
+                "wiring-example-test-body-echo-then-comment",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "echo ok # then cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-comment-then — the comment form without
+            // the trailing `fi` must be refused as well.
+            (
+                "wiring-example-test-body-comment-then",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "# then cargo test --package tairitsu-website --test bootstrap_order"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-keyword-argument — `echo then <cmd>` puts
+            // `then` at an ARGUMENT position; it is not a keyword there, so the
+            // command is not at a command position and the body must be refused.
+            (
+                "wiring-example-test-body-keyword-argument",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "echo then cargo test --package tairitsu-website --test bootstrap_order"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-trailing-true — `<cmd>; true` runs the
+            // test and then overwrites its status; the successor after the
+            // separators is `true`, not `else` / `fi`, so the body is refused.
+            (
+                "wiring-example-test-body-trailing-true",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "if true; then cargo test --package tairitsu-website --test bootstrap_order; true; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-contingent-or — `true || <cmd>; fi`
+            // never runs the command; a `||` before it makes the position
+            // contingent, so the body is refused even though the command stands
+            // after a keyword-free operator.
+            (
+                "wiring-example-test-body-contingent-or",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([["if true || cargo test --package tairitsu-website --test bootstrap_order; then echo x; fi"]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-contingent-and — `false && <cmd>` never
+            // runs it either: the same contingent position behind `&&`.
+            (
+                "wiring-example-test-body-contingent-and",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "false && cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-piped-into — `<cmd> | cat` was refused as
+            // a successor; `echo x | <cmd>` must be refused as a predecessor too
+            // (the status is the pipeline's, not the command's).
+            (
+                "wiring-example-test-body-piped-into",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([["echo x | cargo test --package tairitsu-website --test bootstrap_order; fi"]]);
+                }),
+            ),
+            // MUT:wiring-example-test-body-negated — `! <cmd>; fi` inverts the
+            // status; `!` is not a keyword that keeps a command position, so the
+            // command after it is not at an eligible position.
+            (
+                "wiring-example-test-body-negated",
+                "the `bootstrap-order-example-test` recipe body must still run `cargo test --package tairitsu-website --test bootstrap_order`",
+                Box::new(|dump| {
+                    dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+                        "! cargo test --package tairitsu-website --test bootstrap_order; fi"
+                    ]]);
+                }),
+            ),
         ];
         for (id, expected, mutate) in cases {
             let mut dump = baseline.clone();
@@ -1521,8 +1747,8 @@ mod tests {
     /// just's quiet `@` marker is accepted on a body line, and --print-wiring
     /// renders the quiet recipe with its `@` head.
     ///
-    /// MUT:wiring-transitive-dep — ci -> ci-route -> both wiring recipes must
-    /// be accepted (a direct-dependency-only closure would refuse it).
+    /// MUT:wiring-transitive-dep — ci -> ci-route -> all three wiring recipes
+    /// must be accepted (a direct-dependency-only closure would refuse it).
     /// MUT:wiring-at-prefix-body — a body line whose quiet marker is `@` is
     /// still the same shell tokens.
     /// MUT:wiring-at-prefix-print — a quiet recipe renders with `@` in
@@ -1535,7 +1761,8 @@ mod tests {
             "body": [["echo route"]],
             "dependencies": [
                 {"arguments": [], "recipe": "bootstrap-order-check", "star": null},
-                {"arguments": [], "recipe": "bootstrap-order-wiring-test", "star": null}
+                {"arguments": [], "recipe": "bootstrap-order-wiring-test", "star": null},
+                {"arguments": [], "recipe": "bootstrap-order-example-test", "star": null}
             ],
             "doc": null,
             "name": "ci-route",
@@ -1554,7 +1781,7 @@ mod tests {
         assert_eq!(
             refusal_of(&dump),
             Ok(()),
-            "MUT:wiring-transitive-dep: ci -> ci-route -> wiring recipes must be accepted"
+            "MUT:wiring-transitive-dep: ci -> ci-route -> all three wiring recipes must be accepted"
         );
 
         // MUT:wiring-at-prefix-body — the quiet marker is not a shell token.
@@ -1581,6 +1808,20 @@ mod tests {
         assert!(
             printed.starts_with(&format!("@{WIRING_RECIPE}:\n    {WIRING_COMMAND}\n")),
             "MUT:wiring-at-prefix-print: got {printed:?}"
+        );
+
+        // MUT:wiring-example-test-body-comment-after — a trailing `# comment`
+        // between the command and `fi` is skipped, not read as a word: with the
+        // `#` branch removed this healthy shape is refused.
+        let mut dump = fixture_dump();
+        dump["recipes"]["bootstrap-order-example-test"]["body"] = serde_json::json!([[
+            "if true; then cargo test --package tairitsu-website --test bootstrap_order # ok",
+            "fi"
+        ]]);
+        assert_eq!(
+            refusal_of(&dump),
+            Ok(()),
+            "MUT:wiring-example-test-body-comment-after: a trailing comment must not refuse the body"
         );
 
         // MUT:wiring-settings-indentation-absent — a just 1.53.0 dump predates
@@ -1842,6 +2083,35 @@ mod tests {
             report.problems.iter().any(|problem| problem
                 .contains("not reachable from `ci` through the dependency closure")),
             "MUT:wiring-check-entry-ci-closure: got {:?}",
+            report.problems
+        );
+    }
+
+    /// MUT:wiring-check-entry-test-closure-example — a fake just returning
+    /// valid JSON with `bootstrap-order-example-test` removed from `test`
+    /// must make `check(root)` report the closure refusal through the real
+    /// entry point: `just bootstrap-order-check` is what reddens on that cut.
+    #[cfg(unix)]
+    #[test]
+    fn check_refuses_test_missing_example_test_through_the_entry_point() {
+        let dir = temp_dir("test-missing-example-test");
+        let mut dump: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/justfile.dump.json"))
+                .expect("fixture is JSON");
+        let dependencies = dump["recipes"]["test"]["dependencies"]
+            .as_array_mut()
+            .expect("test dependencies");
+        dependencies.retain(|dependency| dependency["recipe"] != "bootstrap-order-example-test");
+        let script = fake_just_with_dump(&dir, "just 1.59.0", &dump.to_string());
+        let report = with_just_env(Some(&script), None, || {
+            crate::gate::check(std::path::Path::new(REPO_ROOT))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            report.problems.iter().any(|problem| problem.contains(
+                "`bootstrap-order-example-test` is not reachable from `test` through the dependency closure"
+            )),
+            "MUT:wiring-check-entry-test-closure-example: got {:?}",
             report.problems
         );
     }

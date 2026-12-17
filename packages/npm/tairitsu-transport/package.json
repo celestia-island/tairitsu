@@ -45,7 +45,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test tests/transport.test.mjs",
+    "test": "node --experimental-strip-types --test tests/transport.test.ts",
     "clean": "rimraf dist",
     "prepublishOnly": "npm run build",
     "pretest": "npm run build"

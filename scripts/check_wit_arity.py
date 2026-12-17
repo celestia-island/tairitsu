@@ -75,24 +75,46 @@ WHAT THIS GATE DOES NOT DO
 * It does not judge ops nobody implements: check_wit_ops.py owns "which ops exist and
   which are allowed to be missing", and this gate builds on the same wiring helper rather
   than keeping a second copy of it.
-* It does not scan the second, published implementation under
-  packages/npm/celestia-tairitsu-web-glue/ (tracked in #253; #219 was closed for a
-  different reason and did not cover the mirror half). That is a known uncovered
-  surface, stated in the PR body rather than assumed away. The mirror's
-  `event-target.remove-event-listener` really did declare three parameters for the
-  WIT's two; that one adapter is fixed in #251 and pinned by
-  `MUT:mirror-remove-listener-arity`, but the gate still cannot see the rest.
+* Plain `--check` does not scan the second, published implementation under
+  packages/npm/celestia-tairitsu-web-glue/: that is the runtime arm, and the control
+  fixture under packages/browser-glue/test/ carries no mirror. `--mirror` adds the
+  second arm (THE SECOND IMPLEMENTATION, below), and `just wit-arity-check` runs both.
+* The mirror arm does not judge WHICH interfaces the mirror should publish: an
+  interface the runtime wires and the mirror does not (`island-markdown`, host-only JS)
+  is not a finding here. It compares what the mirror's INTERFACES tables do export.
 * The read audit hooks io.open / builtins.open, which is where Path.read_text and
   Path.read_bytes land. A read through os.open + os.read would not be recorded, so "this
   gate reads no runtime source" is a claim about the open/read_text path that a
   parameter-list reader would use, not an unconditional claim about every syscall. No
   code here uses os.open, and --audit prints this boundary on every run.
 
+THE SECOND IMPLEMENTATION: THE NPM MIRROR (`--mirror`)
+========================================================
+packages/npm/celestia-tairitsu-web-glue/src/glue-<domain>.ts each publish an INTERFACES
+table keyed `@tairitsu-glue/<iface>` exactly like the runtime registry, and jco binds them
+exactly the same way — which is how the mirror's `event-target.remove-event-listener` came
+to be written with three parameters for the WIT's two (#251) while this gate stayed green.
+With `--mirror` the gate measures that table the same way (node imports every glue-*.ts and
+reads Function.length), compares it with the SAME composed WIT (read once, parsed once)
+through the SAME comparison, and reads allowances from the mirror's OWN
+wit-arity-allow.tsv through the SAME parser. There is no second copy of the WIT arities,
+and the runtime's allowance list is not shared: its stale arm would reject every row for an
+op only the mirror implements, and the other way round.
+
+What the mirror arm has no counterpart for: the runtime's wiring cross-check (the registry
+read as TEXT by check_wit_ops versus the registry IMPORTED by node). The mirror has no
+registry; its wiring IS the measured table, so a mirror interface cannot leave the
+comparison without its ops leaving the compared count — which is pinned exactly like the
+runtime's. A key declared by two glue modules is refused by name instead of letting the
+later import shadow the earlier one's arity.
+
 Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
     python3 scripts/check_wit_arity.py --selftest  # the WIT parameter counter, on shapes
+    python3 scripts/check_wit_arity.py --check --mirror   # both implementations
     python3 scripts/check_wit_arity.py --list            # every DECLARED op (644 today)
     python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 364)
+    python3 scripts/check_wit_arity.py --list-compared --mirror   # the mirror's pin: 324
     python3 scripts/check_wit_arity.py --audit           # every file read, and its phase
 """
 
@@ -122,6 +144,12 @@ GLUE_PKG = REPO_ROOT / "packages" / "browser-glue"
 REGISTRY = GLUE_PKG / "src" / "runtime" / "registry.ts"
 ARITY_ALLOW = GLUE_PKG / "wit-arity-allow.tsv"
 WIT_COMPOSED = REPO_ROOT / "packages" / "browser-worlds" / "wit" / "composed"
+# The second, published implementation. It has no registry: each src/glue-<domain>.ts
+# publishes its own INTERFACES table, and the published per-domain bundles are built from
+# exactly those files, so they are what the gate measures.
+MIRROR_PKG = REPO_ROOT / "packages" / "npm" / "celestia-tairitsu-web-glue"
+MIRROR_SRC = MIRROR_PKG / "src"
+MIRROR_ARITY_ALLOW = MIRROR_PKG / "wit-arity-allow.tsv"
 
 # The node the suite already uses. Overridable so a lane with a pinned interpreter can say
 # so instead of hoping; the default is what 'just browser-glue-test' relies on.
@@ -167,6 +195,24 @@ NODE_TIMEOUT_SECONDS = 180
 # EXPECTED_ARITY_ALLOWED stays 3: no allowance was added.
 EXPECTED_ARITY_COMPARED = 364
 EXPECTED_ARITY_ALLOWED = 3
+# The mirror arm's pins, same shape and same rule (an EQUALITY, changed only with every
+# digit accounted for). 324 against the runtime's 329, every op of the difference named:
+#   * 21 ops the runtime compares and the mirror does not export: the canvas host path's
+#     full-signature stubs (canvas-fill-stroke-styles 7, canvas-rect 1, html-canvas-element
+#     7 — the mirror publishes those three interfaces with fewer ops and no stubs),
+#     island-markdown.render (host-only JS, not mirrored), media-query-list
+#     get/set-onchange, mutation-record get-added-nodes / get-removed-nodes,
+#     wheel-event.get-momentum;
+#   * 16 ops the mirror compares and the runtime does not export: document element-from-
+#     point / exit-fullscreen / exec-command, element closest / get-client-width /
+#     get-inner-html / request-fullscreen, html-input-element get-files / get-form /
+#     get-labels / get-list / get-validity / set-files, html-option-element.get-form,
+#     node.get-parent-node, window.get-scroll-y.
+# 329 - 21 + 16 = 324. The three allowances are the three adapters the mirror arm found
+# disagreeing on the day it was wired (create-element, request-fullscreen: a trailing
+# `options` the adapter omits; exec-command: a recorded defect — see the mirror's tsv).
+EXPECTED_MIRROR_ARITY_COMPARED = 324
+EXPECTED_MIRROR_ARITY_ALLOWED = 3
 
 # A reason shorter than this is a placeholder, and a placeholder is how an allowance list
 # rots: it records that somebody knew, not what they knew.
@@ -448,6 +494,12 @@ _WRITE_MODES = frozenset("wax+")
 # source only while it is ON THE STACK; that is what makes the phase a measurement instead
 # of a label somebody can relabel.
 _WIRING_READER = "wired_interfaces"
+# Whether the second arm runs. A command-line mode (--mirror), set once by main() and read
+# by every entry point that measures; the mirror controls under scripts/tests/ drive it
+# through the command line the way the justfile does. It is not a label a caller can attach
+# to a read — that is what the PHASE ban below is about — it chooses WHICH tables are
+# measured.
+MIRROR = False
 
 
 def _measured_phase() -> str:
@@ -567,10 +619,17 @@ def read_report() -> list[str]:
 # The probe is written to a temp directory and run by the gate, so no probe file lives in
 # the tree — a stale copy could drift from the gate that uses it, and a fixture only has to
 # copy the tree the gate reads.
+#
+# One probe, two tables. `spec.registry` measures the runtime through its registry module;
+# `spec.mirrorSrc` measures the published mirror, which has no registry: every
+# src/glue-<domain>.ts publishes its own INTERFACES table, so each is imported and the
+# tables are merged. Both arms go through the same Function.length line below — there is
+# no second way for an arity to enter this gate.
 PROBE_SOURCE = r"""
 import { register } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 
 const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));
 
@@ -593,35 +652,60 @@ export async function resolve(specifier, context, nextResolve) {
 `;
 register("data:text/javascript," + encodeURIComponent(hook), pathToFileURL(spec.root + "/").href);
 
-const registryModule = await import(spec.registry);
-const table = registryModule.INTERFACES;
-if (!table) throw new Error("the registry module exported no INTERFACES table");
-const out = {};
-for (const key of Object.keys(table)) {
+function measure(table) {
   const entries = {};
-  for (const [name, value] of Object.entries(table[key])) {
+  for (const [name, value] of Object.entries(table)) {
     entries[name] = typeof value === "function" ? value.length : null;
   }
-  out[key] = entries;
+  return entries;
 }
-console.log(JSON.stringify({ ok: true, interfaces: out }));
+
+if (spec.registry) {
+  const registryModule = await import(spec.registry);
+  const table = registryModule.INTERFACES;
+  if (!table) throw new Error("the registry module exported no INTERFACES table");
+  const out = {};
+  for (const key of Object.keys(table)) out[key] = measure(table[key]);
+  console.log(JSON.stringify({ ok: true, interfaces: out }));
+} else {
+  const files = readdirSync(spec.mirrorSrc)
+    .filter((file) => file.startsWith("glue-") && file.endsWith(".ts"))
+    .sort();
+  const out = {};
+  const sources = {};
+  const duplicates = [];
+  for (const file of files) {
+    const mod = await import(pathToFileURL(join(spec.mirrorSrc, file)).href);
+    const table = mod.INTERFACES;
+    if (!table || typeof table !== "object") continue; // a stub domain publishes nothing to compare
+    for (const key of Object.keys(table)) {
+      if (key in out) {
+        duplicates.push({ key, first: sources[key], again: file });
+        continue; // the FIRST import stands; python reports the duplicate by name
+      }
+      out[key] = measure(table[key]);
+      sources[key] = file;
+    }
+  }
+  console.log(JSON.stringify({ ok: true, files, duplicates, interfaces: out, sources }));
+}
 """
 
 
-def implementation_arities(registry: Path) -> dict[str, dict[str, int | None]]:
-    """tairitsu-glue specifier -> export name -> Function.length, from the real table.
+def run_probe(spec: dict[str, str], subject: str) -> dict:
+    """Run the probe with `spec` and return its JSON payload, or raise GateError.
 
-    Raises GateError when node cannot run: a gate that cannot measure must not report a
-    verdict, and rc 1 is the only honest answer left.
+    `subject` names the implementation being measured in every refusal ('the runtime
+    introspection', 'the mirror introspection'). Raises GateError when node cannot run: a
+    gate that cannot measure must not report a verdict, and rc 1 is the only honest answer
+    left.
     """
-    if not registry.is_file():
-        raise GateError(f"the runtime registry {registry} does not exist; cannot introspect it")
     with tempfile.TemporaryDirectory(prefix="tairitsu-wit-arity-") as scratch:
         probe = Path(scratch) / "probe.mjs"
         probe.write_text(PROBE_SOURCE, encoding="utf-8")
         spec_path = Path(scratch) / "spec.json"
         spec_path.write_text(
-            json.dumps({"root": str(REPO_ROOT), "registry": str(registry)}), encoding="utf-8"
+            json.dumps({"root": str(REPO_ROOT), **spec}), encoding="utf-8"
         )
         try:
             completed = subprocess.run(
@@ -634,27 +718,62 @@ def implementation_arities(registry: Path) -> dict[str, dict[str, int | None]]:
         except FileNotFoundError as error:
             raise GateError(
                 f"could not run {NODE!r} ({error}); the implementation side is measured by "
-                "importing the runtime modules, so this gate cannot run without node"
+                "importing the modules, so this gate cannot run without node"
             ) from error
         except subprocess.TimeoutExpired as error:
             raise GateError(
-                f"the runtime introspection did not finish within {NODE_TIMEOUT_SECONDS}s"
+                f"the {subject} introspection did not finish within {NODE_TIMEOUT_SECONDS}s"
             ) from error
     if completed.returncode != 0:
         raise GateError(
-            "the runtime introspection failed "
+            f"the {subject} introspection failed "
             f"(node rc={completed.returncode}):\n{completed.stderr.strip()[:4000]}"
         )
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError as error:
         raise GateError(
-            f"the runtime introspection printed no usable JSON: {completed.stdout[:400]!r}"
+            f"the {subject} introspection printed no usable JSON: {completed.stdout[:400]!r}"
         ) from error
     interfaces = payload.get("interfaces")
     if not payload.get("ok") or not isinstance(interfaces, dict) or not interfaces:
-        raise GateError("the runtime introspection found no INTERFACES entries")
-    return interfaces
+        raise GateError(f"the {subject} introspection found no INTERFACES entries")
+    return payload
+
+
+def implementation_arities(registry: Path) -> dict[str, dict[str, int | None]]:
+    """tairitsu-glue specifier -> export name -> Function.length, from the real registry table."""
+    if not registry.is_file():
+        raise GateError(f"the runtime registry {registry} does not exist; cannot introspect it")
+    return run_probe({"registry": str(registry)}, "runtime")["interfaces"]
+
+
+def mirror_implementation_arities() -> dict:
+    """The mirror's merged INTERFACES tables, as the probe measured them.
+
+    Returns the probe payload: `interfaces` (specifier -> export -> Function.length),
+    `sources` (specifier -> the glue file that published it) and `duplicates` (a key two
+    files declare). The mirror has no registry, so there is nothing to cross-check the
+    imported tables against: this IS the mirror's wiring. A module that fails to import is a
+    GateError (fail closed); a module that publishes no INTERFACES table is a stub domain
+    with nothing to compare — not a finding, exactly like an op the runtime never implemented.
+    """
+    if not MIRROR_SRC.is_dir():
+        raise GateError(
+            f"the mirror source directory {MIRROR_SRC} does not exist; cannot introspect it"
+        )
+    payload = run_probe({"mirrorSrc": str(MIRROR_SRC)}, "mirror")
+    duplicates = payload.get("duplicates")
+    sources = payload.get("sources")
+    if (
+        not isinstance(duplicates, list)
+        or not isinstance(sources, dict)
+        or set(sources) != set(payload["interfaces"])
+    ):
+        raise GateError(
+            "the mirror introspection did not say which glue file each interface came from"
+        )
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -662,16 +781,17 @@ def implementation_arities(registry: Path) -> dict[str, dict[str, int | None]]:
 # ---------------------------------------------------------------------------
 
 
-def arity_allowances() -> dict[str, tuple[str, str]]:
-    """iface.op -> (relation, reason), from wit-arity-allow.tsv.
+def arity_allowances(path: Path) -> dict[str, tuple[str, str]]:
+    """iface.op -> (relation, reason), from one implementation's wit-arity-allow.tsv.
 
     Strict on purpose: a missing column, an unknown relation or a placeholder reason is an
-    error, not a default. An allowance nobody can read is not a record.
+    error, not a default. An allowance nobody can read is not a record. The same reader
+    serves both arms; only the file differs (the runtime's list, the mirror's own).
     """
     entries: dict[str, tuple[str, str]] = {}
-    if not ARITY_ALLOW.exists():
-        raise GateError(f"{ARITY_ALLOW} does not exist; the allowance list is the record of method")
-    for raw in ARITY_ALLOW.read_text(encoding="utf-8").splitlines():
+    if not path.exists():
+        raise GateError(f"{path} does not exist; the allowance list is the record of method")
+    for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -714,11 +834,11 @@ class Finding:
     def __str__(self) -> str:
         if self.kind == "arity-mismatch":
             return f"{self.key}: {self.detail}"
+        if self.kind == "duplicate-table-key":
+            return f"{self.key}: {self.detail}"
         if self.kind == "impl-not-a-function":
-            return (
-                f"{self.key}: the runtime table's {self.detail!r} is not a function, so it has "
-                "no arity — an op that cannot be called is not an implementation"
-            )
+            # The noun (runtime / mirror) is chosen where the finding is raised, by the arm.
+            return f"{self.key}: {self.detail}"
         if self.kind == "wit-unparseable":
             return self.detail
         if self.kind == "table-mismatch":
@@ -734,16 +854,16 @@ class Finding:
         return f"{self.kind}: {self.key} ({self.detail})"
 
 
-def _describe(wit_count: int, impl_length: int, relation: str) -> str:
+def _describe(wit_count: int, impl_length: int, relation: str, label: str) -> str:
     difference = abs(wit_count - impl_length)
     if relation == RELATION_IMPL_GT:
         return (
-            f"the composed WIT declares {wit_count} parameter(s) and the runtime "
+            f"the composed WIT declares {wit_count} parameter(s) and the {label} "
             f"implementation takes {impl_length}: jco passes all {wit_count} positionally, so "
             f"the adapter's last {difference} parameter(s) are always undefined"
         )
     return (
-        f"the composed WIT declares {wit_count} parameter(s) and the runtime implementation "
+        f"the composed WIT declares {wit_count} parameter(s) and the {label} implementation "
         f"takes {impl_length}: jco passes all {wit_count} positionally, so the adapter drops "
         f"the last {difference} declared argument(s)"
     )
@@ -775,62 +895,68 @@ def _resolve_export(export_name: str, op: str, exports: dict[str, int | None]) -
     return None
 
 
-def findings() -> tuple[list[Finding], Summary]:
-    # The one source read this gate allows is the wiring table, resolved by
-    # check_wit_ops.wired_interfaces(). Its phase is MEASURED: `_record` walks the live call
-    # stack and attributes a read to the wiring phase only when that function is on it, so
-    # no variable here can relabel a read. A second read, or a read of anything else, is a
-    # finding regardless of how the surrounding code is written.
+@dataclass(frozen=True)
+class Arm:
+    """One implementation of the composed world, measured the same way as the other.
+
+    The words are not decoration. Every finding a reviewer reads names the implementation
+    it is about, and the control suite under packages/browser-glue/test/ pins the runtime
+    arm's wording — so the runtime's values here reproduce it byte for byte, and the
+    mirror's differ from them by exactly one noun.
+    """
+
+    label: str  # the implementation a finding is about: 'runtime' or 'mirror'
+    wiring: str  # what "wires" an interface for this arm
+    pin_subject: str  # the compared-count pin's subject
+    allowance_subject: str  # the allowance-count pin's subject
+    expected_compared: int
+    expected_allowed: int
+
+
+RUNTIME_ARM = Arm(
+    "runtime",
+    "the registry",
+    "the arity arm",
+    "arity allowances",
+    EXPECTED_ARITY_COMPARED,
+    EXPECTED_ARITY_ALLOWED,
+)
+MIRROR_ARM = Arm(
+    "mirror",
+    "the mirror's INTERFACES tables",
+    "the mirror arity arm",
+    "mirror arity allowances",
+    EXPECTED_MIRROR_ARITY_COMPARED,
+    EXPECTED_MIRROR_ARITY_ALLOWED,
+)
+
+# A mirror table key that is not a tairitsu-glue specifier names no interface of the world,
+# so none of its ops could ever be compared. The runtime's keys are checked by the ops gate
+# against its own pattern; this is the mirror's equivalent, and a miss is a NAMED finding.
+MIRROR_KEY_RE = re.compile(r"^@tairitsu-glue/([a-z0-9-]+)$")
+
+
+def compare_arm(
+    world: World,
+    arm: Arm,
+    wired: dict[str, str],
+    implementations: dict[str, dict[str, int | None]],
+    allowances: dict[str, tuple[str, str]],
+) -> tuple[list[Finding], Summary]:
+    """Compare one implementation's table with the composed world, and judge its allowances.
+
+    Both arms run this SAME loop over the SAME parsed world; only the table, the allowance
+    list and the pins differ. `wired` maps interface -> what wires it (a registry module for
+    the runtime, the glue file for the mirror), and an interface in it that the measured
+    table does not carry is a finding rather than a silent skip.
+    """
     results: list[Finding] = []
-    # The WIT is read FIRST: its findings are richer than the wiring reader's (it names a
-    # duplicate interface with BOTH line numbers), and a wiring refusal must not hide them.
-    world = read_world()
-    for problem in world.problems:
-        results.append(Finding("wit-unparseable", "world", problem))
-
-    # A world this gate could not read in full is not a world it can compare: a partially
-    # parsed WIT makes every number below describe a different tree, and the wiring reader
-    # (which re-parses the same files) would exit on the same shape. Report the parse
-    # findings and stop, rather than measure a tree that is already known to be unreadable.
-    if world.problems:
-        return results, Summary(
-            interfaces=0,
-            declared=0,
-            compared=0,
-            unimplemented=0,
-            allowances=len(arity_allowances()),
-            in_force=0,
-            wiring_failed=True,
-        )
-
-    # The reused wiring reader exits rather than guess on a shape it refuses (it now
-    # refuses a duplicate interface instead of taking the first). That is a finding, not a
-    # crash: losing the process to a SystemExit would hide every other reading below.
-    try:
-        wired = check_wit_ops.wired_interfaces()
-    except SystemExit as error:
-        results.append(Finding("wit-unparseable", "wiring", str(error)))
-        # Nothing below can be judged without the wiring, and the count pins must NOT fire
-        # here: they would report a comparison that never ran as a coverage regression.
-        return results, Summary(
-            interfaces=0,
-            declared=0,
-            compared=0,
-            unimplemented=0,
-            allowances=len(arity_allowances()),
-            in_force=0,
-            wiring_failed=True,
-        )
-    implementations = implementation_arities(REGISTRY)
-    allowances = arity_allowances()
-
     compared = 0
     unimplemented = 0
     declared_total = 0
     mismatched: set[str] = set()
     implemented: set[str] = set()
     in_force: set[str] = set()
-    wiring_failed = False
 
     for iface in sorted(wired):
         specifier = f"@tairitsu-glue/{iface}"
@@ -840,7 +966,7 @@ def findings() -> tuple[list[Finding], Summary]:
                 Finding(
                     "table-mismatch",
                     iface,
-                    f"the registry wires {iface!r} but the imported INTERFACES table has no "
+                    f"{arm.wiring} wires {iface!r} but the imported INTERFACES table has no "
                     f"{specifier!r} entry — the introspection and the wiring disagree",
                 )
             )
@@ -892,7 +1018,7 @@ def findings() -> tuple[list[Finding], Summary]:
                     Finding(
                         "export-unresolved",
                         key,
-                        f"declared by the WIT and reachable in the runtime table, but the "
+                        f"declared by the WIT and reachable in the {arm.label} table, but the "
                         f"arity arm cannot compare it: it looked for {export_name!r} (jco's "
                         f"camelCase) and found only {resolved!r}, so this op would vanish "
                         "from the comparison without this finding",
@@ -901,7 +1027,14 @@ def findings() -> tuple[list[Finding], Summary]:
                 continue
             length = exports[export_name]
             if length is None:
-                results.append(Finding("impl-not-a-function", key, export_name))
+                results.append(
+                    Finding(
+                        "impl-not-a-function",
+                        key,
+                        f"the {arm.label} table's {export_name!r} is not a function, so it has "
+                        "no arity — an op that cannot be called is not an implementation",
+                    )
+                )
                 continue
             implemented.add(key)
             compared += 1
@@ -913,7 +1046,7 @@ def findings() -> tuple[list[Finding], Summary]:
             allowance = allowances.get(key)
             if allowance is None:
                 results.append(
-                    Finding("arity-mismatch", key, _describe(wit_count, length, relation))
+                    Finding("arity-mismatch", key, _describe(wit_count, length, relation, arm.label))
                 )
                 continue
             allowed_relation, _reason = allowance
@@ -922,7 +1055,7 @@ def findings() -> tuple[list[Finding], Summary]:
                     Finding(
                         "arity-mismatch",
                         key,
-                        _describe(wit_count, length, relation)
+                        _describe(wit_count, length, relation, arm.label)
                         + f", but the allowance on this op covers {allowed_relation} only",
                     )
                 )
@@ -937,7 +1070,7 @@ def findings() -> tuple[list[Finding], Summary]:
                 Finding(
                     "stale-allowance",
                     label,
-                    "the interface is not wired by the registry any more",
+                    f"the interface is not wired by {arm.wiring} any more",
                 )
             )
             continue
@@ -971,7 +1104,7 @@ def findings() -> tuple[list[Finding], Summary]:
                 Finding(
                     "stale-allowance",
                     label,
-                    "the runtime does not implement it any more — an allowance can only "
+                    f"the {arm.label} does not implement it any more — an allowance can only "
                     "describe a measurement that exists",
                 )
             )
@@ -986,25 +1119,25 @@ def findings() -> tuple[list[Finding], Summary]:
                 )
             )
 
-    # Skipped when the wiring itself was refused: there is no comparison to pin, and
-    # reporting one as short would name the wrong cause.
-    if not wiring_failed and compared != EXPECTED_ARITY_COMPARED:
+    # Exact pins: a scan that silently stopped matching would compare ten ops and still
+    # read green. Both numbers are printed so a change shows up in the diff of a run.
+    if compared != arm.expected_compared:
         results.append(
             Finding(
                 "count-pin",
                 "compared",
-                f"the arity arm compared {compared} implemented ops, expected "
-                f"{EXPECTED_ARITY_COMPARED} — the comparison stopped covering what it used to "
+                f"{arm.pin_subject} compared {compared} implemented ops, expected "
+                f"{arm.expected_compared} — the comparison stopped covering what it used to "
                 "(or the world grew). Update the pin in this file only with a reason in the PR",
             )
         )
-    if not wiring_failed and len(allowances) != EXPECTED_ARITY_ALLOWED:
+    if len(allowances) != arm.expected_allowed:
         results.append(
             Finding(
                 "count-pin",
                 "allowances",
-                f"{len(allowances)} arity allowances are on file, expected "
-                f"{EXPECTED_ARITY_ALLOWED} — the list can only shrink, so a changed size is a deliberate edit",
+                f"{len(allowances)} {arm.allowance_subject} are on file, expected "
+                f"{arm.expected_allowed} — the list can only shrink, so a changed size is a deliberate edit",
             )
         )
 
@@ -1016,6 +1149,110 @@ def findings() -> tuple[list[Finding], Summary]:
         allowances=len(allowances),
         in_force=len(in_force),
     )
+
+
+def findings() -> tuple[list[Finding], list[Summary]]:
+    """Every finding across the arms that run, and one Summary per arm (the runtime first).
+
+    The world is read and parsed ONCE here and handed to each arm: the two implementations
+    are compared against the same arities or not at all. A tree whose WIT could not be read
+    in full, or whose wiring was refused, stops here before either arm measures — and the
+    count pins of neither arm fire for a comparison that never ran.
+    """
+    # The one source read this gate allows is the wiring table, resolved by
+    # check_wit_ops.wired_interfaces(). Its phase is MEASURED: `_record` walks the live call
+    # stack and attributes a read to the wiring phase only when that function is on it, so
+    # no variable here can relabel a read. A second read, or a read of anything else, is a
+    # finding regardless of how the surrounding code is written.
+    results: list[Finding] = []
+    # The WIT is read FIRST: its findings are richer than the wiring reader's (it names a
+    # duplicate interface with BOTH line numbers), and a wiring refusal must not hide them.
+    world = read_world()
+    for problem in world.problems:
+        results.append(Finding("wit-unparseable", "world", problem))
+
+    # A world this gate could not read in full is not a world it can compare: a partially
+    # parsed WIT makes every number below describe a different tree, and the wiring reader
+    # (which re-parses the same files) would exit on the same shape. Report the parse
+    # findings and stop, rather than measure a tree that is already known to be unreadable.
+    if world.problems:
+        return results, [
+            Summary(
+                interfaces=0,
+                declared=0,
+                compared=0,
+                unimplemented=0,
+                allowances=len(arity_allowances(ARITY_ALLOW)),
+                in_force=0,
+                wiring_failed=True,
+            )
+        ]
+
+    # The reused wiring reader exits rather than guess on a shape it refuses (it now
+    # refuses a duplicate interface instead of taking the first). That is a finding, not a
+    # crash: losing the process to a SystemExit would hide every other reading below.
+    try:
+        wired = check_wit_ops.wired_interfaces()
+    except SystemExit as error:
+        results.append(Finding("wit-unparseable", "wiring", str(error)))
+        # Nothing below can be judged without the wiring, and the count pins must NOT fire
+        # here: they would report a comparison that never ran as a coverage regression.
+        return results, [
+            Summary(
+                interfaces=0,
+                declared=0,
+                compared=0,
+                unimplemented=0,
+                allowances=len(arity_allowances(ARITY_ALLOW)),
+                in_force=0,
+                wiring_failed=True,
+            )
+        ]
+    implementations = implementation_arities(REGISTRY)
+    allowances = arity_allowances(ARITY_ALLOW)
+    arm_results, runtime_summary = compare_arm(
+        world, RUNTIME_ARM, wired, implementations, allowances
+    )
+    results.extend(arm_results)
+    summaries = [runtime_summary]
+    if not MIRROR:
+        return results, summaries
+
+    # The second arm, over the world parsed above and through the same comparison. Its
+    # allowance list is the mirror's own: the runtime's stale arm would reject every row
+    # for an op only the mirror implements, and the other way round.
+    mirror = mirror_implementation_arities()
+    for duplicate in mirror["duplicates"]:
+        results.append(
+            Finding(
+                "duplicate-table-key",
+                duplicate["key"],
+                f"declared by both {duplicate['first']} and {duplicate['again']} in the "
+                "mirror; the later import would shadow the earlier one's arity, so this gate "
+                "refuses instead of picking one",
+            )
+        )
+    mirror_wired: dict[str, str] = {}
+    for key, source in mirror["sources"].items():
+        match = MIRROR_KEY_RE.match(key)
+        if match is None:
+            results.append(
+                Finding(
+                    "table-key",
+                    key,
+                    f"published by the mirror's {source} but not a @tairitsu-glue/<interface> "
+                    "specifier, so none of its ops can be compared with the world",
+                )
+            )
+            continue
+        mirror_wired[match.group(1)] = source
+    mirror_allowances = arity_allowances(MIRROR_ARITY_ALLOW)
+    arm_results, mirror_summary = compare_arm(
+        world, MIRROR_ARM, mirror_wired, mirror["interfaces"], mirror_allowances
+    )
+    results.extend(arm_results)
+    summaries.append(mirror_summary)
+    return results, summaries
 
 
 # ---------------------------------------------------------------------------
@@ -1200,12 +1437,23 @@ def list_pairs(only_compared: bool = False) -> int:
     Without the flag the unimplemented ops are listed too, which is useful for diffing
     the world but is NOT the number EXPECTED_ARITY_COMPARED holds — that distinction is
     why this flag exists (the how-to-update note used to point at the full listing,
-    which yields 644 rather than 364).
+    which yields 644 rather than 364). With --mirror the listing is the mirror arm's, and
+    the pin it yields is EXPECTED_MIRROR_ARITY_COMPARED.
     """
-    wired = check_wit_ops.wired_interfaces()
-    implementations = implementation_arities(REGISTRY)
     world = read_world()
-    allowances = arity_allowances()
+    if MIRROR:
+        mirror = mirror_implementation_arities()
+        implementations = mirror["interfaces"]
+        wired = {
+            MIRROR_KEY_RE.match(key).group(1): source
+            for key, source in mirror["sources"].items()
+            if MIRROR_KEY_RE.match(key) is not None
+        }
+        allowances = arity_allowances(MIRROR_ARITY_ALLOW)
+    else:
+        wired = check_wit_ops.wired_interfaces()
+        implementations = implementation_arities(REGISTRY)
+        allowances = arity_allowances(ARITY_ALLOW)
     for iface in sorted(wired):
         declared = world.arities.get(iface)
         if declared is None:
@@ -1288,7 +1536,7 @@ def check() -> int:
         return 1
 
     try:
-        results, summary = findings()
+        results, summaries = findings()
     except GateError as error:
         print(f"WIT arity gate failed: {error}", file=sys.stderr)
         return 1
@@ -1314,6 +1562,7 @@ def check() -> int:
             print(f"  - {finding}", file=sys.stderr)
         return 1
 
+    summary = summaries[0]
     print(
         f"WIT arity OK: {summary.interfaces} wired interfaces, "
         f"{summary.declared} declared ops ({summary.compared} compared with the runtime table, "
@@ -1321,10 +1570,23 @@ def check() -> int:
         f"{summary.allowances} arity allowances ({summary.in_force}/{summary.allowances} in "
         "force), 0 unparseable WIT parameter lists"
     )
+    if len(summaries) > 1:
+        # The mirror arm ran and was green too; it reports its own counts, because its
+        # coverage is not the runtime's (the mirror does not publish every interface).
+        mirror_summary = summaries[1]
+        print(
+            f"WIT arity OK (mirror): {mirror_summary.interfaces} table interfaces, "
+            f"{mirror_summary.declared} declared ops ({mirror_summary.compared} compared with "
+            f"the mirror tables, {mirror_summary.unimplemented} not implemented), "
+            f"{mirror_summary.allowances} mirror arity allowances "
+            f"({mirror_summary.in_force}/{mirror_summary.allowances} in force), 0 unparseable "
+            "WIT parameter lists"
+        )
     return 0
 
 
 def main() -> int:
+    global MIRROR
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--check", action="store_true", help="enforce (runs the self-test first)")
@@ -1340,7 +1602,17 @@ def main() -> int:
         action="store_true",
         help="print every file this gate read; the source-read claim, measured",
     )
+    parser.add_argument(
+        "--mirror",
+        action="store_true",
+        help=(
+            "also measure the published npm mirror "
+            "(packages/npm/celestia-tairitsu-web-glue) against the same composed WIT; "
+            "just wit-arity-check runs --check with it"
+        ),
+    )
     args = parser.parse_args()
+    MIRROR = args.mirror
 
     if args.selftest:
         return selftest()

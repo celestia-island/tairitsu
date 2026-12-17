@@ -6,6 +6,8 @@
 // @ts-nocheck
 // Auto-generated stub — delegates to browser-glue glue module
 
+import { privateTableBase } from "./handle-segments.ts";
+
 /**
  * webrtc glue — implements the `tairitsu-browser:webrtc` WIT import interfaces.
  *
@@ -236,7 +238,7 @@ export type URLHref = string;
 // Async handle table for Promise-based operations
 // ---------------------------------------------------------------------------
 
-let _nextAsyncHandle = 1n;
+let _nextAsyncHandle = privateTableBase(347);
 
 interface AsyncHandle<T> {
   promise: Promise<T>;
@@ -251,51 +253,51 @@ const _asyncHandles = new Map<bigint, AsyncHandle<unknown>>();
 
 /** Handle table for any values */
 const _anyHandles = new Map<bigint, any>();
-let _nextAny = 1n;
+let _nextAny = privateTableBase(348);
 
 /** Handle table for event-handler values */
 const _eventHandlerHandles = new Map<bigint, EventHandler>();
-let _nextEventHandler = 1n;
+let _nextEventHandler = privateTableBase(349);
 
 /** Handle table for media-stream values */
 const _mediaStreamHandles = new Map<bigint, MediaStream>();
-let _nextMediaStream = 1n;
+let _nextMediaStream = privateTableBase(350);
 
 /** Handle table for media-stream-track values */
 const _mediaStreamTrackHandles = new Map<bigint, MediaStreamTrack>();
-let _nextMediaStreamTrack = 1n;
+let _nextMediaStreamTrack = privateTableBase(351);
 
 /** Handle table for promise-void values */
 const _promiseVoidHandles = new Map<bigint, Promise<void>>();
-let _nextPromiseVoid = 1n;
+let _nextPromiseVoid = privateTableBase(352);
 
 /** Handle table for rtc-dtls-transport values */
 const _rtcDtlsTransportHandles = new Map<bigint, RTCDtlsTransport>();
-let _nextRtcDtlsTransport = 1n;
+let _nextRtcDtlsTransport = privateTableBase(353);
 
 /** Handle table for rtc-ice-candidate values */
 const _rtcIceCandidateHandles = new Map<bigint, RTCIceCandidate>();
-let _nextRtcIceCandidate = 1n;
+let _nextRtcIceCandidate = privateTableBase(354);
 
 /** Handle table for rtc-ice-transport values */
 const _rtcIceTransportHandles = new Map<bigint, RTCIceTransport>();
-let _nextRtcIceTransport = 1n;
+let _nextRtcIceTransport = privateTableBase(355);
 
 /** Handle table for rtc-rtp-receiver values */
 const _rtcRtpReceiverHandles = new Map<bigint, RTCRtpReceiver>();
-let _nextRtcRtpReceiver = 1n;
+let _nextRtcRtpReceiver = privateTableBase(356);
 
 /** Handle table for rtc-rtp-sender values */
 const _rtcRtpSenderHandles = new Map<bigint, RTCRtpSender>();
-let _nextRtcRtpSender = 1n;
+let _nextRtcRtpSender = privateTableBase(357);
 
 /** Handle table for rtc-rtp-transceiver values */
 const _rtcRtpTransceiverHandles = new Map<bigint, RTCRtpTransceiver>();
-let _nextRtcRtpTransceiver = 1n;
+let _nextRtcRtpTransceiver = privateTableBase(358);
 
 /** Handle table for string values */
 const _stringHandles = new Map<bigint, string>();
-let _nextString = 1n;
+let _nextString = privateTableBase(359);
 
 // ---------------------------------------------------------------------------
 // Helper functions for handle lookups
@@ -514,7 +516,7 @@ export type RtcPeerConnectionHandle = bigint;
 
 /** Handle table for RTCPeerConnection instances */
 const _rtcPeerConnectionhandles = new Map<bigint, RTCPeerConnection>();
-let _nextRTCPeerConnection = 1n;
+let _nextRTCPeerConnection = privateTableBase(360);
 
 /** Register a new RTCPeerConnection and return its handle. */
 function registerRTCPeerConnection(obj: RTCPeerConnection): bigint {
@@ -1244,7 +1246,7 @@ export type RtcSessionDescriptionHandle = bigint;
 
 /** Handle table for RTCSessionDescription instances */
 const _rtcSessionDescriptionhandles = new Map<bigint, RTCSessionDescription>();
-let _nextRTCSessionDescription = 1n;
+let _nextRTCSessionDescription = privateTableBase(361);
 
 /** Lookup a RTCSessionDescription by handle, throwing if not found. */
 function lookupRTCSessionDescription(handle: bigint): RTCSessionDescription {
@@ -1305,7 +1307,7 @@ export type RtcIceCandidateHandle = bigint;
 
 /** Handle table for RTCIceCandidate instances */
 const _rtcIceCandidatehandles = new Map<bigint, RTCIceCandidate>();
-let _nextRTCIceCandidate = 1n;
+let _nextRTCIceCandidate = privateTableBase(362);
 
 /** Lookup a RTCIceCandidate by handle, throwing if not found. */
 function lookupRTCIceCandidate(handle: bigint): RTCIceCandidate {
@@ -1522,7 +1524,7 @@ export type RtcPeerConnectionIceEventHandle = bigint;
 
 /** Handle table for RTCPeerConnectionIceEvent instances */
 const _rtcPeerConnectionIceEventhandles = new Map<bigint, RTCPeerConnectionIceEvent>();
-let _nextRTCPeerConnectionIceEvent = 1n;
+let _nextRTCPeerConnectionIceEvent = privateTableBase(363);
 
 /** Lookup a RTCPeerConnectionIceEvent by handle, throwing if not found. */
 function lookupRTCPeerConnectionIceEvent(handle: bigint): RTCPeerConnectionIceEvent {
@@ -1616,7 +1618,7 @@ export type RtcCertificateHandle = bigint;
 
 /** Handle table for RTCCertificate instances */
 const _rtcCertificatehandles = new Map<bigint, RTCCertificate>();
-let _nextRTCCertificate = 1n;
+let _nextRTCCertificate = privateTableBase(364);
 
 /** Lookup a RTCCertificate by handle, throwing if not found. */
 function lookupRTCCertificate(handle: bigint): RTCCertificate {
@@ -1662,7 +1664,7 @@ export type RtcRtpSenderHandle = bigint;
 
 /** Handle table for RTCRtpSender instances */
 const _rtcRtpSenderhandles = new Map<bigint, RTCRtpSender>();
-let _nextRTCRtpSender = 1n;
+let _nextRTCRtpSender = privateTableBase(365);
 
 /** Lookup a RTCRtpSender by handle, throwing if not found. */
 function lookupRTCRtpSender(handle: bigint): RTCRtpSender {
@@ -1808,7 +1810,7 @@ export type RtcRtpReceiverHandle = bigint;
 
 /** Handle table for RTCRtpReceiver instances */
 const _rtcRtpReceiverhandles = new Map<bigint, RTCRtpReceiver>();
-let _nextRTCRtpReceiver = 1n;
+let _nextRTCRtpReceiver = privateTableBase(366);
 
 /** Lookup a RTCRtpReceiver by handle, throwing if not found. */
 function lookupRTCRtpReceiver(handle: bigint): RTCRtpReceiver {
@@ -1923,7 +1925,7 @@ export type RtcRtpTransceiverHandle = bigint;
 
 /** Handle table for RTCRtpTransceiver instances */
 const _rtcRtpTransceiverhandles = new Map<bigint, RTCRtpTransceiver>();
-let _nextRTCRtpTransceiver = 1n;
+let _nextRTCRtpTransceiver = privateTableBase(367);
 
 /** Lookup a RTCRtpTransceiver by handle, throwing if not found. */
 function lookupRTCRtpTransceiver(handle: bigint): RTCRtpTransceiver {
@@ -2044,7 +2046,7 @@ export type RtcDtlsTransportHandle = bigint;
 
 /** Handle table for RTCDtlsTransport instances */
 const _rtcDtlsTransporthandles = new Map<bigint, RTCDtlsTransport>();
-let _nextRTCDtlsTransport = 1n;
+let _nextRTCDtlsTransport = privateTableBase(368);
 
 /** Lookup a RTCDtlsTransport by handle, throwing if not found. */
 function lookupRTCDtlsTransport(handle: bigint): RTCDtlsTransport {
@@ -2141,7 +2143,7 @@ export type RtcIceTransportHandle = bigint;
 
 /** Handle table for RTCIceTransport instances */
 const _rtcIceTransporthandles = new Map<bigint, RTCIceTransport>();
-let _nextRTCIceTransport = 1n;
+let _nextRTCIceTransport = privateTableBase(369);
 
 /** Lookup a RTCIceTransport by handle, throwing if not found. */
 function lookupRTCIceTransport(handle: bigint): RTCIceTransport {
@@ -2317,7 +2319,7 @@ export type RtcIceCandidatePairHandle = bigint;
 
 /** Handle table for RTCIceCandidatePair instances */
 const _rtcIceCandidatePairhandles = new Map<bigint, RTCIceCandidatePair>();
-let _nextRTCIceCandidatePair = 1n;
+let _nextRTCIceCandidatePair = privateTableBase(370);
 
 /** Lookup a RTCIceCandidatePair by handle, throwing if not found. */
 function lookupRTCIceCandidatePair(handle: bigint): RTCIceCandidatePair {
@@ -2366,7 +2368,7 @@ export type RtcTrackEventHandle = bigint;
 
 /** Handle table for RTCTrackEvent instances */
 const _rtcTrackEventhandles = new Map<bigint, RTCTrackEvent>();
-let _nextRTCTrackEvent = 1n;
+let _nextRTCTrackEvent = privateTableBase(371);
 
 /** Lookup a RTCTrackEvent by handle, throwing if not found. */
 function lookupRTCTrackEvent(handle: bigint): RTCTrackEvent {
@@ -2441,7 +2443,7 @@ export type RtcSctpTransportHandle = bigint;
 
 /** Handle table for RTCSctpTransport instances */
 const _rtcSctpTransporthandles = new Map<bigint, RTCSctpTransport>();
-let _nextRTCSctpTransport = 1n;
+let _nextRTCSctpTransport = privateTableBase(372);
 
 /** Lookup a RTCSctpTransport by handle, throwing if not found. */
 function lookupRTCSctpTransport(handle: bigint): RTCSctpTransport {
@@ -2525,7 +2527,7 @@ export type RtcDataChannelHandle = bigint;
 
 /** Handle table for RTCDataChannel instances */
 const _rtcDataChannelhandles = new Map<bigint, RTCDataChannel>();
-let _nextRTCDataChannel = 1n;
+let _nextRTCDataChannel = privateTableBase(373);
 
 /** Lookup a RTCDataChannel by handle, throwing if not found. */
 function lookupRTCDataChannel(handle: bigint): RTCDataChannel {
@@ -2792,7 +2794,7 @@ export type RtcDataChannelEventHandle = bigint;
 
 /** Handle table for RTCDataChannelEvent instances */
 const _rtcDataChannelEventhandles = new Map<bigint, RTCDataChannelEvent>();
-let _nextRTCDataChannelEvent = 1n;
+let _nextRTCDataChannelEvent = privateTableBase(374);
 
 /** Lookup a RTCDataChannelEvent by handle, throwing if not found. */
 function lookupRTCDataChannelEvent(handle: bigint): RTCDataChannelEvent {
@@ -2830,7 +2832,7 @@ export type RtcdtmfSenderHandle = bigint;
 
 /** Handle table for RTCDTMFSender instances */
 const _rtcdtmfSenderhandles = new Map<bigint, RTCDTMFSender>();
-let _nextRTCDTMFSender = 1n;
+let _nextRTCDTMFSender = privateTableBase(375);
 
 /** Lookup a RTCDTMFSender by handle, throwing if not found. */
 function lookupRTCDTMFSender(handle: bigint): RTCDTMFSender {
@@ -2905,7 +2907,7 @@ export type RtcdtmfToneChangeEventHandle = bigint;
 
 /** Handle table for RTCDTMFToneChangeEvent instances */
 const _rtcdtmfToneChangeEventhandles = new Map<bigint, RTCDTMFToneChangeEvent>();
-let _nextRTCDTMFToneChangeEvent = 1n;
+let _nextRTCDTMFToneChangeEvent = privateTableBase(376);
 
 /** Lookup a RTCDTMFToneChangeEvent by handle, throwing if not found. */
 function lookupRTCDTMFToneChangeEvent(handle: bigint): RTCDTMFToneChangeEvent {
@@ -2940,7 +2942,7 @@ export type RtcErrorHandle = bigint;
 
 /** Handle table for RTCError instances */
 const _rtcErrorhandles = new Map<bigint, RTCError>();
-let _nextRTCError = 1n;
+let _nextRTCError = privateTableBase(377);
 
 /** Lookup a RTCError by handle, throwing if not found. */
 function lookupRTCError(handle: bigint): RTCError {
@@ -3018,7 +3020,7 @@ export type RtcErrorEventHandle = bigint;
 
 /** Handle table for RTCErrorEvent instances */
 const _rtcErrorEventhandles = new Map<bigint, RTCErrorEvent>();
-let _nextRTCErrorEvent = 1n;
+let _nextRTCErrorEvent = privateTableBase(378);
 
 /** Lookup a RTCErrorEvent by handle, throwing if not found. */
 function lookupRTCErrorEvent(handle: bigint): RTCErrorEvent {

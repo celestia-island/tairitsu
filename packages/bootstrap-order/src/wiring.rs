@@ -3,9 +3,14 @@
 //!
 //! The gate asks two questions of the recipe graph just gives it:
 //!
-//! 1. `bootstrap-order-check` and `bootstrap-order-wiring-test` are in the
-//!    transitive dependency closure of `ci` and of `test` (the recipe CI runs);
-//! 2. each body is exactly one line whose shell tokens are its `WIRING*_COMMAND`.
+//! 1. `bootstrap-order-check`, `bootstrap-order-wiring-test` and
+//!    `bootstrap-order-example-test` are in the transitive dependency closure
+//!    of `ci` and of `test` (the recipe CI runs);
+//! 2. the first two bodies are exactly one line whose shell tokens are their
+//!    `WIRING*_COMMAND`. The third body is a guarded shell line (the CI
+//!    workflow strips the example out of the workspace), so it is pinned as a
+//!    plain recipe whose body still runs its `WIRING_EXAMPLE_COMMAND` as a
+//!    command of its own whose status is the recipe's, not token for token.
 //!
 //! A recipe's BODY is not the whole story: just also honours `attributes`
 //! (`[script('/bin/true')]`, `[confirm(..)]`, `[working-directory(..)]`, an
@@ -48,6 +53,20 @@ pub const WIRING_TEST_RECIPE: &str = "bootstrap-order-wiring-test";
 /// The exact argv the real-just integration test recipe must run.
 pub const WIRING_TEST_COMMAND: &str =
     "cargo test --package tairitsu-bootstrap-order --test just_dump -- --ignored";
+
+/// The recipe that must run the example's behavioural pin (#236). Its BODY is
+/// not pinned token for token like the two above: it guards the test with a
+/// `cargo metadata` membership check, because the CI workflow strips
+/// `examples/website` out of the workspace before `just test`. What the gate
+/// pins is that both aggregates reach it, that just runs it as a plain shell
+/// recipe, and that its body still runs `WIRING_EXAMPLE_COMMAND` as a command
+/// of its own whose status is the recipe's.
+pub const WIRING_EXAMPLE_RECIPE: &str = "bootstrap-order-example-test";
+
+/// The command the example-test recipe's body must still run as a command of
+/// its own whose status is the recipe's (see [`example_body_problems`]).
+pub const WIRING_EXAMPLE_COMMAND: &str =
+    "cargo test --package tairitsu-website --test bootstrap_order";
 
 /// Environment variable overriding the `just` binary.
 pub const JUST_BIN_ENV: &str = "JUST_BIN";
@@ -561,10 +580,13 @@ fn body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String> {
     problems
 }
 
-fn recipe_problems(
+/// The shape every wiring recipe must have, whatever its body: present, no
+/// parameters (an aggregate names it bare), no dependencies (just runs them
+/// first), no attribute (`[script(..)]` replaces the body, `[confirm(..)]`
+/// refuses a non-interactive run, an os gate hides the recipe), no shebang.
+fn recipe_shape_problems(
     graph: &RecipeGraph,
     recipe_name: &str,
-    expected_command: &str,
     missing_role: &str,
     parameter_role: &str,
 ) -> Vec<String> {
@@ -616,10 +638,237 @@ fn recipe_problems(
                     "justfile: the `{recipe_name}` recipe body starts with `#!` - just runs a shebang body through that interpreter, so the body tokens are not the command that executes"
                 ));
             }
-            problems.extend(body_problems(recipe, expected_command));
         }
     }
     problems
+}
+
+/// [`recipe_shape_problems`] plus the body rule: exactly one literal line
+/// whose shell tokens are `expected_command`.
+fn recipe_problems(
+    graph: &RecipeGraph,
+    recipe_name: &str,
+    expected_command: &str,
+    missing_role: &str,
+    parameter_role: &str,
+) -> Vec<String> {
+    let mut problems = recipe_shape_problems(graph, recipe_name, missing_role, parameter_role);
+    if let Some(recipe) = graph.recipes.get(recipe_name) {
+        problems.extend(body_problems(recipe, expected_command));
+    }
+    problems
+}
+
+/// One shell token of a recipe body: a word (quotes, escapes and `$` kept in
+/// the text, so a quoted command never equals the unquoted one) or an operator
+/// that ends a statement and restores the command position. A `#` at a word
+/// boundary comments out the rest of its line and produces no token at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BodyToken {
+    Word(String),
+    Operator(String),
+}
+
+/// Split a recipe body script into shell words and operators the way the shell
+/// sees them: quotes protect whitespace and operators, a backslash escapes the
+/// next character, and `#` at a word boundary comments out the rest of its
+/// line. Quote characters stay in the word text rather than being removed, so
+/// `"cargo"` is not the word `cargo`.
+fn body_tokens(script: &str) -> Vec<BodyToken> {
+    let chars: Vec<char> = script.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '\n' {
+            tokens.push(BodyToken::Operator("\n".to_string()));
+            index += 1;
+            continue;
+        }
+        if ch.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        if ch == '#' {
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+            continue;
+        }
+        let operator = match &chars[index..(index + 2).min(chars.len())] {
+            ['&', '&'] => Some("&&"),
+            ['|', '|'] => Some("||"),
+            _ => match ch {
+                ';' => Some(";"),
+                '|' => Some("|"),
+                '&' => Some("&"),
+                '(' => Some("("),
+                ')' => Some(")"),
+                _ => None,
+            },
+        };
+        if let Some(operator) = operator {
+            tokens.push(BodyToken::Operator(operator.to_string()));
+            index += operator.len();
+            continue;
+        }
+        let start = index;
+        let mut in_single = false;
+        let mut in_double = false;
+        while index < chars.len() {
+            let current = chars[index];
+            if in_single {
+                in_single = current != '\'';
+                index += 1;
+                continue;
+            }
+            if in_double {
+                if current == '\\' && index + 1 < chars.len() {
+                    index += 2;
+                    continue;
+                }
+                in_double = current != '"';
+                index += 1;
+                continue;
+            }
+            if current == '\'' {
+                in_single = true;
+                index += 1;
+                continue;
+            }
+            if current == '"' {
+                in_double = true;
+                index += 1;
+                continue;
+            }
+            if current == '\\' && index + 1 < chars.len() {
+                index += 2;
+                continue;
+            }
+            if current.is_whitespace() || matches!(current, ';' | '|' | '&' | '(' | ')') {
+                break;
+            }
+            index += 1;
+        }
+        tokens.push(BodyToken::Word(chars[start..index].iter().collect()));
+    }
+    tokens
+}
+
+/// Words that leave the next word at a command position when they stand at one
+/// themselves: the shell's leading keywords and the group openers. `fi`,
+/// `done`, `esac` and `}` close a compound and are not here - a `then` that is
+/// just an argument (`echo then <cmd>`) is not at a command position and is
+/// not a keyword either.
+const LEADING_KEYWORDS: &[&str] = &[
+    "then", "else", "do", "if", "elif", "while", "until", "for", "{",
+];
+
+/// The example-test recipe's body rule. The recipe is a guarded shell line (a
+/// `cargo metadata` membership check around the test), so it is not pinned
+/// token for token like the two exact-command recipes; what is pinned is that
+/// the command survives in the body as a command of its own: a proper shell
+/// word scan (quotes respected, `#` comments dropped, operators kept) finds
+/// the tokens of `expected_command` starting at a command position the shell
+/// runs unconditionally - the start of the script, after `;` / a newline / `(`,
+/// or after a leading keyword at such a position (`&&`, `||`, `|` and `&`
+/// make the next command contingent, so a command behind one is refused) - and
+/// their status is the recipe's: after them comes nothing, or separators and
+/// then `else` / `fi` / `}` / `done` / `esac`. A body that echoes the command,
+/// comments it out behind a `# then`, makes `then` an argument, or chains it
+/// with `|| true` / `| cat` / `; true` / `true || <cmd>` is refused. This is a
+/// text pin on just's own dump, not an execution proof: a guard such as
+/// `if false; then <cmd>; fi` would still pass it.
+fn example_body_problems(recipe: &Recipe, expected_command: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (index, line) in recipe.body.iter().enumerate() {
+        if literal_line(line).is_none() {
+            problems.push(format!(
+                "justfile: the `{}` recipe body line {} contains a just interpolation - the command must be a literal line whose tokens can be read from the dump",
+                recipe.name,
+                index + 1
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return problems;
+    }
+    // Join the body the way just hands it to the shell: a trailing `\` continues
+    // the same logical line, every other line ends one; the leading `@` is
+    // just's quiet marker, not part of the script.
+    let mut script = String::new();
+    for line in &recipe.body {
+        let text = literal_line(line).unwrap_or_default();
+        match text.strip_suffix('\\') {
+            Some(stripped) => script.push_str(stripped),
+            None => {
+                script.push_str(&text);
+                script.push('\n');
+            }
+        }
+    }
+    let script = script.trim_start();
+    let script = script.strip_prefix('@').unwrap_or(script);
+    let tokens = body_tokens(script);
+    let wanted: Vec<&str> = expected_command.split_whitespace().collect();
+    let word_at = |index: usize| match tokens.get(index) {
+        Some(BodyToken::Word(word)) => Some(word.as_str()),
+        _ => None,
+    };
+    let mut command_position = true;
+    let mut eligible = true;
+    for index in 0..tokens.len() {
+        match &tokens[index] {
+            BodyToken::Operator(operator) => {
+                command_position = true;
+                eligible = !matches!(operator.as_str(), "&&" | "||" | "|" | "&");
+            }
+            BodyToken::Word(word) => {
+                if !command_position {
+                    continue;
+                }
+                if LEADING_KEYWORDS.contains(&word.as_str()) {
+                    continue;
+                }
+                command_position = false;
+                if !eligible {
+                    continue;
+                }
+                let end = index + wanted.len();
+                if end > tokens.len() {
+                    continue;
+                }
+                let matches = wanted
+                    .iter()
+                    .enumerate()
+                    .all(|(offset, wanted)| word_at(index + offset) == Some(wanted));
+                if !matches {
+                    continue;
+                }
+                let mut after = end;
+                while matches!(
+                    tokens.get(after),
+                    Some(BodyToken::Operator(operator)) if operator == ";" || operator == "\n"
+                ) {
+                    after += 1;
+                }
+                let status_is_the_recipes = match tokens.get(after) {
+                    None => true,
+                    Some(BodyToken::Word(word)) => {
+                        matches!(word.as_str(), "else" | "fi" | "}" | "done" | "esac")
+                    }
+                    Some(BodyToken::Operator(_)) => false,
+                };
+                if status_is_the_recipes {
+                    return Vec::new();
+                }
+            }
+        }
+    }
+    vec![format!(
+        "justfile: the `{}` recipe body must still run `{expected_command}` as a command of its own whose status is the recipe's (at a command position the shell runs unconditionally - the start, after `;` / a newline / `(`, or after a leading keyword - not behind `&&` / `||` / `|` / `&`, and followed by nothing or, after separators, by `else` / `fi` / `}}` / `done` / `esac`); the guarded recipe runs the pin inside its membership check, so a body that replaces, comments out, echoes or chains the command is refused, found {:?}",
+        recipe.name, script
+    )]
 }
 
 /// The shell a justfile recipe body runs under.
@@ -699,8 +948,15 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
                 "justfile: `{WIRING_TEST_RECIPE}` is not reachable from `{CI_RECIPE}` through the dependency closure - the real-just integration test would not run in `just ci`; put `{WIRING_TEST_RECIPE}` in the `{CI_RECIPE}` dependencies (directly or through another recipe)"
             ));
         }
+        if !reachable.contains(WIRING_EXAMPLE_RECIPE) {
+            problems.push(format!(
+                "justfile: `{WIRING_EXAMPLE_RECIPE}` is not reachable from `{CI_RECIPE}` through the dependency closure - the example's behavioural pin would not run in `just ci`; put `{WIRING_EXAMPLE_RECIPE}` in the `{CI_RECIPE}` dependencies (directly or through another recipe)"
+            ));
+        }
         for name in missing {
-            if (name == WIRING_RECIPE || name == WIRING_TEST_RECIPE)
+            if (name == WIRING_RECIPE
+                || name == WIRING_TEST_RECIPE
+                || name == WIRING_EXAMPLE_RECIPE)
                 && !graph.recipes.contains_key(&name)
             {
                 continue;
@@ -718,10 +974,10 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
     // Wiring only into `ci` leaves the gate unrun on GitHub.
     if graph.recipes.contains_key(TEST_RECIPE) {
         let (reachable, _) = reachable_from(graph, TEST_RECIPE);
-        for recipe in [WIRING_RECIPE, WIRING_TEST_RECIPE] {
+        for recipe in [WIRING_RECIPE, WIRING_TEST_RECIPE, WIRING_EXAMPLE_RECIPE] {
             if !reachable.contains(recipe) {
                 problems.push(format!(
-                    "justfile: `{recipe}` is not reachable from `{TEST_RECIPE}` through the dependency closure - the workflow at .github/workflows/test.yml runs `just {TEST_RECIPE}`, so the gate would never run on GitHub; put it in the `{TEST_RECIPE}` dependencies (directly or through another recipe)"
+                    "justfile: `{recipe}` is not reachable from `{TEST_RECIPE}` through the dependency closure - the workflow at .github/workflows/test.yml runs `just {TEST_RECIPE}`, so it would never be reached on GitHub; put it in the `{TEST_RECIPE}` dependencies (directly or through another recipe)"
                 ));
             }
         }
@@ -744,6 +1000,15 @@ pub(crate) fn wiring_problems_from_graph(graph: &RecipeGraph) -> Vec<String> {
         "the real-just integration test cannot be run by ci",
         "it must be a plain recipe so `ci` runs it with no arguments",
     ));
+    problems.extend(recipe_shape_problems(
+        graph,
+        WIRING_EXAMPLE_RECIPE,
+        "the example's behavioural pin cannot be run by hand, by test or by ci",
+        "it must be a plain recipe so `test` and `ci` run it with no arguments",
+    ));
+    if let Some(recipe) = graph.recipes.get(WIRING_EXAMPLE_RECIPE) {
+        problems.extend(example_body_problems(recipe, WIRING_EXAMPLE_COMMAND));
+    }
     problems
 }
 
