@@ -294,10 +294,11 @@ def _checkout_revision(directory: Path) -> str:
 
     The sibling default is documented (see `HIKARI_MANIFEST_DIR` above), and the
     report already names the discovery source — but a reader could not tell
-    WHICH hikari that sibling actually is. A dirty or other-version sibling
-    would make this gate judge a hikari that is not the locked one (round-9
-    seam S3). The revision is printed so the fact is visible; it never changes
-    the verdict — locating the workspace is still the documented rule.
+    WHICH hikari that sibling actually is. An OTHER-VERSION sibling would make
+    this gate judge a hikari that is not the locked one (round-9 seam S3). The
+    revision is printed so the fact is visible; it never changes the verdict —
+    locating the workspace is still the documented rule. (A dirty tree is NOT
+    visible here: `rev-parse --short HEAD` answers the same sha either way.)
     """
     try:
         out = subprocess.run(
@@ -1055,6 +1056,39 @@ def selftest() -> int:
             )
             return 1
         print("ok   the asserted hikari directory and its source are reported")
+
+        # The revision suffix: `_checkout_revision` answers the checkout's short sha,
+        # and the report carries it. Pinned here rather than by grepping the source
+        # (the file's own doctrine); a neutered `return ""` reds this case.
+        probe_git = Path(tempfile.mkdtemp(prefix="cg-probe-rev-"))
+        for argv in ([ "git", "-C", str(probe_git), "init", "-q" ], [ "git", "-C", str(probe_git), "config", "user.email", "probe@example.invalid" ], [ "git", "-C", str(probe_git), "config", "user.name", "probe" ]):
+            subprocess.run(argv, capture_output = True, check = True)
+        (probe_git / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(probe_git), "add", "Cargo.toml"], capture_output = True, check = True)
+        subprocess.run(["git", "-C", str(probe_git), "commit", "-q", "--no-verify", "-m", "probe"], capture_output = True, check = True)
+        want_rev = subprocess.run(["git", "-C", str(probe_git), "rev-parse", "--short", "HEAD"], capture_output = True, text = True, check = True).stdout.strip()
+        got_rev = _checkout_revision(probe_git)
+        if got_rev != want_rev:
+            print(
+                f"FAIL _checkout_revision answered {got_rev!r}, the probe checkout is at {want_rev!r}",
+                file=sys.stderr,
+            )
+            return 1
+        if _checkout_revision(Path(tempfile.mkdtemp(prefix="cg-probe-nogit-"))) != "":
+            print("FAIL a non-git directory must answer an empty revision", file=sys.stderr)
+            return 1
+        os.environ[HIKARI_ENV] = str(probe_git)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc_rev = check(str(fake_cargo))
+        rev_stdout = out.getvalue()
+        if rc_rev != 0 or f"{probe_git} @ {want_rev}" not in rev_stdout:
+            print(
+                f"FAIL the report did not carry the checkout revision (rc={rc_rev}): {rev_stdout!r}",
+                file=sys.stderr,
+            )
+            return 1
+        print("ok   the asserted checkout's revision is reported")
 
         # `--strict` must turn a skip into a non-zero exit. Driven through the
         # same fake cargo with an entry that cannot be located and no env var,

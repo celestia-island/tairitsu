@@ -107,10 +107,11 @@ interface FakeOptions {
  */
 function fakeWebGLCanvas(opts: FakeOptions = {}) {
   const calls: any[][] = [];
+  // `location` is the only shared object left: the three factories mint a
+  // FRESH object per call (so a memoised mint is observable), and the fake no
+  // longer needs stand-ins for them (s3-adv: `shader`/`program`/`buffer` became
+  // unreferenced when the minting changed).
   const objects = {
-    shader: { tag: "shader" },
-    program: { tag: "program" },
-    buffer: { tag: "buffer" },
     location: { tag: "location" },
   };
   let pendingError = 0;
