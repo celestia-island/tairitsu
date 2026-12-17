@@ -102,7 +102,7 @@ export function storeCanvasContext(context: unknown): bigint {
  *
  * Loud on purpose: a handle that resolved to the wrong table would make a canvas
  * op read as an Element and silently do nothing. A handle from the element
- * segment (any other slice, bit 31 clear or set — `webgl` is 17) is refused
+ * segment (or from ANY other slice, bit 31 clear or set — `webgl` is 17) is refused
  * before the table is even read — that is the direction the shared `seed` used
  * to let through.
  */

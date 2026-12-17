@@ -678,7 +678,7 @@ test("MUT:segment-covers-every-counter — the segment table and the counter bag
     // Every counter this runtime mints from lands strictly below bit 31 …
     for (const [name, value] of Object.entries(HANDLE_SEGMENTS)) {
       // Two exemptions, both asserted instead of silently skipped: `canvas` IS
-      // bit 31 (below), and `webgl` (17) is the first slice above the bit-31-clean
+      // bit 31 (below), and `webgl` (17) is the first free slice above the bit-31-clean
       // band — safe because the element/node/canvas readers test the SLICE, not
       // the bit (`MUT:segment-canvas-arm-all-copies` + the webgl rows above).
       if (name === "canvas" || name === "webgl") continue;

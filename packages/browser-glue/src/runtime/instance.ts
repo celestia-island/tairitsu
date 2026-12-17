@@ -433,7 +433,7 @@ export const COUNTER_SEGMENTS: Record<keyof CounterBag, HandleSegmentName> = {
   // #248's counter, in the slice that branch reserves (`HANDLE_SEGMENTS.canvas`).
   nextCanvasContext: "canvas",
   // The `webgl` interface's one table (`webglShared.ts`), in slice 17 — the
-  // first slice above the bit-31-clean band (safe: the readers test the slice).
+  // first free slice above the bit-31-clean band (16 is canvas; safe: the readers test the slice).
   nextWebglObject: "webgl",
 };
 

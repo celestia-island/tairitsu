@@ -58,10 +58,10 @@
  * ALLOCATION TABLE (the registry for the slices this module does NOT own, and
  * for ids 17–31, which all set handle bit 31). The element/node and canvas
  * readers used to test that bit to recognise a canvas context, which is why
- * 17–31 were forbidden; they test the slice now, so the ids are allocable. That
- * is why the npm mirror package (`packages/npm/celestia-tairitsu-web-glue`)
- * allocates its own rows in the bit-31-clean band: shared rows 10–14 (#251) and
- * the mirror-private sub-segment 15 (#254):
+ * 17–31 were forbidden; they test the slice now, so the ids are allocable. The
+ * npm mirror package (`packages/npm/celestia-tairitsu-web-glue`) was allocated
+ * its own rows in the bit-31-clean band WHILE that bit test still stood (#251 /
+ * #254): shared rows 10–14 and the mirror-private sub-segment 15:
  *
  *   0–9   runtime tables            `HANDLE_SEGMENTS` below
  *   10–14 mirror-local tables       NOT here; `MIRROR_SEGMENTS` in the mirror
@@ -125,7 +125,8 @@ export const HANDLE_SEGMENTS = {
   /**
    * `__webglObjectHandles` (`webglShared.ts`): WebGL contexts and the objects
    * they mint (shader / program / buffer / uniform location), one table for the
-   * whole `webgl` interface. The first id above the bit-31-clean band; see the
+   * whole `webgl` interface. The first id above the bit-31-clean band THAT WAS
+   * STILL FREE (16 is `canvas`); see the
    * allocation table above for why that is safe.
    */
   webgl: 17n,

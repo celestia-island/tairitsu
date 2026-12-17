@@ -688,7 +688,7 @@ test("MUT:mirror-segment-mint-sites-read-back — each extra mint site lands in 
   }
 });
 
-test("MUT:mirror-segments-avoid-bit31 — no mirror row sets CANVAS_CONTEXT_HANDLE_BIT, so the runtime cannot answer it as canvas", () => {
+test("MUT:mirror-segments-avoid-bit31 — every mirror row sits in the bit-31-clean allocation band (10–14 shared, 15 private)", () => {
   const CANVAS_CONTEXT_HANDLE_BIT = 1n << 31n;
   // The runtime reads the SLICE now (helpers.ts / canvasShared.ts compare
   // `handleSegment(handle) === HANDLE_SEGMENTS.canvas`), so a bit-31 mirror row
