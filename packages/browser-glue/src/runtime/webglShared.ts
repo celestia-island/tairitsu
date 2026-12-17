@@ -117,7 +117,10 @@ export const WEBGL_NO_OBJECT: bigint = 0n;
  */
 export function lookupWebglObject(handle: bigint): unknown {
   const object = lookupIn(globalThis.__webglObjectHandles, handle, "webgl");
-  if (object === undefined) {
+  // `== null`: the table cannot hold null today (`storeWebglObject` refuses it),
+  // but a reader that answers a null row would hand it to a DOM call — the
+  // failure surfaces as a TypeError far from the cause (tairitsu #265 S3).
+  if (object == null) {
     throw new Error("WebGL handle " + handle + " not found");
   }
   return object;

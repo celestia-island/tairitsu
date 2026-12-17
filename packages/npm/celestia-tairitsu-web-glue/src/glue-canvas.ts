@@ -571,8 +571,9 @@ function lookupWebGlObject(handle: bigint): WebGLObject {
   // `== null` on purpose: a mint whose DOM call answered null used to be stored
   // as null, and `=== undefined` let it through as a "found" object - the reader
   // then handed null to a method and the failure surfaced as a TypeError far
-  // from here (tairitsu #265 round-9 seam S3). The runtime's reader throws
-  // "not found" for a null row; this one now does too.
+  // from here (tairitsu #265 round-9 seam S3). The guard above stops that at the
+  // mint; this refusal is the belt-and-braces for a row written by any other
+  // path.
   if (obj == null) {
     throw new Error(`web-gl-object handle ${handle} not found`);
   }
@@ -1596,6 +1597,11 @@ export function AudioDataCopyTo(self: bigint, destination: bigint, options: any)
 export function AudioDataClone(self: bigint): bigint {
   const obj = lookupAudioData(self);
   const _callResult = obj.clone();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3; the mirror had
+  // drifted from the generated surface which already guards these).
+  if (_callResult === null) return 0n;
   const handle = _nextAudioData++;
   _audioDatahandles.set(handle, _callResult);
   return handle;
@@ -1813,6 +1819,11 @@ export function pollCopyTo(requestId: bigint): { ok: true; value: bigint } | { o
 export function VideoFrameClone(self: bigint): bigint {
   const obj = lookupVideoFrame(self);
   const _callResult = obj.clone();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3; the mirror had
+  // drifted from the generated surface which already guards these).
+  if (_callResult === null) return 0n;
   const handle = _nextVideoFrame++;
   _videoFramehandles.set(handle, _callResult);
   return handle;
@@ -1909,6 +1920,11 @@ export function getFullRange(self: bigint): boolean | undefined {
 export function toJson(self: bigint): bigint {
   const obj = lookupVideoColorSpace(self);
   const _callResult = obj.toJSON();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3; the mirror had
+  // drifted from the generated surface which already guards these).
+  if (_callResult === null) return 0n;
   const handle = _nextAny++;
   _anyHandles.set(handle, _callResult);
   return handle;
