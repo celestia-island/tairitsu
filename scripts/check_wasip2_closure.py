@@ -1074,7 +1074,8 @@ def selftest() -> int:
                 file=sys.stderr,
             )
             return 1
-        if _checkout_revision(Path(tempfile.mkdtemp(prefix="cg-probe-nogit-"))) != "":
+        probe_nogit = Path(tempfile.mkdtemp(prefix = "cg-probe-nogit-"))
+        if _checkout_revision(probe_nogit) != "":
             print("FAIL a non-git directory must answer an empty revision", file=sys.stderr)
             return 1
         os.environ[HIKARI_ENV] = str(probe_git)
@@ -1150,6 +1151,8 @@ def selftest() -> int:
             os.environ[HIKARI_ENV] = saved_env
         shutil.rmtree(fake_bin, ignore_errors=True)
         shutil.rmtree(probe_dir, ignore_errors=True)
+        shutil.rmtree(probe_git, ignore_errors=True)
+        shutil.rmtree(probe_nogit, ignore_errors=True)
 
     # The raw-text belt-and-braces re-run is a THIRD `cargo tree` per entry. Its
     # failure must come back as rc 2; escaping as a `GateError` would exit 1,

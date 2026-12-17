@@ -117,9 +117,12 @@ export const WEBGL_NO_OBJECT: bigint = 0n;
  */
 export function lookupWebglObject(handle: bigint): unknown {
   const object = lookupIn(globalThis.__webglObjectHandles, handle, "webgl");
-  // `== null`: the table cannot hold null today (`storeWebglObject` refuses it),
-  // but a reader that answers a null row would hand it to a DOM call — the
-  // failure surfaces as a TypeError far from the cause (tairitsu #265 S3).
+  // `== null`: a direct `storeWebglObject(null)` does NOT refuse — it writes
+  // the row and advances the counter first, then throws from the WeakMap key
+  // (`Invalid value used as weak map key`), leaving a null row behind. This
+  // reader is what refuses it; with `=== undefined` the null came back as a
+  // "found" object and reached a DOM call as a TypeError far from the cause
+  // (tairitsu #265 S3).
   if (object == null) {
     throw new Error("WebGL handle " + handle + " not found");
   }
