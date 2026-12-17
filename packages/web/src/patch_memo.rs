@@ -34,6 +34,22 @@
 //! `node_types` and the child-list handles are deliberately NOT cleared by
 //! `begin_flush`; only `clear()` (navigation / `WitPlatform::clear_cache`)
 //! drops them.
+//!
+//! # The one shape the `note_*` methods do not model: a move
+//!
+//! `appendChild` / `insertBefore` of a node that already has a parent MOVES
+//! it: the old slot is vacated and the old parent's cache is not told. The
+//! memo's `note_append` / `note_insert` / `note_child_inserted_before` record
+//! the child as if it were new, so after a move the OLD parent's per-flush
+//! lookups (and, for a same-parent move, the length) can be one off until the
+//! next `begin_flush`. The patch walk never moves: it only appends/inserts
+//! freshly created nodes. Moves reach the memo through the public
+//! `WitPlatform::append_child` / `insert_before` and the event-handler
+//! `append_child`, so a read through the memoized `DomOps::first_child`
+//! between such a move and the next flush can see the stale per-flush entries;
+//! nothing in the tree does that today. Keeping the old parent's bookkeeping
+//! exact would require a parent lookup per mutation (one more glue call),
+//! which is not worth a path no caller takes.
 
 use std::collections::HashMap;
 
@@ -179,7 +195,10 @@ impl PatchMemo {
         }
     }
 
-    /// `child` was appended to `parent` (end of the list).
+    /// `child` was appended to `parent` (end of the list). Assumes a NEW
+    /// node: a node moved from another parent leaves that parent's entries
+    /// stale (see the module doc, "The one shape the note_* methods do not
+    /// model").
     pub fn note_append(&mut self, parent: u64, child: u64) {
         let Some(cache) = self.children.get_mut(&parent) else {
             return;
@@ -196,7 +215,8 @@ impl PatchMemo {
         }
     }
 
-    /// `child` was inserted at `index` in `parent`'s child list.
+    /// `child` was inserted at `index` in `parent`'s child list. Assumes a
+    /// NEW node (same move caveat as `note_append`).
     pub fn note_insert(&mut self, parent: u64, index: usize, child: u64) {
         let Some(cache) = self.children.get_mut(&parent) else {
             return;
@@ -252,6 +272,7 @@ impl PatchMemo {
     }
 
     /// `child` was inserted before `reference` in `parent`'s child list.
+    /// Assumes a NEW node (same move caveat as `note_append`).
     pub fn note_child_inserted_before(&mut self, parent: u64, reference: u64, child: u64) {
         let Some(index) = self
             .children
@@ -389,6 +410,24 @@ mod tests {
             removed
         }
 
+        /// `removeChild(child)`: the host removes the node wherever it is in the
+        /// parent's list; the guest only knows the handle, never the index.
+        fn remove_child(&mut self, memo: &mut PatchMemo, parent: u64, child: u64) -> bool {
+            let removed = self.children.get_mut(&parent).is_some_and(|list| {
+                match list.iter().position(|&c| c == child) {
+                    Some(index) => {
+                        list.remove(index);
+                        true
+                    }
+                    None => false,
+                }
+            });
+            if removed {
+                memo.note_child_removed(parent, child);
+            }
+            removed
+        }
+
         fn replace(&mut self, memo: &mut PatchMemo, parent: u64, index: usize, child: u64) {
             let list = self.children.entry(parent).or_default();
             if index < list.len() {
@@ -519,17 +558,49 @@ mod tests {
         );
     }
 
+    /// `removeChild` reports a HANDLE, not an index: `note_child_removed` has
+    /// to find the child itself. A no-op body here would leave the cached
+    /// length and slots one too many — the round-1 mutation review found the
+    /// suite green with exactly that mutation, because this test used to call
+    /// the index form. MUT:remove-by-handle-known-index
+    #[test]
+    fn remove_by_handle_shifts_cached_indices_when_the_child_is_known() {
+        let mut dom = FakeDom::new();
+        let mut memo = PatchMemo::new();
+        dom.set_children(1, vec![10, 11, 12]);
+        assert_eq!(dom.child_count(&mut memo, 1), 3);
+        // Warm every slot so the shift is observable without a fetch.
+        assert_eq!(dom.child_at(&mut memo, 1, 0), Some(10));
+        assert_eq!(dom.child_at(&mut memo, 1, 1), Some(11));
+        assert_eq!(dom.child_at(&mut memo, 1, 2), Some(12));
+        assert_eq!(dom.item_calls, 3);
+        assert!(dom.remove_child(&mut memo, 1, 11));
+        assert_eq!(dom.child_count(&mut memo, 1), 2);
+        assert_eq!(dom.child_at(&mut memo, 1, 1), Some(12), "index 1 must now name the old index 2");
+        assert_eq!(dom.child_at(&mut memo, 1, 2), None, "the old last index is past the end");
+        assert_eq!(dom.item_calls, 3, "all three answers came from the memo");
+    }
+
+    /// A handle the memo has never placed (the slot was not warmed, or the
+    /// child came from somewhere the guest did not record): the lookups are
+    /// dropped rather than guessed, the length still shrinks, and a fresh
+    /// fetch answers the live DOM. MUT:remove-by-handle-unknown-index
     #[test]
     fn remove_by_handle_drops_unknown_indices_but_keeps_the_length() {
         let mut dom = FakeDom::new();
         let mut memo = PatchMemo::new();
         dom.set_children(1, vec![10, 11, 12]);
         assert_eq!(dom.child_count(&mut memo, 1), 3);
-        dom.remove(&mut memo, 1, 0);
+        // Warm index 1 only: removing 10 (index 0) is not findable by handle.
+        assert_eq!(dom.child_at(&mut memo, 1, 1), Some(11));
+        assert!(dom.remove_child(&mut memo, 1, 10));
         assert_eq!(dom.child_count(&mut memo, 1), 2);
-        // Items were never warmed, so index 0 is fetched fresh.
+        // The warmed slot is dropped, so index 1 is fetched fresh and names 12.
+        assert_eq!(dom.child_at(&mut memo, 1, 1), Some(12));
+        assert_eq!(dom.item_calls, 2);
         assert_eq!(dom.child_at(&mut memo, 1, 0), Some(11));
-        assert_eq!(dom.item_calls, 1);
+        assert_eq!(dom.child_at(&mut memo, 1, 2), None);
+        assert_eq!(dom.item_calls, 3, "the past-end answer is the memo's, not a fetch");
     }
 
     #[test]
