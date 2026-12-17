@@ -8,6 +8,7 @@ pub mod client_router;
 pub mod handle_cache;
 #[cfg(feature = "wit-bindings")]
 pub mod navigation;
+pub mod patch_memo;
 pub mod prelude;
 #[cfg(feature = "router")]
 pub mod router;

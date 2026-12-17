@@ -214,6 +214,9 @@ impl BatchOps {
                         parent,
                         element.as_raw(),
                     );
+                    crate::wit_platform::wasm_impl::with_patch_memo(|memo| {
+                        memo.note_child_removed(parent, element.as_raw())
+                    });
                 }
             }
             let _ = element;

@@ -381,6 +381,7 @@ impl WitPlatform {
         #[cfg(target_family = "wasm")]
         {
             crate::handle_cache::HandleCache::with(|cache| cache.clear());
+            wasm_impl::clear_patch_memo();
         }
     }
 
@@ -968,6 +969,25 @@ pub mod wasm_impl {
         /// The root handle the current apply batch is addressed from, so a
         /// ReplaceNode can tell whether it replaced the root itself.
         pub(super) static CURRENT_ROOT: RefCell<Option<u64>> = RefCell::new(None);
+        /// Memo for the patch walk (issue #214): node types and child-list
+        /// lookups keyed by handle. Read the module docs of [`crate::patch_memo`]
+        /// for what is cached and which guest mutation drops what.
+        pub(crate) static PATCH_MEMO: RefCell<crate::patch_memo::PatchMemo> =
+            RefCell::new(crate::patch_memo::PatchMemo::new());
+    }
+
+    /// Run `f` with exclusive access to the patch memo. The memo is never
+    /// borrowed across another `with_patch_memo` call: every helper that
+    /// touches it borrows, reads/writes, and returns, and no WIT call is made
+    /// under the borrow.
+    pub(crate) fn with_patch_memo<T>(f: impl FnOnce(&mut crate::patch_memo::PatchMemo) -> T) -> T {
+        PATCH_MEMO.with(|m| f(&mut m.borrow_mut()))
+    }
+
+    /// Forget every memo entry (navigation, a whole-DOM clear, or after a
+    /// reconcile repair).
+    pub fn clear_patch_memo() {
+        with_patch_memo(|memo| memo.clear());
     }
 
     pub fn with_render_component<T>(id: tairitsu_vdom::ComponentId, f: impl FnOnce() -> T) -> T {
@@ -1211,10 +1231,12 @@ pub mod wasm_impl {
 
     pub fn wasm_push_state(url: &str) {
         bindings::tairitsu_browser::full::history::push_state("", "", Some(url));
+        clear_patch_memo();
     }
 
     pub fn wasm_replace_state(url: &str) {
         bindings::tairitsu_browser::full::history::replace_state("", "", Some(url));
+        clear_patch_memo();
     }
 
     // -- Component export implementation ---------------------------------
@@ -1816,10 +1838,16 @@ pub mod wasm_impl {
                     }
                 },
                 append_child: |parent, child| {
-                    bindings::tairitsu_browser::full::node::append_child(parent, child)
+                    let appended =
+                        bindings::tairitsu_browser::full::node::append_child(parent, child);
+                    with_patch_memo(|memo| memo.note_append(parent, child));
+                    appended
                 },
                 remove_child: |parent, child| {
-                    bindings::tairitsu_browser::full::node::remove_child(parent, child)
+                    let removed =
+                        bindings::tairitsu_browser::full::node::remove_child(parent, child);
+                    with_patch_memo(|memo| memo.note_child_removed(parent, child));
+                    removed
                 },
                 get_computed_style_value: |el, prop| {
                     let style =
@@ -2011,12 +2039,16 @@ pub mod wasm_impl {
                 ),
                 None => bindings::tairitsu_browser::full::document::create_element(tag, None),
             };
+            // A freshly created element is an element by construction; seed the
+            // memo so the first patch on it does not spend a glue call asking.
+            with_patch_memo(|memo| memo.store_node_type(handle, 1));
             WitElement::from_raw(handle)
         }
 
         fn create_text_node(&self, text: &str) -> Self::Element {
             // New WIT: create-text-node returns u64 directly
             let handle = bindings::tairitsu_browser::full::document::create_text_node(text);
+            with_patch_memo(|memo| memo.store_node_type(handle, 3));
             WitElement::from_raw(handle)
         }
 
@@ -2026,6 +2058,7 @@ pub mod wasm_impl {
                 parent.as_raw(),
                 child.as_raw(),
             );
+            with_patch_memo(|memo| memo.note_append(parent.as_raw(), child.as_raw()));
         }
 
         fn remove_child(&self, parent: &Self::Element, child: &Self::Element) {
@@ -2039,6 +2072,7 @@ pub mod wasm_impl {
                 parent.as_raw(),
                 child.as_raw(),
             );
+            with_patch_memo(|memo| memo.note_child_removed(parent.as_raw(), child.as_raw()));
         }
 
         fn set_attribute(&self, element: &Self::Element, name: &str, value: &str) {
@@ -2202,6 +2236,7 @@ pub mod wasm_impl {
 
         fn set_inner_html(&self, element: &Self::Element, html: String) {
             bindings::tairitsu_browser::full::element::set_inner_html(element.as_raw(), &html);
+            with_patch_memo(|memo| memo.note_children_replaced(element.as_raw()));
         }
 
         fn get_attribute(&self, element: &Self::Element, name: &str) -> Option<String> {
@@ -2226,8 +2261,8 @@ pub mod wasm_impl {
         }
 
         fn first_child(&self, element: &Self::Element) -> Option<Self::Element> {
-            bindings::tairitsu_browser::full::node::get_first_child(element.as_raw())
-                .map(WitElement::from_raw)
+            // Index 0 of the same memoized child list get_child_at uses.
+            get_child_at(element, 0).ok().flatten()
         }
 
         fn insert_before(
@@ -2242,6 +2277,12 @@ pub mod wasm_impl {
                 new_node.as_raw(),
                 ref_handle,
             );
+            with_patch_memo(|memo| match ref_handle {
+                Some(reference) => {
+                    memo.note_child_inserted_before(parent.as_raw(), reference, new_node.as_raw())
+                }
+                None => memo.note_append(parent.as_raw(), new_node.as_raw()),
+            });
         }
 
         fn query_selector_on(
@@ -3209,6 +3250,7 @@ pub mod wasm_impl {
         };
 
         bindings::tairitsu_browser::full::node::set_text_content(app.as_raw(), Some(""));
+        with_patch_memo(|memo| memo.note_children_replaced(app.as_raw()));
 
         render_vnode(platform, &vnode, &app)?;
 
@@ -3376,6 +3418,14 @@ pub mod wasm_impl {
         parent: &WitElement,
         patches: &[tairitsu_vdom::Patch],
     ) -> Result<()> {
+        // Drop the per-flush child lookups (#214). What the guest can see of
+        // the tree is invalidated by the notes the mutators below leave; this
+        // additionally covers child-list changes made by host JavaScript
+        // between flushes (a click handler inserting a node, the clipboard
+        // textarea platform-helpers appends to <body>, an island rendering
+        // HTML). Node types and child-list handles stay: neither depends on
+        // the children a parent currently has.
+        with_patch_memo(|memo| memo.begin_flush());
         // The root this batch is addressed from. Only this top-level entry
         // records it: an UpdateChild recurses into the inner body below for
         // its own parent, and if that overwrote the record, a ReplaceNode on
@@ -3416,13 +3466,15 @@ pub mod wasm_impl {
         // throws on a text node, and under a wasm-component host a host-side
         // throw is a trap: it aborts the whole flush mid-drain and leaves the
         // runtime's flushing guard stuck. Route around the node kind instead.
-        let slot_is_element =
-            bindings::tairitsu_browser::full::node::get_node_type(element.as_raw()) == 1;
+        //
+        // The check is lazy (#214): a text update or a node swap addresses its
+        // slot directly and does not need the node type, so asking the host
+        // for it on every patch cost one glue call per row for nothing.
         let element_only = !matches!(
             patch,
             Patch::ReplaceNode { .. } | Patch::UpdateText { .. } | Patch::RemoveNode
         );
-        if element_only && !slot_is_element {
+        if element_only && node_type_of(element.as_raw()) != 1 {
             tracing::warn!(
                 "skipping element-only patch on a non-element slot (text child where an element was expected)"
             );
@@ -3471,6 +3523,13 @@ pub mod wasm_impl {
                         new_element.as_raw(),
                         element.as_raw(),
                     );
+                    with_patch_memo(|memo| {
+                        memo.note_child_replaced(
+                            parent.as_raw(),
+                            element.as_raw(),
+                            new_element.as_raw(),
+                        );
+                    });
                     tairitsu_vdom::runtime::on_element_removed(element.as_raw());
                     // If the node just replaced was the component's own root,
                     // every holder of that root must follow the new element.
@@ -3490,7 +3549,12 @@ pub mod wasm_impl {
             }
 
             Patch::UpdateText { text } => {
-                // Update the text content of the element
+                // Update the text content of the element. On a text node this
+                // only rewrites its data; on an element it replaces the whole
+                // child list, so any memoized lookup under it is stale.
+                if node_type_of(element.as_raw()) == 1 {
+                    with_patch_memo(|memo| memo.note_children_replaced(element.as_raw()));
+                }
                 bindings::tairitsu_browser::full::node::set_text_content(
                     element.as_raw(),
                     Some(text),
@@ -3690,6 +3754,9 @@ pub mod wasm_impl {
         element: &WitElement,
         vnode: &VNode,
     ) -> Result<()> {
+        // The content is about to be wiped and rebuilt: every memoized child
+        // lookup under this element is stale.
+        with_patch_memo(|memo| memo.note_children_replaced(element.as_raw()));
         // Clear existing content
         bindings::tairitsu_browser::full::node::set_text_content(element.as_raw(), Some(""));
 
@@ -3800,26 +3867,27 @@ pub mod wasm_impl {
         // Create the new element
         let new_element = create_vnode_element(platform, node)?;
 
-        // Get the current number of children using child-nodes NodeList
-        let child_nodes_handle =
-            bindings::tairitsu_browser::full::node::get_child_nodes(parent.as_raw());
-        let child_count =
-            bindings::tairitsu_browser::full::node_list::get_length(child_nodes_handle) as usize;
+        // The current number of children, through the memo: one
+        // node.get_child_nodes per parent per flush, one node_list.get_length
+        // per parent per flush.
+        let child_count = child_count_of(parent.as_raw());
 
         if index >= child_count {
             // Append at the end
             platform.append_child(parent, &new_element);
         } else {
-            // Insert at the specific position
-            // Get the child at the index to use as the reference node
-            let next_sibling =
-                bindings::tairitsu_browser::full::node_list::item(child_nodes_handle, index as u32);
+            // Insert at the specific position: the child at that index is the
+            // reference node.
+            let next_sibling = get_child_at(parent, index)?;
             if let Some(sibling) = next_sibling {
                 let _ = bindings::tairitsu_browser::full::node::insert_before(
                     parent.as_raw(),
                     new_element.as_raw(),
-                    Some(sibling),
+                    Some(sibling.as_raw()),
                 );
+                with_patch_memo(|memo| {
+                    memo.note_insert(parent.as_raw(), index, new_element.as_raw());
+                });
             } else {
                 platform.append_child(parent, &new_element);
             }
@@ -3851,13 +3919,68 @@ pub mod wasm_impl {
         Ok(())
     }
 
-    /// Get a child element at a specific index.
+    /// Get a child element at a specific index, through the patch memo (#214).
+    ///
+    /// Before the memo this did node.get_child_nodes + node_list.item per call —
+    /// two glue calls per row per update, and a fresh handle per call. The memo
+    /// records the answer for (parent, index) until a guest mutation reports
+    /// the parent's child list changed (see crate::patch_memo); handle identity
+    /// on the host (__nodeIdentity) makes the recorded handle keep naming the
+    /// same DOM node across flushes.
     fn get_child_at(parent: &WitElement, index: usize) -> Result<Option<WitElement>> {
-        let child_nodes_handle =
-            bindings::tairitsu_browser::full::node::get_child_nodes(parent.as_raw());
-        let child_handle =
-            bindings::tairitsu_browser::full::node_list::item(child_nodes_handle, index as u32);
+        if let Some(hit) = with_patch_memo(|memo| memo.cached_child_at(parent.as_raw(), index)) {
+            return Ok(hit.map(WitElement::from_raw));
+        }
+        let past_end = with_patch_memo(|memo| {
+            memo.cached_child_count(parent.as_raw())
+                .is_some_and(|len| index >= len)
+        });
+        if past_end {
+            return Ok(None);
+        }
+        let list = child_list_of(parent.as_raw());
+        let child_handle = bindings::tairitsu_browser::full::node_list::item(list, index as u32);
+        with_patch_memo(|memo| memo.store_child_at(parent.as_raw(), index, child_handle));
         Ok(child_handle.map(WitElement::from_raw))
+    }
+
+    /// The node type of a handle, memoized per handle.
+    ///
+    /// nodeType is invariant for the lifetime of a node and the host's
+    /// __nodeIdentity keeps a node's handle stable, so this is safe across
+    /// flushes; clear() (navigation / a full cache clear) drops it.
+    fn node_type_of(handle: u64) -> u16 {
+        if let Some(cached) = with_patch_memo(|memo| memo.cached_node_type(handle)) {
+            return cached;
+        }
+        let node_type = bindings::tairitsu_browser::full::node::get_node_type(handle);
+        with_patch_memo(|memo| memo.store_node_type(handle, node_type));
+        node_type
+    }
+
+    /// The host NodeList handle for a parent's children, memoized per parent.
+    ///
+    /// The list is a live view, so the handle stays valid as the children
+    /// change; keeping it stops the guest from minting a fresh NodeList handle
+    /// per lookup.
+    fn child_list_of(parent: u64) -> u64 {
+        if let Some(list) = with_patch_memo(|memo| memo.cached_child_list(parent)) {
+            return list;
+        }
+        let list = bindings::tairitsu_browser::full::node::get_child_nodes(parent);
+        with_patch_memo(|memo| memo.store_child_list(parent, list));
+        list
+    }
+
+    /// The current number of children of a parent, memoized for the flush.
+    fn child_count_of(parent: u64) -> usize {
+        if let Some(len) = with_patch_memo(|memo| memo.cached_child_count(parent)) {
+            return len;
+        }
+        let list = child_list_of(parent);
+        let len = bindings::tairitsu_browser::full::node_list::get_length(list) as usize;
+        with_patch_memo(|memo| memo.store_child_count(parent, len));
+        len
     }
 }
 
