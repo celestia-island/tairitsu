@@ -390,7 +390,10 @@ test("every op reaches the context with exactly the arguments the guest passed",
     const ctx = glue.getContext(canvas, 1);
     const one = (name: string) => {
       const hits = calls.filter(([n]) => n === name);
-      assert.equal(hits.length, 1, `${name} must be forwarded exactly once; got ${JSON.stringify(hits)}`);
+      // Lazy message: a raw-handle regression puts a bigint in `hits`, and an
+      // eager JSON.stringify would throw BEFORE this assertion — reporting a
+      // serialization crash instead of the mismatch (round-9 mutation seat).
+      assert.equal(hits.length, 1, () => `${name} must be forwarded exactly once; got ${hits.length}`);
       return hits[0];
     };
 
@@ -463,24 +466,26 @@ test("every op reaches the context with exactly the arguments the guest passed",
     // uniforms and drawing
     glue.uniform1f(ctx, uColor, 0.5);
     glue.uniform2f(ctx, uColor, 0.25, 0.75);
-    glue.uniform3f(ctx, uColor, 1.0, 0.5, 0.25);
-    glue.uniform4f(ctx, uColor, 1.0, 0.5, 0.25, 1.0);
+    // No coordinate equals another or a hard-codable constant (1.0 / 0.0):
+    // with x==w or x==1 a transposed or default-substituted argument is invisible.
+    glue.uniform3f(ctx, uColor, 0.125, 0.5, 0.25);
+    glue.uniform4f(ctx, uColor, 0.75, 0.5, 0.25, 1.0);
     glue.uniform1i(ctx, uColor, -1);
     const location = { tag: "location" };
     assert.deepEqual(one("uniform1f"), ["uniform1f", location, 0.5]);
     assert.deepEqual(one("uniform2f"), ["uniform2f", location, 0.25, 0.75]);
-    assert.deepEqual(one("uniform3f"), ["uniform3f", location, 1, 0.5, 0.25]);
-    assert.deepEqual(one("uniform4f"), ["uniform4f", location, 1, 0.5, 0.25, 1]);
+    assert.deepEqual(one("uniform3f"), ["uniform3f", location, 0.125, 0.5, 0.25]);
+    assert.deepEqual(one("uniform4f"), ["uniform4f", location, 0.75, 0.5, 0.25, 1]);
     assert.deepEqual(one("uniform1i"), ["uniform1i", location, -1]);
     glue.drawArrays(ctx, 0x4, 2, 3);
     assert.deepEqual(one("drawArrays"), ["drawArrays", 0x4, 2, 3]);
-    glue.drawElements(ctx, 0x4, 3, 0x1403, 0);
-    assert.deepEqual(one("drawElements"), ["drawElements", 0x4, 3, 0x1403, 0]);
+    glue.drawElements(ctx, 0x4, 3, 0x1403, 4);
+    assert.deepEqual(one("drawElements"), ["drawElements", 0x4, 3, 0x1403, 4]);
 
     // readback
-    const pixels = glue.readPixelsRgbaU8(ctx, 3, 1, 2, 1);
+    const pixels = glue.readPixelsRgbaU8(ctx, 3, 2, 2, 1);
     assert.ok(pixels instanceof Uint8Array, "readback is a list<u8>");
-    assert.deepEqual(one("readPixels"), ["readPixels", 3, 1, 2, 1, GL.RGBA, GL.UNSIGNED_BYTE]);
+    assert.deepEqual(one("readPixels"), ["readPixels", 3, 2, 2, 1, GL.RGBA, GL.UNSIGNED_BYTE]);
     assert.deepEqual(pixels, new Uint8Array([0, 7, 14, 21, 28, 35, 42, 49]), "the bytes the DOM wrote come back unchanged (width * height * 4)");
 
     glue.deleteShader(ctx, vs);
@@ -510,6 +515,23 @@ test("every op reaches the context with exactly the arguments the guest passed",
     assert.deepEqual(one("getProgramInfoLog"), ["getProgramInfoLog", { tag: "program" }]);
     assert.deepEqual(one("useProgram"), ["useProgram", { tag: "program" }]);
     assert.deepEqual(one("getUniformLocation"), ["getUniformLocation", { tag: "program" }, "u_color"], "the program object and the name, both forwarded");
+  });
+});
+
+// The empty-string arm of `option<string>`: a live shader with no diagnostics
+// answers "" and that must cross as "" — never collapsed into the WIT none
+// (the WIT doc says so; measured on Chromium). MUT:webgl-empty-info-log-arm
+test("an empty info log crosses as an empty string, not none", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 1);
+    const shader = glue.createShader(ctx, 0x8b31);
+    const gl = element.getContext("webgl2") as Record<string, (...a: unknown[]) => unknown>;
+    gl.getShaderInfoLog = () => "";
+    assert.equal(glue.getShaderInfoLog(ctx, shader), "", "no diagnostics is the empty string");
+    assert.notEqual(glue.getShaderInfoLog(ctx, shader), undefined);
   });
 });
 

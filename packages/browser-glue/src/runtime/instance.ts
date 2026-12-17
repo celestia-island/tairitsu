@@ -39,9 +39,10 @@ import { type HandleSegmentName, segmentBase } from "./handleSegments.ts";
  * canvas counter is seeded by `segmentBase(seed, "canvas")`, which equals
  * `seed | CANVAS_CONTEXT_HANDLE_BIT` for every seed — see
  * `MUT:segment-canvas-seam`. The constant stays exported for the tests that
- * pin the bit directly (`webgl.test.ts`, `handle-segments.test.ts`); since
- * #263 the runtime readers (`canvasShared.ts`, `helpers.ts`) test the slice
- * through `handleSegment`, not this bit.
+ * pin the bit directly (`canvas-adapters.test.ts`, `node-identity.test.ts`;
+ * `handle-segments.test.ts` builds its own literal); since #263 the runtime
+ * readers (`canvasShared.ts`, `helpers.ts`) test the slice through
+ * `handleSegment`, not this bit.
  */
 export const CANVAS_CONTEXT_HANDLE_BIT: bigint = 1n << 31n;
 
