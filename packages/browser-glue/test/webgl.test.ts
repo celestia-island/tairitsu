@@ -431,9 +431,11 @@ test("every op reaches the context with exactly the arguments the guest passed",
     glue.clear(ctx, 0x4000);
     assert.deepEqual(pair("clear"), [["clear", 0x4100], ["clear", 0x4000]]);
     // THE RULE THIS TEST ENFORCES (three review rounds converged on it):
-    //   1. every op that forwards a scalar is called TWICE with different
-    //      values, so an argument hard-coded to either value reds (a single
-    //      call cannot distinguish pass-through from a constant — round 3);
+    //   1. every op that forwards a scalar is called with two different values
+    //      somewhere in the SUITE (here for all but `get-context`, whose kind 1 /
+    //      kind 0 pair lives in the door test), so an argument hard-coded to
+    //      either value reds (a single call cannot distinguish pass-through
+    //      from a constant — round 3);
     //   2. within one call the scalar arguments are pairwise distinct, so a
     //      transposition reds (round 1);
     //   3. object arguments are asserted as the RESOLVED DOM object, so a raw
