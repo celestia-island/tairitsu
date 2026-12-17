@@ -27,8 +27,9 @@
  * pinned to their literal numbers so a local edit cannot pass unchecked.
  *
  * And the three pins that close the ways a correct-looking table can still be
- * wrong: `MUT:mirror-segments-avoid-bit31` (bit 31 of the handle is the canvas
- * bit, so ids 16–31 are NOT free), `MUT:mirror-segment-mint-sites-read-back`
+ * wrong: `MUT:mirror-segments-avoid-bit31` (ids 16–31 are the runtime's own
+ * allocation band — canvas 16, webgl 17 — so the mirror's rows must stay
+ * below it), `MUT:mirror-segment-mint-sites-read-back`
  * (the three mint sites that are not a table's first mint), and
  * `MUT:mirror-remove-listener-arity` (`remove-event-listener` is a two-parameter
  * WIT op; jco binds positionally, so `tsc` cannot see this one).
@@ -705,7 +706,7 @@ test("MUT:mirror-segments-avoid-bit31 — every mirror row sits in the bit-31-cl
     assert.equal(
       base & CANVAS_CONTEXT_HANDLE_BIT,
       0n,
-      `MUT:mirror-segments-avoid-bit31 — segment ${name} (base ${base}) sets handle bit 31; a runtime element reader would answer it as canvas, past the wrong-segment guard`,
+      `MUT:mirror-segments-avoid-bit31 — segment ${name} (base ${base}) sets handle bit 31; it would sit in the runtime's allocation band (canvas 16, webgl 17, …)`,
     );
   }
 });
