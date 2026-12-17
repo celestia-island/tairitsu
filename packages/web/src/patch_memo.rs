@@ -576,8 +576,16 @@ mod tests {
         assert_eq!(dom.item_calls, 3);
         assert!(dom.remove_child(&mut memo, 1, 11));
         assert_eq!(dom.child_count(&mut memo, 1), 2);
-        assert_eq!(dom.child_at(&mut memo, 1, 1), Some(12), "index 1 must now name the old index 2");
-        assert_eq!(dom.child_at(&mut memo, 1, 2), None, "the old last index is past the end");
+        assert_eq!(
+            dom.child_at(&mut memo, 1, 1),
+            Some(12),
+            "index 1 must now name the old index 2"
+        );
+        assert_eq!(
+            dom.child_at(&mut memo, 1, 2),
+            None,
+            "the old last index is past the end"
+        );
         assert_eq!(dom.item_calls, 3, "all three answers came from the memo");
     }
 
@@ -600,7 +608,10 @@ mod tests {
         assert_eq!(dom.item_calls, 2);
         assert_eq!(dom.child_at(&mut memo, 1, 0), Some(11));
         assert_eq!(dom.child_at(&mut memo, 1, 2), None);
-        assert_eq!(dom.item_calls, 3, "the past-end answer is the memo's, not a fetch");
+        assert_eq!(
+            dom.item_calls, 3,
+            "the past-end answer is the memo's, not a fetch"
+        );
     }
 
     #[test]
