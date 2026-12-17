@@ -270,7 +270,7 @@ wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
 # CI checks (format check + clippy + test)
-ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test bootstrap-order-example-test wasip2-closure-check browser-glue-test npm-glue-test host-client-test packager-js-test fmt-check clippy test
+ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-parse-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test bootstrap-order-example-test wasip2-closure-check browser-glue-test npm-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
 
 # ------
@@ -547,6 +547,15 @@ wit-ops-check:
 wit-arity-check:
     {{python}} scripts/check_wit_arity.py --check --mirror
     {{python}} scripts/check_wit_arity_inventory.py --check
+
+# Gate: the composed tree must PARSE. The five gates above read the WIT as text —
+# regexes over declared lines, Function.length over the runtime — and none of
+# them knows a keyword from a name. PR #268 shipped a parameter named `type` and
+# another named `func`, and every text gate was green; the guest crate's
+# wit-bindgen build step refused it, three gates too late. This hands the tree to
+# the same parser the build step uses.
+wit-parse-check:
+    {{python}} scripts/check_wit_parses.py --check
 
 # Step 1: Fetch W3C/WHATWG WebIDL spec files into target/tairitsu-wit/webidl-cache/
 wit-fetch-idl:

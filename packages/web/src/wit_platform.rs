@@ -2934,6 +2934,209 @@ pub mod wasm_impl {
         ) -> Vec<u8> {
             bindings::tairitsu_browser::full::webgl::read_pixels_rgba_u8(ctx, x, y, width, height)
         }
+
+        // -- WebGL 2: one method per WIT op, verbatim.
+        fn webgl_active_texture(&self, ctx: WebGLContext, unit: u32) {
+            bindings::tairitsu_browser::full::webgl::active_texture(ctx, unit);
+        }
+
+        fn webgl_create_texture(&self, ctx: WebGLContext) -> WebGLObject {
+            bindings::tairitsu_browser::full::webgl::create_texture(ctx)
+        }
+
+        fn webgl_bind_texture(&self, ctx: WebGLContext, target: u32, texture: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::bind_texture(ctx, target, texture);
+        }
+
+        fn webgl_tex_parameter_i(&self, ctx: WebGLContext, target: u32, pname: u32, param: i32) {
+            bindings::tairitsu_browser::full::webgl::tex_parameter_i(ctx, target, pname, param);
+        }
+
+        fn webgl_tex_image2_d(
+            &self,
+            ctx: WebGLContext,
+            target: u32,
+            level: i32,
+            internalformat: i32,
+            width: i32,
+            height: i32,
+            border: i32,
+            format: i32,
+            kind: u32,
+            pixels: &[u8],
+        ) {
+            bindings::tairitsu_browser::full::webgl::tex_image2_d(
+                ctx,
+                target,
+                level,
+                internalformat,
+                width,
+                height,
+                border,
+                format,
+                kind,
+                pixels,
+            );
+        }
+
+        fn webgl_generate_mipmap(&self, ctx: WebGLContext, target: u32) {
+            bindings::tairitsu_browser::full::webgl::generate_mipmap(ctx, target);
+        }
+
+        fn webgl_delete_texture(&self, ctx: WebGLContext, texture: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::delete_texture(ctx, texture);
+        }
+
+        fn webgl_create_vertex_array(&self, ctx: WebGLContext) -> WebGLObject {
+            bindings::tairitsu_browser::full::webgl::create_vertex_array(ctx)
+        }
+
+        fn webgl_bind_vertex_array(&self, ctx: WebGLContext, array: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::bind_vertex_array(ctx, array);
+        }
+
+        fn webgl_delete_vertex_array(&self, ctx: WebGLContext, array: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::delete_vertex_array(ctx, array);
+        }
+
+        fn webgl_buffer_data_u8(&self, ctx: WebGLContext, target: u32, data: &[u8], usage: u32) {
+            bindings::tairitsu_browser::full::webgl::buffer_data_u8(ctx, target, data, usage);
+        }
+
+        fn webgl_buffer_data_u32(&self, ctx: WebGLContext, target: u32, data: &[u32], usage: u32) {
+            bindings::tairitsu_browser::full::webgl::buffer_data_u32(ctx, target, data, usage);
+        }
+
+        fn webgl_delete_buffer(&self, ctx: WebGLContext, buffer: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::delete_buffer(ctx, buffer);
+        }
+
+        fn webgl_uniform_matrix_4fv(
+            &self,
+            ctx: WebGLContext,
+            location: WebGLObject,
+            transpose: bool,
+            data: &[f32],
+        ) {
+            bindings::tairitsu_browser::full::webgl::uniform_matrix_4fv(ctx, location, transpose, data);
+        }
+
+        fn webgl_uniform_matrix_3fv(
+            &self,
+            ctx: WebGLContext,
+            location: WebGLObject,
+            transpose: bool,
+            data: &[f32],
+        ) {
+            bindings::tairitsu_browser::full::webgl::uniform_matrix_3fv(ctx, location, transpose, data);
+        }
+
+        fn webgl_uniform_2i(&self, ctx: WebGLContext, location: WebGLObject, x: i32, y: i32) {
+            bindings::tairitsu_browser::full::webgl::uniform_2i(ctx, location, x, y);
+        }
+
+        fn webgl_uniform_3i(&self, ctx: WebGLContext, location: WebGLObject, x: i32, y: i32, z: i32) {
+            bindings::tairitsu_browser::full::webgl::uniform_3i(ctx, location, x, y, z);
+        }
+
+        fn webgl_enable(&self, ctx: WebGLContext, cap: u32) {
+            bindings::tairitsu_browser::full::webgl::enable(ctx, cap);
+        }
+
+        fn webgl_disable(&self, ctx: WebGLContext, cap: u32) {
+            bindings::tairitsu_browser::full::webgl::disable(ctx, cap);
+        }
+
+        fn webgl_depth_func(&self, ctx: WebGLContext, func: u32) {
+            bindings::tairitsu_browser::full::webgl::depth_func(ctx, func);
+        }
+
+        fn webgl_cull_face(&self, ctx: WebGLContext, mode: u32) {
+            bindings::tairitsu_browser::full::webgl::cull_face(ctx, mode);
+        }
+
+        fn webgl_blend_func(&self, ctx: WebGLContext, sfactor: u32, dfactor: u32) {
+            bindings::tairitsu_browser::full::webgl::blend_func(ctx, sfactor, dfactor);
+        }
+
+        fn webgl_clear_depth(&self, ctx: WebGLContext, depth: f32) {
+            bindings::tairitsu_browser::full::webgl::clear_depth(ctx, depth);
+        }
+
+        fn webgl_create_framebuffer(&self, ctx: WebGLContext) -> WebGLObject {
+            bindings::tairitsu_browser::full::webgl::create_framebuffer(ctx)
+        }
+
+        fn webgl_bind_framebuffer(&self, ctx: WebGLContext, target: u32, framebuffer: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::bind_framebuffer(ctx, target, framebuffer);
+        }
+
+        fn webgl_framebuffer_texture2_d(
+            &self,
+            ctx: WebGLContext,
+            target: u32,
+            attachment: u32,
+            textarget: u32,
+            texture: WebGLObject,
+            level: i32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::framebuffer_texture2_d(
+                ctx,
+                target,
+                attachment,
+                textarget,
+                texture,
+                level,
+            );
+        }
+
+        fn webgl_check_framebuffer_status(&self, ctx: WebGLContext, target: u32) -> u32 {
+            bindings::tairitsu_browser::full::webgl::check_framebuffer_status(ctx, target)
+        }
+
+        fn webgl_delete_framebuffer(&self, ctx: WebGLContext, framebuffer: WebGLObject) {
+            bindings::tairitsu_browser::full::webgl::delete_framebuffer(ctx, framebuffer);
+        }
+
+        fn webgl_draw_elements_instanced(
+            &self,
+            ctx: WebGLContext,
+            mode: u32,
+            count: i32,
+            kind: u32,
+            offset: i32,
+            instances: i32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::draw_elements_instanced(
+                ctx,
+                mode,
+                count,
+                kind,
+                offset,
+                instances,
+            );
+        }
+
+        fn webgl_draw_arrays_instanced(
+            &self,
+            ctx: WebGLContext,
+            mode: u32,
+            first: i32,
+            count: i32,
+            instances: i32,
+        ) {
+            bindings::tairitsu_browser::full::webgl::draw_arrays_instanced(
+                ctx,
+                mode,
+                first,
+                count,
+                instances,
+            );
+        }
+
+        fn webgl_get_parameter(&self, ctx: WebGLContext, pname: u32) -> Option<f32> {
+            bindings::tairitsu_browser::full::webgl::get_parameter(ctx, pname)
+        }
     }
     impl MediaOps for WitPlatform {
         fn video_play(&self, element: &Self::Element) {

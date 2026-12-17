@@ -396,7 +396,7 @@ interface webgl {
 
     /// `createBuffer()`.
     create-buffer: func(self: context-handle) -> object-handle;
-    /// `bindBuffer(target, buffer)`.
+    /// `bindBuffer(target, buffer)`; a buffer of 0 unbinds.
     bind-buffer: func(self: context-handle, target: u32, buffer: object-handle);
     /// `bufferData(target, Float32Array(data), usage)` — the float array path
     /// (`ARRAY_BUFFER` with `STATIC_DRAW` is the usual pair).
@@ -433,4 +433,118 @@ interface webgl {
     /// format and type are fixed so the byte length is derivable from the
     /// arguments.
     read-pixels-rgba-u8: func(self: context-handle, x: s32, y: s32, width: s32, height: s32) -> list<u8>;
+
+    // -- WebGL 2: the rest of what a lit scene needs -------------------------
+    //
+    // Everything above is WebGL 1 shaped and runs on either context kind.
+    // Everything below needs a `webgl2` context (`get-context` with kind 1).
+    // Only five of these methods are absent on a `webgl` context (the vertex
+    // arrays and the instanced draws); the other twenty-six EXIST there too,
+    // and the DOM would run them with WebGL 1 semantics and answer a GL error
+    // nobody reads for a WebGL 2 format. So the host checks the context's
+    // generation before every op below and throws on a WebGL 1 one — the guest
+    // learns at the call, not at a silent no-op. One interface, two
+    // generations; the generation is a property of the context, not of the
+    // file.
+
+    // -- textures: an environment map, an albedo, a normal map --------------
+
+    /// `activeTexture(unit)`.
+    active-texture: func(self: context-handle, unit: u32);
+    /// `createTexture()`.
+    create-texture: func(self: context-handle) -> object-handle;
+    /// `bindTexture(target, texture)`; a texture of 0 unbinds.
+    bind-texture: func(self: context-handle, target: u32, texture: object-handle);
+    /// `texParameteri(target, pname, param)`.
+    tex-parameter-i: func(self: context-handle, target: u32, pname: u32, param: s32);
+    /// `texImage2D(target, level, internalformat, width, height, border, format, type, pixels)`
+    /// — the sized upload: `internalformat` / `format` / `type` cross as GL
+    /// constants and `pixels` is the decoded bytes (RGBA8 is the usual shape,
+    /// `width * height * 4` long). An empty `pixels` allocates with no copy,
+    /// which is how a render target's texture is made.
+    /// (The last-but-one parameter is named `kind`, not `type`: `type` is a WIT
+    /// keyword, and a parameter may not be named after one.)
+    tex-image2-d: func(self: context-handle, target: u32, level: s32, internalformat: s32, width: s32, height: s32, border: s32, format: s32, kind: u32, pixels: list<u8>);
+    /// `generateMipmap(target)`.
+    generate-mipmap: func(self: context-handle, target: u32);
+    /// `deleteTexture(texture)`.
+    delete-texture: func(self: context-handle, texture: object-handle);
+
+    // -- vertex arrays: one bind instead of six ------------------------------
+
+    /// `createVertexArray()`.
+    create-vertex-array: func(self: context-handle) -> object-handle;
+    /// `bindVertexArray(array)`; an array of 0 unbinds.
+    bind-vertex-array: func(self: context-handle, array: object-handle);
+    /// `deleteVertexArray(array)`.
+    delete-vertex-array: func(self: context-handle, array: object-handle);
+
+    // -- buffers: the other index widths, and release ------------------------
+
+    /// `bufferData(target, Uint8Array(data), usage)`.
+    buffer-data-u8: func(self: context-handle, target: u32, data: list<u8>, usage: u32);
+    /// `bufferData(target, Uint32Array(data), usage)` — 32-bit indices, which
+    /// WebGL 1 does not have.
+    buffer-data-u32: func(self: context-handle, target: u32, data: list<u32>, usage: u32);
+    /// `deleteBuffer(buffer)`.
+    delete-buffer: func(self: context-handle, buffer: object-handle);
+
+    // -- uniforms: matrices and integer vectors ------------------------------
+
+    /// `uniformMatrix4fv(location, transpose, data)` — `data` is
+    /// column-major as GL defines it, 16 floats per matrix.
+    uniform-matrix-4fv: func(self: context-handle, location: object-handle, transpose: bool, data: list<f32>);
+    /// `uniformMatrix3fv(location, transpose, data)` — 9 floats per matrix.
+    uniform-matrix-3fv: func(self: context-handle, location: object-handle, transpose: bool, data: list<f32>);
+    /// `uniform2i(location, x, y)`.
+    uniform-2i: func(self: context-handle, location: object-handle, x: s32, y: s32);
+    /// `uniform3i(location, x, y, z)`.
+    uniform-3i: func(self: context-handle, location: object-handle, x: s32, y: s32, z: s32);
+
+    // -- state: depth, culling, blending ------------------------------------
+
+    /// `enable(cap)`.
+    enable: func(self: context-handle, cap: u32);
+    /// `disable(cap)`.
+    disable: func(self: context-handle, cap: u32);
+    /// `depthFunc(func)` — the parameter is `depth-function`; `func` is a WIT
+    /// keyword.
+    depth-func: func(self: context-handle, depth-function: u32);
+    /// `cullFace(mode)`.
+    cull-face: func(self: context-handle, mode: u32);
+    /// `blendFunc(sfactor, dfactor)`.
+    blend-func: func(self: context-handle, sfactor: u32, dfactor: u32);
+    /// `clearDepth(depth)`.
+    clear-depth: func(self: context-handle, depth: f32);
+
+    // -- framebuffers: a shadow map is rendered into one --------------------
+
+    /// `createFramebuffer()`.
+    create-framebuffer: func(self: context-handle) -> object-handle;
+    /// `bindFramebuffer(target, framebuffer)`; a framebuffer of 0 binds the canvas.
+    bind-framebuffer: func(self: context-handle, target: u32, framebuffer: object-handle);
+    /// `framebufferTexture2D(target, attachment, textarget, texture, level)`; a
+    /// texture of 0 detaches.
+    framebuffer-texture2-d: func(self: context-handle, target: u32, attachment: u32, textarget: u32, texture: object-handle, level: s32);
+    /// `checkFramebufferStatus(target)`: `FRAMEBUFFER_COMPLETE` (`0x8CD5`) or one
+    /// of the `FRAMEBUFFER_INCOMPLETE_*` constants — never 0.
+    check-framebuffer-status: func(self: context-handle, target: u32) -> u32;
+    /// `deleteFramebuffer(framebuffer)`.
+    delete-framebuffer: func(self: context-handle, framebuffer: object-handle);
+
+    // -- instanced drawing --------------------------------------------------
+
+    /// `drawElementsInstanced(mode, count, type, offset, instances)` — the index
+    /// type is `index-type`, as in `draw-elements`; `type` is a WIT keyword.
+    draw-elements-instanced: func(self: context-handle, mode: u32, count: s32, index-type: u32, offset: s32, instances: s32);
+    /// `drawArraysInstanced(mode, first, count, instances)`.
+    draw-arrays-instanced: func(self: context-handle, mode: u32, first: s32, count: s32, instances: s32);
+
+    // -- limits -------------------------------------------------------------
+
+    /// `getParameter(pname)` for a parameter the DOM answers with a number
+    /// (`MAX_TEXTURE_SIZE`, `MAX_VERTEX_UNIFORM_VECTORS`; `VIEWPORT` is not —
+    /// it answers an `Int32Array`). `none` = the DOM answered something that
+    /// is not a number, which is how a wrong `pname` shows up.
+    get-parameter: func(self: context-handle, pname: u32) -> option<f32>;
 }

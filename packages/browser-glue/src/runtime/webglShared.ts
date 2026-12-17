@@ -74,6 +74,55 @@ export interface WebGLContextHost {
     type: number,
     pixels: ArrayBufferView,
   ): void;
+  // -- WebGL 2: the rest of what a lit scene needs. Only the vertex arrays and
+  // the instanced draws are WebGL2RenderingContext-only; the rest exist on a
+  // `webgl` context too, which is why every WebGL 2 op goes through
+  // `requireWebgl2` rather than trusting the method to be absent.
+  activeTexture(unit: number): void;
+  createTexture(): unknown;
+  bindTexture(target: number, texture: unknown): void;
+  texParameteri(target: number, pname: number, param: number): void;
+  texImage2D(
+    target: number,
+    level: number,
+    internalformat: number,
+    width: number,
+    height: number,
+    border: number,
+    format: number,
+    type: number,
+    pixels: ArrayBufferView | null,
+  ): void;
+  generateMipmap(target: number): void;
+  deleteTexture(texture: unknown): void;
+  createVertexArray(): unknown;
+  bindVertexArray(array: unknown): void;
+  deleteVertexArray(array: unknown): void;
+  deleteBuffer(buffer: unknown): void;
+  uniformMatrix4fv(location: unknown, transpose: boolean, data: Float32Array): void;
+  uniformMatrix3fv(location: unknown, transpose: boolean, data: Float32Array): void;
+  uniform2i(location: unknown, x: number, y: number): void;
+  uniform3i(location: unknown, x: number, y: number, z: number): void;
+  enable(cap: number): void;
+  disable(cap: number): void;
+  depthFunc(func: number): void;
+  cullFace(mode: number): void;
+  blendFunc(sfactor: number, dfactor: number): void;
+  clearDepth(depth: number): void;
+  createFramebuffer(): unknown;
+  bindFramebuffer(target: number, framebuffer: unknown): void;
+  framebufferTexture2D(
+    target: number,
+    attachment: number,
+    textarget: number,
+    texture: unknown,
+    level: number,
+  ): void;
+  checkFramebufferStatus(target: number): number;
+  deleteFramebuffer(framebuffer: unknown): void;
+  drawElementsInstanced(mode: number, count: number, type: number, offset: number, instances: number): void;
+  drawArraysInstanced(mode: number, first: number, count: number, instances: number): void;
+  getParameter(pname: number): unknown;
 }
 
 /**
@@ -127,6 +176,36 @@ export function lookupWebglObject(handle: bigint): unknown {
     throw new Error("WebGL handle " + handle + " not found");
   }
   return object;
+}
+
+/**
+ * Which generation a context is: 1 for `webgl`, 2 for `webgl2`. Recorded at
+ * `get-context` and read by every WebGL 2 op — because 26 of the 31 methods
+ * the WebGL 2 half uses EXIST on a WebGL 1 context (the DOM grew them there
+ * too), so a WebGL 2 call on a WebGL 1 context does not throw; it runs with
+ * WebGL 1 semantics and the WebGL 2 formats answer a GL error nobody reads.
+ * The guard is what makes "one interface, two generations" true: the guest
+ * learns at the call.
+ */
+const contextGeneration = new WeakMap<object, 1 | 2>();
+
+/** Record that `context` is a `webgl` (1) or `webgl2` (2) context. */
+export function noteContextGeneration(context: object, generation: 1 | 2): void {
+  contextGeneration.set(context, generation);
+}
+
+/**
+ * Refuse a WebGL 2 op on a WebGL 1 context, with the op named. The message
+ * says what the guest should have done (`get-context` with kind 1).
+ */
+export function requireWebgl2(self: bigint, op: string): WebGLContextHost {
+  const context = lookupWebglContext(self);
+  if (contextGeneration.get(context as object) !== 2) {
+    throw new Error(
+      "webgl." + op + " needs a webgl2 context; this one is webgl (get-context with kind 1)",
+    );
+  }
+  return context;
 }
 
 /** Resolve a WebGL CONTEXT handle: the `self` of every op. */
