@@ -133,6 +133,7 @@ pub fn init_runtime(root_element: WitElement) {
                     expected
                 );
                 crate::wit_platform::wasm_impl::with_render_component(component_id, || {
+                    crate::wit_platform::wasm_impl::clear_patch_memo();
                     crate::wit_platform::wasm_impl::bindings::tairitsu_browser::full::node::set_text_content(root.as_raw(), Some(""));
                     if let Err(e) = crate::wit_platform::wasm_impl::replace_element_content(
                         &platform, &root, &vnode,
