@@ -20,8 +20,8 @@
  * contexts stop resolving, and the counter is seeded from the instance id so two
  * instances never mint the same number for different objects.
  *
- * The counter lives in its OWN segment of the handle space
- * (`CANVAS_CONTEXT_HANDLE_BIT`, `instance.ts`). Every counter that starts at
+ * The counter lives in its OWN segment of the handle space (`HANDLE_SEGMENTS.canvas`,
+ * the slice equal to `CANVAS_CONTEXT_HANDLE_BIT` — `instance.ts`). Every counter that starts at
  * `seed` mints the same number for its first object, so before the bit the
  * FIRST context handle was numerically the FIRST element handle: measured in
  * one fresh instance, `__lookupElement(contextHandle)` answered the root
@@ -37,7 +37,7 @@
  * two calls apart and would grow the forward table on every render.
  */
 
-import { CANVAS_CONTEXT_HANDLE_BIT } from "./instance";
+import { HANDLE_SEGMENTS, handleSegment } from "./handleSegments";
 
 /**
  * The draw-context members this slice drives, spelled structurally.
@@ -85,7 +85,7 @@ export function storeCanvasContext(context: unknown): bigint {
   // ELEMENT-segment number: returning it would hand the guest a handle that
   // `lookupCanvasContext` then refuses by segment — get-context answering a
   // number no canvas op can resolve. MUT:canvas-identity-segment-reuse
-  if (known !== undefined && (known & CANVAS_CONTEXT_HANDLE_BIT) !== 0n) {
+  if (known !== undefined && handleSegment(known) === HANDLE_SEGMENTS.canvas) {
     // Re-register the forward entry: the identity table is a WeakMap, and a hit
     // whose forward entry was dropped would answer with a dead handle.
     globalThis.__canvasContextHandles.set(known, context);
@@ -102,11 +102,12 @@ export function storeCanvasContext(context: unknown): bigint {
  *
  * Loud on purpose: a handle that resolved to the wrong table would make a canvas
  * op read as an Element and silently do nothing. A handle from the element
- * segment (bit 31 clear) is refused before the table is even read — that is the
- * direction the shared `seed` used to let through.
+ * segment (any other slice, bit 31 clear or set — `webgl` is 17) is refused
+ * before the table is even read — that is the direction the shared `seed` used
+ * to let through.
  */
 export function lookupCanvasContext(handle: bigint): CanvasContext2D {
-  if ((handle & CANVAS_CONTEXT_HANDLE_BIT) === 0n) {
+  if (handleSegment(handle) !== HANDLE_SEGMENTS.canvas) {
     // Its own message, distinct from the table miss below: the two refusals
     // name different facts (wrong segment vs no live entry), and a pin that
     // matches only "not found" could not tell the segment guard from the

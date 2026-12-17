@@ -245,8 +245,11 @@ test("get-context asks the canvas for the named kind and mints a handle in the w
     assert.equal(handleSegment(ctx), HANDLE_SEGMENTS.webgl, "the context lives in the webgl segment");
     // Deliberate literal pin (the segment table's number must not move silently;
     // update both this and HANDLE_SEGMENTS together if it ever does).
-    assert.equal(handleSegment(ctx), 15n, "webgl is the last bit-31-clean slice");
-    assert.equal(ctx & CANVAS_CONTEXT_HANDLE_BIT, 0n, "a webgl number is never read as a canvas 2D context");
+    assert.equal(handleSegment(ctx), 17n, "webgl is the first slice above the bit-31-clean band");
+    // Bit 31 is set on a webgl number (every id from 16 up sets it), and that is
+    // fine: the element/node/canvas readers test the SLICE, not the bit.
+    assert.notEqual(ctx & CANVAS_CONTEXT_HANDLE_BIT, 0n, "a webgl number carries bit 31");
+    assert.notEqual(handleSegment(ctx), HANDLE_SEGMENTS.canvas, "…but is not the canvas slice");
 
     const other = fakeWebGLCanvas();
     const otherCanvas = globalThis.__storeElement(other.element);

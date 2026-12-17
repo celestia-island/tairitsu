@@ -59,13 +59,12 @@ const { COUNTER_SEGMENTS: COUNTER_SEGMENT_MAP } = (await import(
   RUNTIME + "instance.ts"
 )) as unknown as { COUNTER_SEGMENTS: Record<string, string> };
 const {
-  CANVAS_CONTEXT_HANDLE_BIT,
   COUNTER_NAMES,
   createInstance,
   disposeInstance,
   setCurrentInstance,
   installGlobalDelegates,
-} = runtime as unknown as Runtime & { CANVAS_CONTEXT_HANDLE_BIT: bigint; COUNTER_NAMES: readonly string[] };
+} = runtime as unknown as Runtime & { COUNTER_NAMES: readonly string[] };
 const { HANDLE_SEGMENTS, handleSegment, requireSegment, segmentBase, TABLE_SEGMENT_STRIDE } =
   await import(RUNTIME + "handleSegments.ts");
 
@@ -185,11 +184,13 @@ const ROWS: Row[] = [
     accessor: "__nextHandle",
     table: "elementHandles",
     read: (handle) => globalThis.__lookupElement(handle),
-    // #248's canvas arm comes first in `__lookupElement`: a bit-31 handle is
-    // answered with the "not found" sentence, not the guard's (both are
-    // refusals; the arm is pinned by `MUT:segment-canvas-arm-all-copies`).
+    // #248's canvas arm comes first in `__lookupElement`: a canvas-SLICE handle
+    // is answered with the "not found" sentence, not the guard's (both are
+    // refusals; the arm is pinned by `MUT:segment-canvas-arm-all-copies`). The
+    // arm tests the slice, not bit 31 — the `webgl` slice (17) sets the bit too
+    // and must get the guard's sentence.
     refusal: (handle) =>
-      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+      handleSegment(handle) === HANDLE_SEGMENTS.canvas
         ? "Element handle " + handle + " not found"
         : wrongSegment(handle, "element"),
   },
@@ -314,7 +315,7 @@ const EXTRA_READERS: ExtraReader[] = [
     // wrong-segment refusal is the shared sentence, so the guard is what fires.
     // #248's canvas arm fires FIRST for a bit-31 handle (same order as element).
     refusal: (handle) =>
-      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+      handleSegment(handle) === HANDLE_SEGMENTS.canvas
         ? "Node handle " + handle + " not found"
         : wrongSegment(handle, "element"),
   },
@@ -323,7 +324,7 @@ const EXTRA_READERS: ExtraReader[] = [
     label: "helpers.lookupElement (module twin)",
     read: (handle) => moduleLookupElement(handle),
     refusal: (handle) =>
-      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+      handleSegment(handle) === HANDLE_SEGMENTS.canvas
         ? "Element handle " + handle + " not found"
         : wrongSegment(handle, "element"),
   },
@@ -332,7 +333,7 @@ const EXTRA_READERS: ExtraReader[] = [
     label: "helpers.lookupNode (module twin)",
     read: (handle) => moduleLookupNode(handle),
     refusal: (handle) =>
-      (handle & CANVAS_CONTEXT_HANDLE_BIT) !== 0n
+      handleSegment(handle) === HANDLE_SEGMENTS.canvas
         ? "Node handle " + handle + " not found"
         : wrongSegment(handle, "element"),
   },
@@ -676,13 +677,21 @@ test("MUT:segment-covers-every-counter — the segment table and the counter bag
     }
     // Every counter this runtime mints from lands strictly below bit 31 …
     for (const [name, value] of Object.entries(HANDLE_SEGMENTS)) {
-      if (name === "canvas") continue; // bit 31 IS its segment — asserted below.
+      // Two exemptions, both asserted instead of silently skipped: `canvas` IS
+      // bit 31 (below), and `webgl` (17) is the first slice above the bit-31-clean
+      // band — safe because the element/node/canvas readers test the SLICE, not
+      // the bit (`MUT:segment-canvas-arm-all-copies` + the webgl rows above).
+      if (name === "canvas" || name === "webgl") continue;
       const top = (value + 1n) * TABLE_SEGMENT_STRIDE;
       assert.ok(
         top <= 1n << 31n,
         `MUT:segment-covers-every-counter — ${name} crosses bit 31 (issue #248 reserves it)`,
       );
     }
+    assert.ok(
+      HANDLE_SEGMENTS.webgl * TABLE_SEGMENT_STRIDE >= 1n << 31n,
+      "MUT:segment-covers-every-counter — webgl must sit at or above bit 31 (17): the bit-31-clean band 0–15 is fully allocated",
+    );
     // … and the canvas segment is EXACTLY bit 31, which is why the loop above
     // exempts it by name instead of the assertion being weakened for everyone.
     assert.equal(

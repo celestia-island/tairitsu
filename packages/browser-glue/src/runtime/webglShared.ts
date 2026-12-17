@@ -6,9 +6,10 @@
  * the shader / program / buffer / uniform-location objects a context mints —
  * because one WIT interface reaches all of them and a guest holds them all as
  * the same `object-handle` width. The table lives in its OWN segment of the
- * handle space (`HANDLE_SEGMENTS.webgl`, the last bit-31-clean slice), so a
- * number the element or canvas-2D tables minted is refused before any table
- * is read, and `__lookupElement` refuses ours.
+ * handle space (`HANDLE_SEGMENTS.webgl` = 17, the first slice above the
+ * bit-31-clean band — the element/node/canvas readers test the slice, not the
+ * bit, so a bit-31 slice is safe), so a number the element or canvas-2D tables
+ * minted is refused before any table is read, and `__lookupElement` refuses ours.
  *
  * Identity reuse goes through `__nodeIdentity` (object -> the last handle a
  * store gave it), restricted to handles from THIS table's own segment — every
