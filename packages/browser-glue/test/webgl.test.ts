@@ -223,7 +223,10 @@ test("webgl: the registry key is the bare WIT kebab name", () => {
 
 test("webgl: the floats stay floats in the WIT (the D6 defect this interface replaces)", () => {
   // The generated `web-gl-rendering-context-base.clear-color` is `(u64, u64, u64, u64)`;
-  // the handwritten one must never regress to that shape.
+  // the handwritten one must never regress to that shape. Reverting `red: f32` to
+  // `u64` in the composed block reds the first assertion below (reviewers ran it
+  // as M12/M14/M18 in every round).
+  // MUT:webgl-floats-stay-floats
   const block = webglBlock();
   assert.match(block, /clear-color: func\(self: context-handle, red: f32, green: f32, blue: f32, alpha: f32\)/);
   assert.match(block, /buffer-data-f32: func\(self: context-handle, target: u32, data: list<f32>, usage: u32\)/);
