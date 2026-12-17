@@ -45,7 +45,7 @@ const { CANVAS_CONTEXT_HANDLE_BIT, createInstance, disposeInstance, withInstance
 );
 const { HANDLE_SEGMENTS, handleSegment } = await import(join(PKG, "src", "runtime", "handleSegments.ts"));
 const { storeCanvasContext } = await import(join(PKG, "src", "runtime", "canvasShared.ts"));
-const { WEBGL_NO_OBJECT } = await import(join(PKG, "src", "runtime", "webglShared.ts"));
+const { WEBGL_NO_OBJECT, storeWebglObject } = await import(join(PKG, "src", "runtime", "webglShared.ts"));
 
 /** The `webgl` interface block of the composed WIT, as text. */
 function webglBlock() {
@@ -313,6 +313,32 @@ test("a webgl number is refused by the element and canvas-2D readers, and theirs
     const unminted = (ctx & ~((1n << 27n) - 1n)) + 1000000n;
     assert.equal(handleSegment(unminted), HANDLE_SEGMENTS.webgl);
     assert.throws(() => glue.clear(unminted, 0x4000), /not found/);
+  });
+});
+
+// MUT:canvas-identity-reuse-refuses-webgl — the canvas-2D store's reuse guard
+// tests the SLICE, not bit 31: a GL object the webgl table reached first already
+// carries a webgl-segment number (17, bit 31 SET), and the canvas store must mint
+// a fresh canvas number rather than adopt it — otherwise the guest would hold a
+// "canvas context" handle that every canvas-2D op refuses by segment (the
+// usable-looking dead-handle class). Unreachable through a real DOM (a 2D
+// getContext never returns a GL object); pinned here like the six element/node/
+// text guards. Reverting the guard to the pre-PR bit-31 test reds this.
+test("the canvas-2D store does not adopt a webgl-stored object (slice, not bit 31)", () => {
+  withInstance(() => {
+    const glObject = { tag: "program" };
+    const glHandle = storeWebglObject(glObject);
+    assert.equal(handleSegment(glHandle), HANDLE_SEGMENTS.webgl);
+    assert.equal(handleSegment(glHandle) === HANDLE_SEGMENTS.canvas, false);
+    const asCanvas = storeCanvasContext(glObject as unknown as CanvasRenderingContext2D);
+    assert.notEqual(asCanvas, glHandle, "the canvas store minted its own number");
+    assert.equal(handleSegment(asCanvas), HANDLE_SEGMENTS.canvas);
+    // The shared identity table is last-writer-wins: the canvas store just
+    // overwrote the object's identity with ITS number, so the webgl store now
+    // mints a second GL number for the same object (the first stays valid in the
+    // webgl table). Recorded, not asserted as equality — the pin above is the
+    // refusal to ADOPT a foreign-segment number.
+    assert.equal(handleSegment(storeWebglObject(glObject)), HANDLE_SEGMENTS.webgl);
   });
 });
 

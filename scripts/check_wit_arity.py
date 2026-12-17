@@ -199,8 +199,8 @@ EXPECTED_ARITY_ALLOWED = 3
 # digit accounted for). 324 against the runtime's 364, every op of the difference named:
 #   * 56 ops the runtime compares and the mirror does not export: the 35 `webgl` ops (the
 #     mirror publishes no WebGL glue; the runtime's 364 above includes them) plus the
-#     canvas host path's
-#     full-signature stubs (canvas-fill-stroke-styles 7, canvas-rect 1, html-canvas-element
+#     canvas host path's full-signature stubs (canvas-fill-stroke-styles 7, canvas-rect 1,
+#     html-canvas-element
 #     7 — the mirror publishes those three interfaces with fewer ops and no stubs),
 #     island-markdown.render (host-only JS, not mirrored), media-query-list
 #     get/set-onchange, mutation-record get-added-nodes / get-removed-nodes,
