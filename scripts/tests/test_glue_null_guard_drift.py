@@ -3,16 +3,15 @@
 
 Why this file exists
 --------------------
-The five S3 follow-ups of #265 added `if (_callResult === null) return 0n;` to
-every non-optional handle mint. The TEMPLATE that emits it lives in
-`scripts/generator/code_gen.py`; the emitted files are committed. The mutation
-lane measured that reverting the template's branch left both node suites green —
-nothing tied the two together, so the next `just glue-gen` would silently undo
-the fix. This test regenerates into a temp dir and compares the committed files
-BYTE FOR BYTE (not by counting the guard lines: a surgical mutation that only
-changes the sentinel text survived a count-based comparison).
-
-MUT:webgl-null-mint-sentinel — changing the template's guard text reds this.
+MUT:webgl-null-mint-sentinel — the five S3 follow-ups of #265 added
+`if (_callResult === null) return 0n;` to every non-optional handle mint. The
+TEMPLATE that emits it lives in `scripts/generator/code_gen.py`; the emitted
+files are committed. The mutation lane measured that reverting the template's
+branch left both node suites green — nothing tied the two together, so the next
+`just glue-gen` would silently undo the fix. This test regenerates into a temp
+dir and compares the committed files BYTE FOR BYTE (not by counting the guard
+lines: a surgical mutation that only changes the sentinel text survived a
+count-based comparison).
 
 Run with: python3 -m pytest scripts/tests/test_glue_null_guard_drift.py -q
 """
