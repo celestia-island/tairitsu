@@ -694,6 +694,7 @@ export function BlobGetType(self: bigint): string {
 export function slice(self: bigint, start: bigint | undefined, end: bigint | undefined, contentType: string | undefined): bigint {
   const obj = lookupBlob(self);
   const _callResult = obj.slice(start, end, contentType);
+  if (_callResult === null) return 0n;
   const handle = _nextBlob++;
   _blobHandles.set(handle, _callResult);
   return handle;
@@ -2061,6 +2062,7 @@ export function getDuplex(self: bigint): bigint {
 export function RequestClone(self: bigint): bigint {
   const obj = lookupRequest(self);
   const _callResult = obj.clone();
+  if (_callResult === null) return 0n;
   const handle = _nextRequest++;
   _requestHandles.set(handle, _callResult);
   return handle;
@@ -2181,6 +2183,7 @@ export function ResponseGetHeaders(self: bigint): bigint {
 export function ResponseClone(self: bigint): bigint {
   const obj = lookupResponse(self);
   const _callResult = obj.clone();
+  if (_callResult === null) return 0n;
   const handle = _nextResponse++;
   _responseHandles.set(handle, _callResult);
   return handle;
@@ -2305,6 +2308,7 @@ export function getReader(self: bigint, options: bigint | undefined): bigint {
 export function pipeThrough(self: bigint, transform: bigint, options: bigint | undefined): bigint {
   const obj = lookupReadableStream(self);
   const _callResult = obj.pipeThrough(transform as any, options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextReadableStream++;
   _readableStreamHandles.set(handle, _callResult);
   return handle;
@@ -2361,6 +2365,7 @@ export function pollPipeTo(requestId: bigint): { ok: true; value: bigint } | { o
 export function tee(self: bigint): bigint {
   const obj = lookupReadableStream(self);
   const _callResult = obj.tee();
+  if (_callResult === null) return 0n;
   const handle = _nextReadableStreamPair++;
   _readableStreamPairHandles.set(handle, _callResult);
   return handle;

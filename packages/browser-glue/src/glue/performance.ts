@@ -423,6 +423,7 @@ export function setOnresourcetimingbufferfull(value: bigint): void {
  */
 export function mark(markName: string, markOptions: bigint | undefined): bigint {
   const _callResult = window.performance.mark(markName, markOptions as any);
+  if (_callResult === null) return 0n;
   const handle = _nextPerformanceMark++;
   _performanceMarkhandles.set(handle, _callResult);
   return handle;
@@ -440,6 +441,7 @@ export function clearMarks(markName: string | undefined): void {
  */
 export function measure(measureName: string, startOrMeasureOptions: string | undefined, endMark: string | undefined): bigint {
   const _callResult = window.performance.measure(measureName, startOrMeasureOptions as any, endMark);
+  if (_callResult === null) return 0n;
   const handle = _nextPerformanceMeasure++;
   _performanceMeasurehandles.set(handle, _callResult);
   return handle;
@@ -1044,6 +1046,7 @@ export function disconnect(self: bigint): void {
 export function takeRecords(self: bigint): bigint {
   const obj = lookupPerformanceObserver(self);
   const _callResult = obj.takeRecords();
+  if (_callResult === null) return 0n;
   const handle = _nextAny++;
   _anyHandles.set(handle, _callResult);
   return handle;

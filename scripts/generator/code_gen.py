@@ -823,6 +823,12 @@ class CodeGenerator:
                 lines.append(f"  const _callResult = {obj_ref_with_assertion}.{func.browser_method}({args});")
                 if func.return_is_optional:
                     lines.append("  if (_callResult === null) return undefined;")
+                else:
+                    # A non-optional mint has no `none` arm in the contract, but the DOM
+                    # can still answer null (context lost). Storing that null made a
+                    # later reader hand null to a DOM call; 0n is the sentinel the
+                    # runtime uses (tairitsu #265 round-11 seam S3).
+                    lines.append("  if (_callResult === null) return 0n;")
                 lines.append(f"  const handle = _next{target_pascal}++;")
                 lines.append(f"  _{target_var}.set(handle, _callResult);")
                 lines.append("  return handle;")

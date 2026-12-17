@@ -2245,6 +2245,7 @@ export function elementFromPoint(x: number, y: number): bigint | undefined {
  */
 export function elementsFromPoint(x: number, y: number): bigint {
   const _callResult = document.elementsFromPoint(x, y);
+  if (_callResult === null) return 0n;
   const handle = _nextElementList++;
   _elementListHandles.set(handle, _callResult);
   return handle;
@@ -2388,6 +2389,7 @@ export function getElementsByClassName(classNames: string): bigint {
  */
 export function createElement(localName: string, options: string | undefined): bigint {
   const _callResult = document.createElement(localName, options);
+  if (_callResult === null) return 0n;
   const handle = _nextElement++;
   _elementHandles.set(handle, _callResult);
   return handle;
@@ -2398,6 +2400,7 @@ export function createElement(localName: string, options: string | undefined): b
  */
 export function createElementNs(namespace: string | undefined, qualifiedName: string, options: string | undefined): bigint {
   const _callResult = document.createElementNS(namespace as any, qualifiedName as any, options);
+  if (_callResult === null) return 0n;
   const handle = _nextElement++;
   _elementHandles.set(handle, _callResult);
   return handle;
@@ -2408,6 +2411,7 @@ export function createElementNs(namespace: string | undefined, qualifiedName: st
  */
 export function createDocumentFragment(): bigint {
   const _callResult = document.createDocumentFragment();
+  if (_callResult === null) return 0n;
   const handle = _nextDocumentFragment++;
   _documentFragmentHandles.set(handle, _callResult);
   return handle;
@@ -2418,6 +2422,7 @@ export function createDocumentFragment(): bigint {
  */
 export function createTextNode(data: string): bigint {
   const _callResult = document.createTextNode(data as any);
+  if (_callResult === null) return 0n;
   const handle = _nextText++;
   _textHandles.set(handle, _callResult);
   return handle;
@@ -2428,6 +2433,7 @@ export function createTextNode(data: string): bigint {
  */
 export function createCdataSection(data: string): bigint {
   const _callResult = document.createCDATASection(data as any);
+  if (_callResult === null) return 0n;
   const handle = _nextCdataSection++;
   _cdataSectionHandles.set(handle, _callResult);
   return handle;
@@ -2438,6 +2444,7 @@ export function createCdataSection(data: string): bigint {
  */
 export function createComment(data: string): bigint {
   const _callResult = document.createComment(data as any);
+  if (_callResult === null) return 0n;
   const handle = _nextComment++;
   _commentHandles.set(handle, _callResult);
   return handle;
@@ -2448,6 +2455,7 @@ export function createComment(data: string): bigint {
  */
 export function createProcessingInstruction(target: string, data: string): bigint {
   const _callResult = document.createProcessingInstruction(target as any, data as any);
+  if (_callResult === null) return 0n;
   const handle = _nextProcessingInstruction++;
   _processingInstructionHandles.set(handle, _callResult);
   return handle;
@@ -2458,6 +2466,7 @@ export function createProcessingInstruction(target: string, data: string): bigin
  */
 export function importNode(node: bigint, options: boolean | undefined): bigint {
   const _callResult = document.importNode(lookupNode(node), options);
+  if (_callResult === null) return 0n;
   const handle = _nextNode++;
   _nodeHandles.set(handle, _callResult);
   return handle;
@@ -2468,6 +2477,7 @@ export function importNode(node: bigint, options: boolean | undefined): bigint {
  */
 export function adoptNode(node: bigint): bigint {
   const _callResult = document.adoptNode(lookupNode(node));
+  if (_callResult === null) return 0n;
   const handle = _nextNode++;
   _nodeHandles.set(handle, _callResult);
   return handle;
@@ -2478,6 +2488,7 @@ export function adoptNode(node: bigint): bigint {
  */
 export function createAttribute(localName: string): bigint {
   const _callResult = document.createAttribute(localName);
+  if (_callResult === null) return 0n;
   const handle = _nextAttr++;
   _attrHandles.set(handle, _callResult);
   return handle;
@@ -2488,6 +2499,7 @@ export function createAttribute(localName: string): bigint {
  */
 export function createAttributeNs(namespace: string | undefined, qualifiedName: string): bigint {
   const _callResult = document.createAttributeNS(namespace as any, qualifiedName as any);
+  if (_callResult === null) return 0n;
   const handle = _nextAttr++;
   _attrHandles.set(handle, _callResult);
   return handle;
@@ -2498,6 +2510,7 @@ export function createAttributeNs(namespace: string | undefined, qualifiedName: 
  */
 export function createEvent(_interface: string): bigint {
   const _callResult = document.createEvent(_interface);
+  if (_callResult === null) return 0n;
   const handle = _nextEvent++;
   _eventHandles.set(handle, _callResult);
   return handle;
@@ -2508,6 +2521,7 @@ export function createEvent(_interface: string): bigint {
  */
 export function createRange(): bigint {
   const _callResult = document.createRange();
+  if (_callResult === null) return 0n;
   const handle = _nextRange++;
   _rangeHandles.set(handle, _callResult);
   return handle;
@@ -2518,6 +2532,7 @@ export function createRange(): bigint {
  */
 export function createNodeIterator(root: bigint, whatToShow: number | undefined, filter: bigint | undefined): bigint {
   const _callResult = document.createNodeIterator(lookupNode(root), whatToShow, lookupOptionNodeFilter(filter));
+  if (_callResult === null) return 0n;
   const handle = _nextNodeIterator++;
   _nodeIteratorHandles.set(handle, _callResult);
   return handle;
@@ -2528,6 +2543,7 @@ export function createNodeIterator(root: bigint, whatToShow: number | undefined,
  */
 export function createTreeWalker(root: bigint, whatToShow: number | undefined, filter: bigint | undefined): bigint {
   const _callResult = document.createTreeWalker(lookupNode(root), whatToShow, lookupOptionNodeFilter(filter));
+  if (_callResult === null) return 0n;
   const handle = _nextTreeWalker++;
   _treeWalkerHandles.set(handle, _callResult);
   return handle;
@@ -2872,6 +2888,7 @@ export function getCurrentScript(): bigint | undefined {
  */
 export function open(unused1: string | undefined, unused2: string | undefined): bigint {
   const _callResult = document.open(unused1, unused2);
+  if (_callResult === null) return 0n;
   const handle = _nextDocument++;
   _documentHandles.set(handle, _callResult);
   return handle;
@@ -2914,6 +2931,7 @@ export function getDefaultView(): bigint | undefined {
  */
 export function hasFocus(): bigint {
   const _callResult = document.hasFocus();
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -2938,6 +2956,7 @@ export function setDesignMode(value: string): void {
  */
 export function execCommand(commandId: string, showUi: boolean | undefined, value: string | undefined): bigint {
   const _callResult = document.execCommand(commandId, showUi, value);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -2948,6 +2967,7 @@ export function execCommand(commandId: string, showUi: boolean | undefined, valu
  */
 export function queryCommandEnabled(commandId: string): bigint {
   const _callResult = document.queryCommandEnabled(commandId);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -2958,6 +2978,7 @@ export function queryCommandEnabled(commandId: string): bigint {
  */
 export function queryCommandIndeterm(commandId: string): bigint {
   const _callResult = document.queryCommandIndeterm(commandId);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -2968,6 +2989,7 @@ export function queryCommandIndeterm(commandId: string): bigint {
  */
 export function queryCommandState(commandId: string): bigint {
   const _callResult = document.queryCommandState(commandId);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -2978,6 +3000,7 @@ export function queryCommandState(commandId: string): bigint {
  */
 export function queryCommandSupported(commandId: string): bigint {
   const _callResult = document.queryCommandSupported(commandId);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -2988,6 +3011,7 @@ export function queryCommandSupported(commandId: string): bigint {
  */
 export function queryCommandValue(commandId: string): bigint {
   const _callResult = document.queryCommandValue(commandId);
+  if (_callResult === null) return 0n;
   const handle = _nextString++;
   _stringHandles.set(handle, _callResult);
   return handle;

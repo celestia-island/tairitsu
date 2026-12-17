@@ -289,6 +289,26 @@ def _deliveries() -> tuple[Delivery, ...]:
     return tuple(out)
 
 
+def _checkout_revision(directory: Path) -> str:
+    """The short git revision of an asserted checkout, or "".
+
+    The sibling default is documented (see `HIKARI_MANIFEST_DIR` above), and the
+    report already names the discovery source — but a reader could not tell
+    WHICH hikari that sibling actually is. A dirty or other-version sibling
+    would make this gate judge a hikari that is not the locked one (round-9
+    seam S3). The revision is printed so the fact is visible; it never changes
+    the verdict — locating the workspace is still the documented rule.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(directory), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
 def resolve_manifest(entry: Delivery) -> tuple[Path | None, str]:
     """`(--manifest-path` directory, how it was found). `None` = this workspace.
 
@@ -585,13 +605,14 @@ def check(cargo: str, strict: bool = False) -> int:
         f"crates on `--target {TARGET}`"
     )
     for label, directory, source in asserted:
+        rev = _checkout_revision(Path(directory))
         hint = (
             f"  ({source}; not {HIKARI_ENV}, so set that to assert a specific "
             "hikari checkout)"
             if source.startswith("sibling")
             else ""
         )
-        print(f"    asserted {label} from {directory}{hint}")
+        print(f"    asserted {label} from {directory}{' @ ' + rev if rev else ''}{hint}")
     return 0
 
 

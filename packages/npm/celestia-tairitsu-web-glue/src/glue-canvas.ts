@@ -568,7 +568,12 @@ function lookupOptionWebGlActiveInfo(handle: bigint | undefined): WebGLActiveInf
 /** Lookup a web-gl-object value by handle. */
 function lookupWebGlObject(handle: bigint): WebGLObject {
   const obj = _webGlObjectHandles.get(handle);
-  if (obj === undefined) {
+  // `== null` on purpose: a mint whose DOM call answered null used to be stored
+  // as null, and `=== undefined` let it through as a "found" object - the reader
+  // then handed null to a method and the failure surfaced as a TypeError far
+  // from here (tairitsu #265 round-9 seam S3). The runtime's reader throws
+  // "not found" for a null row; this one now does too.
+  if (obj == null) {
     throw new Error(`web-gl-object handle ${handle} not found`);
   }
   return obj!;
@@ -2711,6 +2716,10 @@ export function copyTexSubImage2D(self: bigint, target: bigint, level: bigint, x
 export function createBuffer(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createBuffer();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2722,6 +2731,10 @@ export function createBuffer(self: bigint): bigint {
 export function createFramebuffer(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createFramebuffer();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2733,6 +2746,10 @@ export function createFramebuffer(self: bigint): bigint {
 export function createProgram(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createProgram();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2744,6 +2761,10 @@ export function createProgram(self: bigint): bigint {
 export function createRenderbuffer(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createRenderbuffer();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -2767,6 +2788,10 @@ export function createShader(self: bigint, type: bigint): bigint | undefined {
 export function createTexture(self: bigint): bigint {
   const obj = lookupWebGLRenderingContextBase(self);
   const _callResult = obj.createTexture();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4129,6 +4154,10 @@ export function clearBufferfi(self: bigint, buffer: bigint, drawbuffer: bigint, 
 export function createQuery(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createQuery();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4195,6 +4224,10 @@ export function getQueryParameter(self: bigint, query: bigint, pname: bigint): b
 export function createSampler(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createSampler();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4312,6 +4345,10 @@ export function getSyncParameter(self: bigint, sync: bigint, pname: bigint): big
 export function createTransformFeedback(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createTransformFeedback();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;
@@ -4491,6 +4528,10 @@ export function uniformBlockBinding(self: bigint, program: bigint, uniformBlockI
 export function createVertexArray(self: bigint): bigint {
   const obj = lookupWebGL2RenderingContextBase(self);
   const _callResult = obj.createVertexArray();
+  // MUT:webgl-null-mint-sentinel - a null mint answers 0n (the runtime's
+  // WEBGL_NO_OBJECT) instead of being stored as null for a later reader
+  // to hand to a DOM call (tairitsu #265 round-9 seam S3).
+  if (_callResult === null) return 0n;
   const handle = _nextWebGlObject++;
   _webGlObjectHandles.set(handle, _callResult);
   return handle;

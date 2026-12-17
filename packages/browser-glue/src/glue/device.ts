@@ -1879,6 +1879,7 @@ function lookupOptionScreenOrientation(handle: bigint | undefined): ScreenOrient
 export function lock(self: bigint, orientation: bigint): bigint {
   const obj = lookupScreenOrientation(self);
   const _callResult = obj.lock(orientation);
+  if (_callResult === null) return 0n;
   const handle = _nextPromiseVoid++;
   _promiseVoidHandles.set(handle, _callResult);
   return handle;

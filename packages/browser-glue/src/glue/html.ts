@@ -5897,6 +5897,7 @@ export function getTextTracks(self: bigint): bigint {
 export function addTextTrack(self: bigint, kind: bigint, label: string | undefined, language: string | undefined): bigint {
   const obj = lookupHTMLMediaElement(self);
   const _callResult = obj.addTextTrack(kind as any, label, language);
+  if (_callResult === null) return 0n;
   const handle = _nextTextTrack++;
   _textTrackHandles.set(handle, _callResult);
   return handle;
@@ -7030,6 +7031,7 @@ export function setCaption(self: bigint, value: bigint | undefined): void {
 export function createCaption(self: bigint): bigint {
   const obj = lookupHTMLTableElement(self);
   const _callResult = obj.createCaption();
+  if (_callResult === null) return 0n;
   const handle = _nextHtmlTableCaptionElement++;
   _htmlTableCaptionElementHandles.set(handle, _callResult);
   return handle;
@@ -7069,6 +7071,7 @@ export function setTHead(self: bigint, value: bigint | undefined): void {
 export function createTHead(self: bigint): bigint {
   const obj = lookupHTMLTableElement(self);
   const _callResult = obj.createTHead();
+  if (_callResult === null) return 0n;
   const handle = _nextHtmlTableSectionElement++;
   _htmlTableSectionElementHandles.set(handle, _callResult);
   return handle;
@@ -7108,6 +7111,7 @@ export function setTFoot(self: bigint, value: bigint | undefined): void {
 export function createTFoot(self: bigint): bigint {
   const obj = lookupHTMLTableElement(self);
   const _callResult = obj.createTFoot();
+  if (_callResult === null) return 0n;
   const handle = _nextHtmlTableSectionElement++;
   _htmlTableSectionElementHandles.set(handle, _callResult);
   return handle;
@@ -7138,6 +7142,7 @@ export function getTBodies(self: bigint): bigint {
 export function createTBody(self: bigint): bigint {
   const obj = lookupHTMLTableElement(self);
   const _callResult = obj.createTBody();
+  if (_callResult === null) return 0n;
   const handle = _nextHtmlTableSectionElement++;
   _htmlTableSectionElementHandles.set(handle, _callResult);
   return handle;
@@ -7160,6 +7165,7 @@ export function HtmlTableElementGetRows(self: bigint): bigint {
 export function HtmlTableElementInsertRow(self: bigint, index: number | undefined): bigint {
   const obj = lookupHTMLTableElement(self);
   const _callResult = obj.insertRow(Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextHtmlTableRowElement++;
   _htmlTableRowElementHandles.set(handle, _callResult);
   return handle;
@@ -7527,6 +7533,7 @@ export function HtmlTableSectionElementGetRows(self: bigint): bigint {
 export function HtmlTableSectionElementInsertRow(self: bigint, index: number | undefined): bigint {
   const obj = lookupHTMLTableSectionElement(self);
   const _callResult = obj.insertRow(Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextHtmlTableRowElement++;
   _htmlTableRowElementHandles.set(handle, _callResult);
   return handle;
@@ -7664,6 +7671,7 @@ export function getCells(self: bigint): bigint {
 export function insertCell(self: bigint, index: number | undefined): bigint {
   const obj = lookupHTMLTableRowElement(self);
   const _callResult = obj.insertCell(Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextHtmlTableCellElement++;
   _htmlTableCellElementHandles.set(handle, _callResult);
   return handle;
@@ -11793,6 +11801,7 @@ export function HtmlSlotElementSetName(self: bigint, value: string): void {
 export function assignedNodes(self: bigint, options: bigint | undefined): bigint {
   const obj = lookupHTMLSlotElement(self);
   const _callResult = obj.assignedNodes(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextNodeList++;
   _nodeListHandles.set(handle, _callResult);
   return handle;
@@ -11804,6 +11813,7 @@ export function assignedNodes(self: bigint, options: bigint | undefined): bigint
 export function assignedElements(self: bigint, options: bigint | undefined): bigint {
   const obj = lookupHTMLSlotElement(self);
   const _callResult = obj.assignedElements(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextElementList++;
   _elementListHandles.set(handle, _callResult);
   return handle;
@@ -11910,6 +11920,7 @@ export function toBlob(self: bigint, callback: bigint, type: string | undefined,
 export function transferControlToOffscreen(self: bigint): bigint {
   const obj = lookupHTMLCanvasElement(self);
   const _callResult = obj.transferControlToOffscreen();
+  if (_callResult === null) return 0n;
   const handle = _nextOffscreencanvas++;
   _offscreencanvasHandles.set(handle, _callResult);
   return handle;
@@ -12343,6 +12354,7 @@ export function setFillStyle(self: bigint, value: string): void {
 export function createLinearGradient(self: bigint, x0: number, y0: number, x1: number, y1: number): bigint {
   const obj = lookupCanvasFillStrokeStyles(self);
   const _callResult = obj.createLinearGradient(x0, y0, x1, y1);
+  if (_callResult === null) return 0n;
   const handle = _nextCanvasGradient++;
   _canvasGradientHandles.set(handle, _callResult);
   return handle;
@@ -12354,6 +12366,7 @@ export function createLinearGradient(self: bigint, x0: number, y0: number, x1: n
 export function createRadialGradient(self: bigint, x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): bigint {
   const obj = lookupCanvasFillStrokeStyles(self);
   const _callResult = obj.createRadialGradient(x0, y0, r0, x1, y1, r1);
+  if (_callResult === null) return 0n;
   const handle = _nextCanvasGradient++;
   _canvasGradientHandles.set(handle, _callResult);
   return handle;
@@ -12365,6 +12378,7 @@ export function createRadialGradient(self: bigint, x0: number, y0: number, r0: n
 export function createConicGradient(self: bigint, startAngle: number, x: number, y: number): bigint {
   const obj = lookupCanvasFillStrokeStyles(self);
   const _callResult = obj.createConicGradient(startAngle, x, y);
+  if (_callResult === null) return 0n;
   const handle = _nextCanvasGradient++;
   _canvasGradientHandles.set(handle, _callResult);
   return handle;
@@ -12726,6 +12740,7 @@ export function strokeText(self: bigint, text: string, x: number, y: number, max
 export function measureText(self: bigint, text: string): bigint {
   const obj = lookupCanvasText(self);
   const _callResult = obj.measureText(text);
+  if (_callResult === null) return 0n;
   const handle = _nextTextMetrics++;
   _textMetricshandles.set(handle, _callResult);
   return handle;
@@ -12805,6 +12820,7 @@ function lookupOptionCanvasImageData(handle: bigint | undefined): CanvasImageDat
 export function createImageData(self: bigint, sw: number, sh: number, settings: bigint | undefined): bigint {
   const obj = lookupCanvasImageData(self);
   const _callResult = obj.createImageData(sw, sh, settings as any);
+  if (_callResult === null) return 0n;
   const handle = _nextImageData++;
   _imageDataHandles.set(handle, _callResult);
   return handle;
@@ -13704,6 +13720,7 @@ export function OffscreenCanvasGetContext(self: bigint, contextId: bigint, optio
 export function transferToImageBitmap(self: bigint): bigint {
   const obj = lookupOffscreenCanvas(self);
   const _callResult = obj.transferToImageBitmap();
+  if (_callResult === null) return 0n;
   const handle = _nextImageBitmap++;
   _imageBitmapHandles.set(handle, _callResult);
   return handle;
@@ -16380,6 +16397,7 @@ function lookupOptionDOMParser(handle: bigint | undefined): DOMParser | null {
 export function parseFromString(self: bigint, string: string, type: bigint): bigint {
   const obj = lookupDOMParser(self);
   const _callResult = obj.parseFromString(string as any, type as any);
+  if (_callResult === null) return 0n;
   const handle = _nextDocument++;
   _documentHandles.set(handle, _callResult);
   return handle;

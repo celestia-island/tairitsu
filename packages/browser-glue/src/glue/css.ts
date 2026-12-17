@@ -3854,6 +3854,7 @@ function getGlobalWindow(): Window {
  */
 export function matchMedia(query: string): bigint {
   const _callResult = window.matchMedia(query);
+  if (_callResult === null) return 0n;
   const handle = _nextMediaQueryList++;
   _mediaQueryListhandles.set(handle, _callResult);
   return handle;
@@ -3955,6 +3956,7 @@ export function getPageYOffset(): number {
  */
 export function WindowScroll(options: bigint | undefined): bigint {
   const _callResult = window.scroll(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextVoid++;
   _voidHandles.set(handle, _callResult);
   return handle;
@@ -3965,6 +3967,7 @@ export function WindowScroll(options: bigint | undefined): bigint {
  */
 export function WindowScrollTo(options: bigint | undefined): bigint {
   const _callResult = window.scrollTo(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextVoid++;
   _voidHandles.set(handle, _callResult);
   return handle;
@@ -3975,6 +3978,7 @@ export function WindowScrollTo(options: bigint | undefined): bigint {
  */
 export function WindowScrollBy(options: bigint | undefined): bigint {
   const _callResult = window.scrollBy(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextVoid++;
   _voidHandles.set(handle, _callResult);
   return handle;
@@ -4376,6 +4380,7 @@ export function alert(): void {
  */
 export function confirm(message: string | undefined): bigint {
   const _callResult = window.confirm(message);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -4733,6 +4738,7 @@ export function ElementGetBoundingClientRect(self: bigint): bigint {
 export function checkVisibility(self: bigint, options: CheckVisibilityOptions | undefined): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.checkVisibility(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -4744,6 +4750,7 @@ export function checkVisibility(self: bigint, options: CheckVisibilityOptions | 
 export function scrollIntoView(self: bigint, arg: boolean | undefined): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.scrollIntoView(arg);
+  if (_callResult === null) return 0n;
   const handle = _nextVoid++;
   _voidHandles.set(handle, _callResult);
   return handle;
@@ -4755,6 +4762,7 @@ export function scrollIntoView(self: bigint, arg: boolean | undefined): bigint {
 export function ElementScroll(self: bigint, options: ScrollToOptions | undefined): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.scroll(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextVoid++;
   _voidHandles.set(handle, _callResult);
   return handle;
@@ -4766,6 +4774,7 @@ export function ElementScroll(self: bigint, options: ScrollToOptions | undefined
 export function ElementScrollTo(self: bigint, options: ScrollToOptions | undefined): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.scrollTo(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextVoid++;
   _voidHandles.set(handle, _callResult);
   return handle;
@@ -4777,6 +4786,7 @@ export function ElementScrollTo(self: bigint, options: ScrollToOptions | undefin
 export function ElementScrollBy(self: bigint, options: ScrollToOptions | undefined): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.scrollBy(options as any);
+  if (_callResult === null) return 0n;
   const handle = _nextVoid++;
   _voidHandles.set(handle, _callResult);
   return handle;
@@ -4967,6 +4977,7 @@ export function setSlot(self: bigint, value: string): void {
 export function hasAttributes(self: bigint): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.hasAttributes();
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -5056,6 +5067,7 @@ export function removeAttributeNs(self: bigint, namespace: string | undefined, l
 export function toggleAttribute(self: bigint, qualifiedName: string, force: boolean | undefined): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.toggleAttribute(qualifiedName, force);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -5067,6 +5079,7 @@ export function toggleAttribute(self: bigint, qualifiedName: string, force: bool
 export function hasAttribute(self: bigint, qualifiedName: string): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.hasAttribute(qualifiedName);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -5078,6 +5091,7 @@ export function hasAttribute(self: bigint, qualifiedName: string): bigint {
 export function hasAttributeNs(self: bigint, namespace: string | undefined, localName: string): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.hasAttributeNS(namespace as any, localName);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -5137,6 +5151,7 @@ export function setAttributeNodeNs(self: bigint, attr: bigint): bigint | undefin
 export function removeAttributeNode(self: bigint, attr: bigint): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.removeAttributeNode(lookupAttr(attr));
+  if (_callResult === null) return 0n;
   const handle = _nextAttr++;
   _attrHandles.set(handle, _callResult);
   return handle;
@@ -5148,6 +5163,7 @@ export function removeAttributeNode(self: bigint, attr: bigint): bigint {
 export function attachShadow(self: bigint, init: bigint): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.attachShadow(init as any);
+  if (_callResult === null) return 0n;
   const handle = _nextShadowRoot++;
   _shadowRootHandles.set(handle, _callResult);
   return handle;
@@ -5191,6 +5207,7 @@ export function closest(self: bigint, selectors: string): bigint | undefined {
 export function matches(self: bigint, selectors: string): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.matches(selectors);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -5202,6 +5219,7 @@ export function matches(self: bigint, selectors: string): bigint {
 export function webkitMatchesSelector(self: bigint, selectors: string): bigint {
   const obj = lookupElement(self);
   const _callResult = obj.webkitMatchesSelector(selectors);
+  if (_callResult === null) return 0n;
   const handle = _nextBoolean++;
   _booleanHandles.set(handle, _callResult);
   return handle;
@@ -5758,6 +5776,7 @@ export function setOuterText(self: bigint, value: string): void {
 export function attachInternals(self: bigint): bigint {
   const obj = lookupHTMLElement(self);
   const _callResult = obj.attachInternals();
+  if (_callResult === null) return 0n;
   const handle = _nextElementInternals++;
   _elementInternalsHandles.set(handle, _callResult);
   return handle;
@@ -6437,6 +6456,7 @@ export function deleteContents(self: bigint): void {
 export function extractContents(self: bigint): bigint {
   const obj = lookupRange(self);
   const _callResult = obj.extractContents();
+  if (_callResult === null) return 0n;
   const handle = _nextDocumentFragment++;
   _documentFragmentHandles.set(handle, _callResult);
   return handle;
@@ -6448,6 +6468,7 @@ export function extractContents(self: bigint): bigint {
 export function cloneContents(self: bigint): bigint {
   const obj = lookupRange(self);
   const _callResult = obj.cloneContents();
+  if (_callResult === null) return 0n;
   const handle = _nextDocumentFragment++;
   _documentFragmentHandles.set(handle, _callResult);
   return handle;
@@ -6475,6 +6496,7 @@ export function surroundContents(self: bigint, newParent: bigint): void {
 export function cloneRange(self: bigint): bigint {
   const obj = lookupRange(self);
   const _callResult = obj.cloneRange();
+  if (_callResult === null) return 0n;
   const handle = _nextRange++;
   _rangeHandles.set(handle, _callResult);
   return handle;
@@ -6518,6 +6540,7 @@ export function intersectsNode(self: bigint, node: bigint): boolean {
 export function createContextualFragment(self: bigint, string: string): bigint {
   const obj = lookupRange(self);
   const _callResult = obj.createContextualFragment(string as any);
+  if (_callResult === null) return 0n;
   const handle = _nextDocumentFragment++;
   _documentFragmentHandles.set(handle, _callResult);
   return handle;
@@ -7144,6 +7167,7 @@ export function CssStyleSheetGetCssRules(self: bigint): bigint {
 export function CssStyleSheetInsertRule(self: bigint, rule: string, index: number | undefined): bigint {
   const obj = lookupCSSStyleSheet(self);
   const _callResult = obj.insertRule(rule as any, Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextNumber++;
   _numberHandles.set(handle, _callResult);
   return handle;
@@ -7227,6 +7251,7 @@ export function getRules(self: bigint): bigint {
 export function addRule(self: bigint, selector: string | undefined, style: string | undefined, index: number | undefined): bigint {
   const obj = lookupCSSStyleSheet(self);
   const _callResult = obj.addRule(selector as any, style as any, Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextNumber++;
   _numberHandles.set(handle, _callResult);
   return handle;
@@ -7614,6 +7639,7 @@ export function CssGroupingRuleGetCssRules(self: bigint): bigint {
 export function CssGroupingRuleInsertRule(self: bigint, rule: string, index: number | undefined): bigint {
   const obj = lookupCSSGroupingRule(self);
   const _callResult = obj.insertRule(rule as any, Number(index));
+  if (_callResult === null) return 0n;
   const handle = _nextNumber++;
   _numberHandles.set(handle, _callResult);
   return handle;
@@ -7998,6 +8024,7 @@ export function CssStyleDeclarationGetLength(self: bigint): number {
 export function CssStyleDeclarationItem(self: bigint, index: number): bigint {
   const obj = lookupCSSStyleDeclaration(self);
   const _callResult = obj.item(index);
+  if (_callResult === null) return 0n;
   const handle = _nextString++;
   _stringHandles.set(handle, _callResult);
   return handle;
@@ -8039,6 +8066,7 @@ export function setProperty(self: bigint, property: string, value: string, prior
 export function removeProperty(self: bigint, property: string): bigint {
   const obj = lookupCSSStyleDeclaration(self);
   const _callResult = obj.removeProperty(property as any);
+  if (_callResult === null) return 0n;
   const handle = _nextString++;
   _stringHandles.set(handle, _callResult);
   return handle;
