@@ -690,10 +690,11 @@ test("MUT:mirror-segment-mint-sites-read-back — each extra mint site lands in 
 
 test("MUT:mirror-segments-avoid-bit31 — no mirror row sets CANVAS_CONTEXT_HANDLE_BIT, so the runtime cannot answer it as canvas", () => {
   const CANVAS_CONTEXT_HANDLE_BIT = 1n << 31n;
-  // The runtime tests the BIT, not the slice id: every segment id 16..31 sets
-  // handle bit 31, so `__lookupElement` / `__lookupNode` (helpers.ts) and
-  // `canvasShared.ts:109` would read such a number as a canvas context and
-  // answer "not found" instead of the wrong-segment sentence.
+  // The runtime reads the SLICE now (helpers.ts / canvasShared.ts compare
+  // `handleSegment(handle) === HANDLE_SEGMENTS.canvas`), so a bit-31 mirror row
+  // would be refused with the ordinary wrong-segment sentence — but it would
+  // still sit in the band the runtime allocates from (canvas 16, webgl 17, …),
+  // so the mirror stays below bit 31 and this pin keeps it there.
   assert.equal(
     segmentBase(0n, "canvas"),
     CANVAS_CONTEXT_HANDLE_BIT,

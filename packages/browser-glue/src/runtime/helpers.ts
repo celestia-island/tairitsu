@@ -84,7 +84,7 @@ globalThis.__storeElement = function (el: any) { // ts-escape-ok: retires with L
   const known = isIdentityKey(el) ? globalThis.__nodeIdentity.get(el) : undefined;
   // The identity hit must come from THIS segment (the element/node slice):
   // `__nodeIdentity` is shared with every other store, so a draw context
-  // (canvas segment, bit 31), a WebGL object (segment 15) or any other table's
+  // (canvas segment, bit 31), a WebGL object (segment 17) or any other table's
   // number must not be answered here — re-using it would file the object under
   // the element table and hand the guest a number the 27 direct readers would
   // answer as an Element. MUT:canvas-identity-store-both-ways
