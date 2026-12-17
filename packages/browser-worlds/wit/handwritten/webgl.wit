@@ -29,8 +29,10 @@ interface webgl {
     /// looked at.
     ///
     /// `none` is the DOM's `null`: the browser refused the context (no WebGL on
-    /// this machine, one context per canvas per type, a lost context) or the
-    /// element is not a canvas (its `getContext` is not a function). With a
+    /// this machine, or this canvas already holds a context of ANOTHER kind) or
+    /// the element is not a canvas (its `getContext` is not a function). A LOST
+    /// context is not `none`: the DOM answers the same context object (measured
+    /// on Chromium — `is-context-lost` is how a guest learns of the loss). With a
     /// known `kind`, a `canvas` handle that is not a live element handle is
     /// refused before the DOM is touched — the host throws, like every other
     /// element-taking op; it is not an arm of this `none`. Asking twice for the
@@ -63,8 +65,9 @@ interface webgl {
     /// (`COMPILE_STATUS`). `none` = the DOM answered `null` (deleted shader,
     /// unknown `pname`).
     get-shader-parameter: func(self: context-handle, shader: object-handle, pname: u32) -> option<bool>;
-    /// `getShaderInfoLog(shader)`; `none` = no log (which is not the same as
-    /// an empty one).
+    /// `getShaderInfoLog(shader)`; `none` = the DOM answered `null` (a deleted
+    /// shader, or one whose context was lost). A CLEAN or uncompiled shader
+    /// answers an EMPTY string, not `none` (measured).
     get-shader-info-log: func(self: context-handle, shader: object-handle) -> option<string>;
     /// `deleteShader(shader)`.
     delete-shader: func(self: context-handle, shader: object-handle);

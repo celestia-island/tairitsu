@@ -101,8 +101,9 @@ export function storeWebglObject(object: unknown): bigint {
 }
 
 /**
- * The handle a minting op answers when the DOM answered `null` — a lost
- * context makes `createShader` and friends return null instead of throwing.
+ * The handle a minting op answers when the DOM answered `null` — a creation
+ * failure (measured: a LOST context still returns objects, so loss is never the
+ * null path).
  * `0n` sits in the element segment, so `lookupWebglObject` refuses it by
  * segment with its own sentence: loud at the next use, never a live object.
  */
