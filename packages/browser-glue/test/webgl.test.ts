@@ -88,7 +88,8 @@ const GL = { RGBA: 0x1908, UNSIGNED_BYTE: 0x1401, FLOAT: 0x1406 };
 interface FakeOptions {
   /** A context string the canvas refuses (answers null). */
   refuseKind?: string;
-  /** The context answers null from every minting op, as a lost context does. */
+  /** The context answers null from every minting op (a creation failure; a LOST
+   *  context still returns objects in Chromium, so this is the fake's own arm). */
   nullMint?: boolean;
   lost?: boolean;
 }
@@ -364,7 +365,7 @@ test("a shader, program, buffer and location all land in the same table, and sel
   });
 });
 
-test("a null mint (lost context) answers WEBGL_NO_OBJECT, which the next op refuses by segment", () => {
+test("a null mint (the DOM refusing to create) answers WEBGL_NO_OBJECT, which the next op refuses by segment", () => {
   withInstance(() => {
     const glue = exportsOf();
     const { element } = fakeWebGLCanvas({ nullMint: true, lost: true });
@@ -407,8 +408,13 @@ test("every op reaches the context with exactly the arguments the guest passed",
     assert.deepEqual(one("clear"), ["clear", 0x4100]);
     // Distinct adjacent values on purpose: with equal pairs a transposed
     // (x,y) or (width,height) would be invisible (R1 finding on this test).
-    glue.viewport(ctx, 1, 2, 64, 48);
-    assert.deepEqual(one("viewport"), ["viewport", 1, 2, 64, 48]);
+    // Every scalar below is distinct from its siblings in the same call AND
+    // unlike the GL constant a regression would hard-code (0, 1, 0x4, 0x8892,
+    // 0x1403, 1.0); a boolean arm is covered by calling both ways. Round-2
+    // adversarial/seam finding: with x=1 / w=1.0 / height=1 / index=1 / mode=0x4
+    // those hardcodes were invisible.
+    glue.viewport(ctx, 3, 5, 64, 48);
+    assert.deepEqual(one("viewport"), ["viewport", 3, 5, 64, 48]);
     assert.equal(glue.getError(ctx), 0);
     setPendingError(0x0502);
     assert.equal(glue.getError(ctx), 0x0502);
@@ -426,7 +432,10 @@ test("every op reaches the context with exactly the arguments the guest passed",
     glue.shaderSource(ctx, vs, "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }");
     glue.compileShader(ctx, vs);
     assert.equal(glue.getShaderParameter(ctx, vs, 0x8b81), true);
-    assert.equal(glue.getShaderInfoLog(ctx, vs), undefined, "no log is none, not an empty string");
+    // The DOM's null here is the fake's default (a deleted shader answers null in
+    // Chromium; a CLEAN shader answers the empty string — the arm the next test
+    // pins).
+    assert.equal(glue.getShaderInfoLog(ctx, vs), undefined, "the DOM's null log answers none; the empty string is the other arm");
     glue.shaderSource(ctx, fs, "precision mediump float; void main(){ gl_FragColor = vec4(1.0, 0.5, 0.25, 1.0); }");
     glue.compileShader(ctx, fs);
     const program = glue.createProgram(ctx);
@@ -436,9 +445,9 @@ test("every op reaches the context with exactly the arguments the guest passed",
     assert.equal(glue.getProgramParameter(ctx, program, 0x8b82), false);
     assert.equal(glue.getProgramInfoLog(ctx, program), "link failed: no varyings");
     glue.useProgram(ctx, program);
-    assert.equal(glue.getAttribLocation(ctx, program, "p"), 1);
+    assert.equal(glue.getAttribLocation(ctx, program, "a_position"), 1);
     const uColor = glue.getUniformLocation(ctx, program, "u_color");
-    assert.deepEqual(one("getAttribLocation"), ["getAttribLocation", { tag: "program" }, "p"]);
+    assert.deepEqual(one("getAttribLocation"), ["getAttribLocation", { tag: "program" }, "a_position"], "the name is not the mock's own default");
     assert.equal(one("getUniformLocation")[2], "u_color");
     assert.deepEqual(calls.filter(([n]) => n === "attachShader"), [
       ["attachShader", { tag: "program" }, vsObject],
@@ -447,8 +456,9 @@ test("every op reaches the context with exactly the arguments the guest passed",
 
     // buffers and attributes
     const buffer = glue.createBuffer(ctx);
-    glue.bindBuffer(ctx, 0x8892, buffer);
-    assert.deepEqual(one("bindBuffer"), ["bindBuffer", 0x8892, { tag: "buffer" }]);
+    // ELEMENT_ARRAY_BUFFER, not the ARRAY_BUFFER a regression would hard-code.
+    glue.bindBuffer(ctx, 0x8893, buffer);
+    assert.deepEqual(one("bindBuffer"), ["bindBuffer", 0x8893, { tag: "buffer" }]);
     glue.bufferDataF32(ctx, 0x8892, [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5], 0x88e4);
     glue.bufferDataF32(ctx, 0x8892, new Float32Array([0.25, 0.75]), 0x88e8);
     glue.bufferDataU16(ctx, 0x8893, [0, 1, 2], 0x88e4);
@@ -457,11 +467,17 @@ test("every op reaches the context with exactly the arguments the guest passed",
       ["bufferData", 0x8892, "Float32Array", [0.25, 0.75], 0x88e8],
       ["bufferData", 0x8893, "Uint16Array", [0, 1, 2], 0x88e4],
     ], "list<f32> / list<u16> reach the DOM as typed arrays with the values intact");
-    glue.enableVertexAttribArray(ctx, 1);
-    assert.deepEqual(one("enableVertexAttribArray"), ["enableVertexAttribArray", 1]);
-    // Distinct stride / offset: with 0/0 a swap was invisible (R1 finding).
-    glue.vertexAttribPointer(ctx, 1, 2, true, 8, 12);
-    assert.deepEqual(one("vertexAttribPointer"), ["vertexAttribPointer", 1, 2, GL.FLOAT, true, 8, 12], "type is the FLOAT the WIT fixes; normalized reaches the DOM as given");
+    glue.enableVertexAttribArray(ctx, 3);
+    assert.deepEqual(one("enableVertexAttribArray"), ["enableVertexAttribArray", 3]);
+    // Two calls: the boolean arm cannot be distinct from both `true` and `false`
+    // in one call, so both arms are exercised; every other argument is distinct
+    // from its siblings and from 0 / 1.
+    glue.vertexAttribPointer(ctx, 2, 3, true, 16, 12);
+    glue.vertexAttribPointer(ctx, 3, 2, false, 8, 4);
+    assert.deepEqual(calls.filter(([n]) => n === "vertexAttribPointer"), [
+      ["vertexAttribPointer", 2, 3, GL.FLOAT, true, 16, 12],
+      ["vertexAttribPointer", 3, 2, GL.FLOAT, false, 8, 4],
+    ], "type is the FLOAT the WIT fixes; both normalized arms reach the DOM as given");
 
     // uniforms and drawing
     glue.uniform1f(ctx, uColor, 0.5);
@@ -469,24 +485,31 @@ test("every op reaches the context with exactly the arguments the guest passed",
     // No coordinate equals another or a hard-codable constant (1.0 / 0.0):
     // with x==w or x==1 a transposed or default-substituted argument is invisible.
     glue.uniform3f(ctx, uColor, 0.125, 0.5, 0.25);
-    glue.uniform4f(ctx, uColor, 0.75, 0.5, 0.25, 1.0);
-    glue.uniform1i(ctx, uColor, -1);
+    glue.uniform4f(ctx, uColor, 0.75, 0.5, 0.25, 0.875);
+    glue.uniform1i(ctx, uColor, -7);
     const location = { tag: "location" };
     assert.deepEqual(one("uniform1f"), ["uniform1f", location, 0.5]);
     assert.deepEqual(one("uniform2f"), ["uniform2f", location, 0.25, 0.75]);
     assert.deepEqual(one("uniform3f"), ["uniform3f", location, 0.125, 0.5, 0.25]);
-    assert.deepEqual(one("uniform4f"), ["uniform4f", location, 0.75, 0.5, 0.25, 1]);
-    assert.deepEqual(one("uniform1i"), ["uniform1i", location, -1]);
-    glue.drawArrays(ctx, 0x4, 2, 3);
-    assert.deepEqual(one("drawArrays"), ["drawArrays", 0x4, 2, 3]);
-    glue.drawElements(ctx, 0x4, 3, 0x1403, 4);
-    assert.deepEqual(one("drawElements"), ["drawElements", 0x4, 3, 0x1403, 4]);
+    assert.deepEqual(one("uniform4f"), ["uniform4f", location, 0.75, 0.5, 0.25, 0.875]);
+    assert.deepEqual(one("uniform1i"), ["uniform1i", location, -7]);
+    // TRIANGLE_STRIP, not the TRIANGLES a regression would hard-code.
+    glue.drawArrays(ctx, 0x5, 2, 3);
+    assert.deepEqual(one("drawArrays"), ["drawArrays", 0x5, 2, 3]);
+    // TRIANGLE_FAN + UNSIGNED_INT, not the TRIANGLES / UNSIGNED_SHORT pair.
+    glue.drawElements(ctx, 0x6, 9, 0x1405, 4);
+    assert.deepEqual(one("drawElements"), ["drawElements", 0x6, 9, 0x1405, 4]);
 
     // readback
-    const pixels = glue.readPixelsRgbaU8(ctx, 3, 2, 2, 1);
+    // x / y / width / height pairwise distinct and none 0 or 1.
+    const pixels = glue.readPixelsRgbaU8(ctx, 3, 5, 2, 3);
     assert.ok(pixels instanceof Uint8Array, "readback is a list<u8>");
-    assert.deepEqual(one("readPixels"), ["readPixels", 3, 2, 2, 1, GL.RGBA, GL.UNSIGNED_BYTE]);
-    assert.deepEqual(pixels, new Uint8Array([0, 7, 14, 21, 28, 35, 42, 49]), "the bytes the DOM wrote come back unchanged (width * height * 4)");
+    assert.deepEqual(one("readPixels"), ["readPixels", 3, 5, 2, 3, GL.RGBA, GL.UNSIGNED_BYTE]);
+    assert.deepEqual(
+      pixels,
+      new Uint8Array([0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161]),
+      "the bytes the DOM wrote come back unchanged (width * height * 4)",
+    );
 
     glue.deleteShader(ctx, vs);
     glue.deleteProgram(ctx, program);

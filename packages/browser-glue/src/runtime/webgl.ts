@@ -15,8 +15,9 @@
  *
  * Handles: contexts and the objects they mint live in ONE table in their own
  * segment (`webglShared.ts`). A minting op whose DOM call answers `null` (a
- * lost context does that instead of throwing) answers `WEBGL_NO_OBJECT`, which
- * the next op refuses by segment — loud, never a live wrong object.
+ * creation failure — measured: a LOST context still returns objects) answers
+ * `WEBGL_NO_OBJECT`, which the next op refuses by segment — loud, never a live
+ * wrong object.
  */
 
 import { lookupWebglContext, lookupWebglObject, storeWebglObject, WEBGL_NO_OBJECT } from "./webglShared";

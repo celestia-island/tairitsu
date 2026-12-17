@@ -66,8 +66,8 @@ interface webgl {
     /// unknown `pname`).
     get-shader-parameter: func(self: context-handle, shader: object-handle, pname: u32) -> option<bool>;
     /// `getShaderInfoLog(shader)`; `none` = the DOM answered `null` (a deleted
-    /// or unusable shader). A shader with no diagnostics answers an EMPTY string,
-    /// not `none` (measured).
+    /// shader, or one whose context was lost). A CLEAN or uncompiled shader
+    /// answers an EMPTY string, not `none` (measured).
     get-shader-info-log: func(self: context-handle, shader: object-handle) -> option<string>;
     /// `deleteShader(shader)`.
     delete-shader: func(self: context-handle, shader: object-handle);
