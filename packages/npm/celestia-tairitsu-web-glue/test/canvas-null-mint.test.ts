@@ -11,9 +11,11 @@
 // a WebGL context (the mirror publishes canvas-rect / canvas-fill-stroke-styles,
 // not the webgl interface), so the behaviour cannot be driven from outside -
 // this pins the generated source, which is the only surface that exists here.
-// Deleting a guard from `glue-canvas.ts` reds this test. The generator template
-// is NOT reachable from here — it is pinned by the drift test below, which
-// compares this file against the browser-glue generated canvas.
+// Deleting a guard from `glue-canvas.ts` reds this test. The TEMPLATE is not
+// reachable from here at all — `scripts/tests/test_glue_null_guard_drift.py`
+// regenerates into a temp dir and compares, which is what ties code_gen.py to
+// the emitted guards (the mutation lane measured a template revert leaving both
+// suites green, which is why that test exists).
 // MUT:webgl-null-mint-sentinel
 
 import assert from "node:assert/strict";
