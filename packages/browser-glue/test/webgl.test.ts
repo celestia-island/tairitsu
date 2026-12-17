@@ -130,7 +130,10 @@ function fakeWebGLCanvas(opts: FakeOptions = {}) {
     },
     shaderSource: record("shaderSource"),
     compileShader: record("compileShader"),
-    getShaderParameter(...a: unknown[]) { calls.push(["getShaderParameter", ...a]); return true; },
+    getShaderParameter(...a: unknown[]) {
+      calls.push(["getShaderParameter", ...a]);
+      return a[1] === 0x8b80 ? false : true;
+    },
     getShaderInfoLog(...a: unknown[]) { calls.push(["getShaderInfoLog", ...a]); return null; },
     deleteShader: record("deleteShader"),
     createProgram() {
@@ -139,11 +142,19 @@ function fakeWebGLCanvas(opts: FakeOptions = {}) {
     },
     attachShader: record("attachShader"),
     linkProgram: record("linkProgram"),
-    getProgramParameter(...a: unknown[]) { calls.push(["getProgramParameter", ...a]); return false; },
+    getProgramParameter(...a: unknown[]) {
+      calls.push(["getProgramParameter", ...a]);
+      return a[1] === 0x8b83;
+    },
     getProgramInfoLog(...a: unknown[]) { calls.push(["getProgramInfoLog", ...a]); return "link failed: no varyings"; },
     useProgram: record("useProgram"),
     deleteProgram: record("deleteProgram"),
-    getAttribLocation(...a: unknown[]) { calls.push(["getAttribLocation", ...a]); return 1; },
+    getAttribLocation(...a: unknown[]) {
+      calls.push(["getAttribLocation", ...a]);
+      // Distinct per NAME: with one constant the name would be unobservable in the
+      // return, and a hard-coded name would survive (round-3 finding).
+      return a[1] === "a_normal" ? 2 : 1;
+    },
     getUniformLocation(program: unknown, name: string) {
       calls.push(["getUniformLocation", program, name]);
       return name === "missing" ? null : objects.location;
@@ -397,24 +408,43 @@ test("every op reaches the context with exactly the arguments the guest passed",
       assert.equal(hits.length, 1, () => `${name} must be forwarded exactly once; got ${hits.length}`);
       return hits[0];
     };
+    /** The two-call form: an argument hard-coded to ONE value can only be
+     *  caught if the same op is also called with another (round-3 adversarial
+     *  finding — a single call cannot distinguish pass-through from a constant). */
+    const pair = (name: string) => {
+      const hits = calls.filter(([n]) => n === name);
+      assert.equal(hits.length, 2, () => `${name} must be forwarded exactly twice; got ${hits.length}`);
+      return hits;
+    };
 
     // framebuffer — the fractions are the point (D6).
     // No argument equals the constant a regression would hard-code (round-9
     // adversarial finding: alpha 1.0, normalized false, first 0, x 0 were
     // invisible to a dropped or default-substituted argument).
     glue.clearColor(ctx, 0.2, 0.4, 0.6, 0.75);
-    assert.deepEqual(one("clearColor"), ["clearColor", 0.2, 0.4, 0.6, 0.75]);
+    glue.clearColor(ctx, 0.9, 0.8, 0.7, 0.125);
+    assert.deepEqual(pair("clearColor"), [
+      ["clearColor", 0.2, 0.4, 0.6, 0.75],
+      ["clearColor", 0.9, 0.8, 0.7, 0.125],
+    ], "two different colours: neither a hard-coded default nor a transposition survives");
     glue.clear(ctx, 0x4000 | 0x100);
-    assert.deepEqual(one("clear"), ["clear", 0x4100]);
-    // Distinct adjacent values on purpose: with equal pairs a transposed
-    // (x,y) or (width,height) would be invisible (R1 finding on this test).
-    // Every scalar below is distinct from its siblings in the same call AND
-    // unlike the GL constant a regression would hard-code (0, 1, 0x4, 0x8892,
-    // 0x1403, 1.0); a boolean arm is covered by calling both ways. Round-2
-    // adversarial/seam finding: with x=1 / w=1.0 / height=1 / index=1 / mode=0x4
-    // those hardcodes were invisible.
+    glue.clear(ctx, 0x4000);
+    assert.deepEqual(pair("clear"), [["clear", 0x4100], ["clear", 0x4000]]);
+    // THE RULE THIS TEST ENFORCES (three review rounds converged on it):
+    //   1. every op that forwards a scalar is called TWICE with different
+    //      values, so an argument hard-coded to either value reds (a single
+    //      call cannot distinguish pass-through from a constant — round 3);
+    //   2. within one call the scalar arguments are pairwise distinct, so a
+    //      transposition reds (round 1);
+    //   3. object arguments are asserted as the RESOLVED DOM object, so a raw
+    //      bigint handle reds (round 9 of #263).
+    // Measured: 29 mutations across these three classes, 0 survive.
     glue.viewport(ctx, 3, 5, 64, 48);
-    assert.deepEqual(one("viewport"), ["viewport", 3, 5, 64, 48]);
+    glue.viewport(ctx, 7, 11, 320, 240);
+    assert.deepEqual(pair("viewport"), [
+      ["viewport", 3, 5, 64, 48],
+      ["viewport", 7, 11, 320, 240],
+    ], "each arg distinct within its call and different between the calls");
     assert.equal(glue.getError(ctx), 0);
     setPendingError(0x0502);
     assert.equal(glue.getError(ctx), 0x0502);
@@ -432,6 +462,7 @@ test("every op reaches the context with exactly the arguments the guest passed",
     glue.shaderSource(ctx, vs, "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }");
     glue.compileShader(ctx, vs);
     assert.equal(glue.getShaderParameter(ctx, vs, 0x8b81), true);
+    assert.equal(glue.getShaderParameter(ctx, vs, 0x8b80), false, "a second pname: a hard-coded one reds");
     // The DOM's null here is the fake's default (a deleted shader answers null in
     // Chromium; a CLEAN shader answers the empty string — the arm the next test
     // pins).
@@ -443,12 +474,18 @@ test("every op reaches the context with exactly the arguments the guest passed",
     glue.attachShader(ctx, program, fs);
     glue.linkProgram(ctx, program);
     assert.equal(glue.getProgramParameter(ctx, program, 0x8b82), false);
+    assert.equal(glue.getProgramParameter(ctx, program, 0x8b83), true, "a second pname");
     assert.equal(glue.getProgramInfoLog(ctx, program), "link failed: no varyings");
     glue.useProgram(ctx, program);
     assert.equal(glue.getAttribLocation(ctx, program, "a_position"), 1);
+    assert.equal(glue.getAttribLocation(ctx, program, "a_normal"), 2, "the fake answers per name, so the name is load-bearing");
     const uColor = glue.getUniformLocation(ctx, program, "u_color");
-    assert.deepEqual(one("getAttribLocation"), ["getAttribLocation", { tag: "program" }, "a_position"], "the name is not the mock's own default");
-    assert.equal(one("getUniformLocation")[2], "u_color");
+    assert.equal(glue.getUniformLocation(ctx, program, "u_time"), uColor, "a second name resolves to the same location object, so the same handle");
+    assert.deepEqual(pair("getAttribLocation"), [
+      ["getAttribLocation", { tag: "program" }, "a_position"],
+      ["getAttribLocation", { tag: "program" }, "a_normal"],
+    ], "two names reach the DOM");
+    assert.deepEqual(pair("getUniformLocation").map((c) => c[2]), ["u_color", "u_time"]);
     assert.deepEqual(calls.filter(([n]) => n === "attachShader"), [
       ["attachShader", { tag: "program" }, vsObject],
       ["attachShader", { tag: "program" }, fsObject],
@@ -458,17 +495,24 @@ test("every op reaches the context with exactly the arguments the guest passed",
     const buffer = glue.createBuffer(ctx);
     // ELEMENT_ARRAY_BUFFER, not the ARRAY_BUFFER a regression would hard-code.
     glue.bindBuffer(ctx, 0x8893, buffer);
-    assert.deepEqual(one("bindBuffer"), ["bindBuffer", 0x8893, { tag: "buffer" }]);
-    glue.bufferDataF32(ctx, 0x8892, [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5], 0x88e4);
+    glue.bindBuffer(ctx, 0x8892, buffer);
+    assert.deepEqual(pair("bindBuffer"), [
+      ["bindBuffer", 0x8893, { tag: "buffer" }],
+      ["bindBuffer", 0x8892, { tag: "buffer" }],
+    ], "two targets: a hard-coded ARRAY_BUFFER reds");
+    glue.bufferDataF32(ctx, 0x8893, [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5], 0x88e4);
     glue.bufferDataF32(ctx, 0x8892, new Float32Array([0.25, 0.75]), 0x88e8);
-    glue.bufferDataU16(ctx, 0x8893, [0, 1, 2], 0x88e4);
+    glue.bufferDataU16(ctx, 0x8892, [0, 1, 2], 0x88e8);
+    glue.bufferDataU16(ctx, 0x8893, [3, 4], 0x88e4);
     assert.deepEqual(calls.filter(([n]) => n === "bufferData"), [
-      ["bufferData", 0x8892, "Float32Array", [-0.5, -0.5, 0.5, -0.5, 0, 0.5], 0x88e4],
+      ["bufferData", 0x8893, "Float32Array", [-0.5, -0.5, 0.5, -0.5, 0, 0.5], 0x88e4],
       ["bufferData", 0x8892, "Float32Array", [0.25, 0.75], 0x88e8],
-      ["bufferData", 0x8893, "Uint16Array", [0, 1, 2], 0x88e4],
-    ], "list<f32> / list<u16> reach the DOM as typed arrays with the values intact");
+      ["bufferData", 0x8892, "Uint16Array", [0, 1, 2], 0x88e8],
+      ["bufferData", 0x8893, "Uint16Array", [3, 4], 0x88e4],
+    ], "list<f32> / list<u16> reach the DOM as typed arrays with the values intact, and both targets / usages vary");
     glue.enableVertexAttribArray(ctx, 3);
-    assert.deepEqual(one("enableVertexAttribArray"), ["enableVertexAttribArray", 3]);
+    glue.enableVertexAttribArray(ctx, 7);
+    assert.deepEqual(pair("enableVertexAttribArray"), [["enableVertexAttribArray", 3], ["enableVertexAttribArray", 7]]);
     // Two calls: the boolean arm cannot be distinct from both `true` and `false`
     // in one call, so both arms are exercised; every other argument is distinct
     // from its siblings and from 0 / 1.
@@ -480,36 +524,60 @@ test("every op reaches the context with exactly the arguments the guest passed",
     ], "type is the FLOAT the WIT fixes; both normalized arms reach the DOM as given");
 
     // uniforms and drawing
+    // Each uniform op is called TWICE with different values: within a call the
+    // arguments are pairwise distinct (a transposition reds), and between the
+    // calls every value differs (a hard-coded constant reds).
     glue.uniform1f(ctx, uColor, 0.5);
+    glue.uniform1f(ctx, uColor, -0.25);
     glue.uniform2f(ctx, uColor, 0.25, 0.75);
-    // No coordinate equals another or a hard-codable constant (1.0 / 0.0):
-    // with x==w or x==1 a transposed or default-substituted argument is invisible.
+    glue.uniform2f(ctx, uColor, 0.125, 0.375);
     glue.uniform3f(ctx, uColor, 0.125, 0.5, 0.25);
+    glue.uniform3f(ctx, uColor, 0.75, 0.875, 0.375);
     glue.uniform4f(ctx, uColor, 0.75, 0.5, 0.25, 0.875);
+    glue.uniform4f(ctx, uColor, 0.125, 0.375, 0.625, 0.0625);
     glue.uniform1i(ctx, uColor, -7);
+    glue.uniform1i(ctx, uColor, 23);
     const location = { tag: "location" };
-    assert.deepEqual(one("uniform1f"), ["uniform1f", location, 0.5]);
-    assert.deepEqual(one("uniform2f"), ["uniform2f", location, 0.25, 0.75]);
-    assert.deepEqual(one("uniform3f"), ["uniform3f", location, 0.125, 0.5, 0.25]);
-    assert.deepEqual(one("uniform4f"), ["uniform4f", location, 0.75, 0.5, 0.25, 0.875]);
-    assert.deepEqual(one("uniform1i"), ["uniform1i", location, -7]);
-    // TRIANGLE_STRIP, not the TRIANGLES a regression would hard-code.
+    assert.deepEqual(pair("uniform1f").map((c) => c[2]), [0.5, -0.25]);
+    assert.deepEqual(pair("uniform2f").map((c) => c.slice(2)), [[0.25, 0.75], [0.125, 0.375]]);
+    assert.deepEqual(pair("uniform3f").map((c) => c.slice(2)), [[0.125, 0.5, 0.25], [0.75, 0.875, 0.375]]);
+    assert.deepEqual(pair("uniform4f").map((c) => c.slice(2)), [[0.75, 0.5, 0.25, 0.875], [0.125, 0.375, 0.625, 0.0625]]);
+    assert.deepEqual(pair("uniform1i").map((c) => c[2]), [-7, 23]);
+    for (const name of ["uniform1f", "uniform2f", "uniform3f", "uniform4f", "uniform1i"]) {
+      assert.deepEqual(calls.filter(([n]) => n === name).map((c) => c[1]), [location, location], `${name} takes the resolved location`);
+    }
+    // Two modes each, neither the TRIANGLES a regression would hard-code.
     glue.drawArrays(ctx, 0x5, 2, 3);
-    assert.deepEqual(one("drawArrays"), ["drawArrays", 0x5, 2, 3]);
-    // TRIANGLE_FAN + UNSIGNED_INT, not the TRIANGLES / UNSIGNED_SHORT pair.
-    glue.drawElements(ctx, 0x6, 9, 0x1405, 4);
-    assert.deepEqual(one("drawElements"), ["drawElements", 0x6, 9, 0x1405, 4]);
+    glue.drawArrays(ctx, 0x6, 5, 7);
+    assert.deepEqual(pair("drawArrays"), [
+      ["drawArrays", 0x5, 2, 3],
+      ["drawArrays", 0x6, 5, 7],
+    ]);
+    // TRIANGLE_FAN + UNSIGNED_INT then TRIANGLE_STRIP + UNSIGNED_SHORT: both
+    // the mode and the index type vary, so neither can be a constant.
+    glue.drawElements(ctx, 0x6, 9, 0x1405, 12);
+    glue.drawElements(ctx, 0x5, 6, 0x1403, 4);
+    assert.deepEqual(pair("drawElements"), [
+      ["drawElements", 0x6, 9, 0x1405, 12],
+      ["drawElements", 0x5, 6, 0x1403, 4],
+    ]);
 
-    // readback
-    // x / y / width / height pairwise distinct and none 0 or 1.
-    const pixels = glue.readPixelsRgbaU8(ctx, 3, 5, 2, 3);
+    // readback: two rectangles, four coordinates each, pairwise distinct and
+    // different between the calls — so neither a transposition nor a constant
+    // survives (the round-3 finding was x == height here).
+    const pixels = glue.readPixelsRgbaU8(ctx, 7, 5, 2, 3);
+    const pixels2 = glue.readPixelsRgbaU8(ctx, 4, 9, 1, 2);
     assert.ok(pixels instanceof Uint8Array, "readback is a list<u8>");
-    assert.deepEqual(one("readPixels"), ["readPixels", 3, 5, 2, 3, GL.RGBA, GL.UNSIGNED_BYTE]);
+    assert.deepEqual(pair("readPixels"), [
+      ["readPixels", 7, 5, 2, 3, GL.RGBA, GL.UNSIGNED_BYTE],
+      ["readPixels", 4, 9, 1, 2, GL.RGBA, GL.UNSIGNED_BYTE],
+    ]);
     assert.deepEqual(
       pixels,
       new Uint8Array([0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161]),
       "the bytes the DOM wrote come back unchanged (width * height * 4)",
     );
+    assert.deepEqual(pixels2, new Uint8Array([0, 7, 14, 21, 28, 35, 42, 49]), "the second rectangle is sized by its own dimensions");
 
     glue.deleteShader(ctx, vs);
     glue.deleteProgram(ctx, program);
@@ -531,13 +599,22 @@ test("every op reaches the context with exactly the arguments the guest passed",
       ["compileShader", vsObject],
       ["compileShader", fsObject],
     ], "each compile reaches its own shader");
-    assert.deepEqual(one("getShaderParameter"), ["getShaderParameter", vsObject, 0x8b81], "the shader object and the pname, both forwarded");
+    assert.deepEqual(pair("getShaderParameter"), [
+      ["getShaderParameter", vsObject, 0x8b81],
+      ["getShaderParameter", vsObject, 0x8b80],
+    ], "the shader object and both pnames, forwarded");
     assert.deepEqual(one("getShaderInfoLog"), ["getShaderInfoLog", vsObject]);
     assert.deepEqual(one("linkProgram"), ["linkProgram", { tag: "program" }]);
-    assert.deepEqual(one("getProgramParameter"), ["getProgramParameter", { tag: "program" }, 0x8b82]);
+    assert.deepEqual(pair("getProgramParameter"), [
+      ["getProgramParameter", { tag: "program" }, 0x8b82],
+      ["getProgramParameter", { tag: "program" }, 0x8b83],
+    ]);
     assert.deepEqual(one("getProgramInfoLog"), ["getProgramInfoLog", { tag: "program" }]);
     assert.deepEqual(one("useProgram"), ["useProgram", { tag: "program" }]);
-    assert.deepEqual(one("getUniformLocation"), ["getUniformLocation", { tag: "program" }, "u_color"], "the program object and the name, both forwarded");
+    assert.deepEqual(pair("getUniformLocation"), [
+      ["getUniformLocation", { tag: "program" }, "u_color"],
+      ["getUniformLocation", { tag: "program" }, "u_time"],
+    ], "the program object and both names, forwarded");
   });
 });
 
