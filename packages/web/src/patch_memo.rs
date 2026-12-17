@@ -41,8 +41,8 @@
 //! it: the old slot is vacated and the old parent's cache is not told. The
 //! memo's `note_append` / `note_insert` / `note_child_inserted_before` record
 //! the child as if it were new, so after a move the OLD parent's per-flush
-//! lookups (and, for a same-parent move, the length) can be one off until the
-//! next `begin_flush`. The patch walk never moves: it only appends/inserts
+//! lookups — its cached length included, on a cross-parent move as much as a
+//! same-parent one — can be one off until the next `begin_flush`. The patch walk never moves: it only appends/inserts
 //! freshly created nodes. Moves reach the memo through the public
 //! `WitPlatform::append_child` / `insert_before` and the event-handler
 //! `append_child`, so a read through the memoized `DomOps::first_child`
@@ -576,6 +576,13 @@ mod tests {
         assert_eq!(dom.item_calls, 3);
         assert!(dom.remove_child(&mut memo, 1, 11));
         assert_eq!(dom.child_count(&mut memo, 1), 2);
+        // The slot BEFORE the removed one must not move: a shift that starts
+        // one slot early leaves 11 here while the DOM has 10 (round-2 review).
+        assert_eq!(
+            dom.child_at(&mut memo, 1, 0),
+            Some(10),
+            "index 0 is untouched by removing index 1"
+        );
         assert_eq!(
             dom.child_at(&mut memo, 1, 1),
             Some(12),
@@ -586,7 +593,7 @@ mod tests {
             None,
             "the old last index is past the end"
         );
-        assert_eq!(dom.item_calls, 3, "all three answers came from the memo");
+        assert_eq!(dom.item_calls, 3, "all four answers came from the memo");
     }
 
     /// A handle the memo has never placed (the slot was not warmed, or the
