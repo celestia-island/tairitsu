@@ -402,11 +402,13 @@ test("every op reaches the context with exactly the arguments the guest passed",
     const ctx = glue.getContext(canvas, 1);
     const one = (name: string) => {
       const hits = calls.filter(([n]) => n === name);
-      // The message interpolates only the COUNT, never the rows: a raw-handle
-      // regression puts a bigint in `hits`, and JSON.stringify would throw
-      // before this assertion could report the mismatch (round-9 mutation seat).
-      // A plain string, not a function — Node's assert.equal does not invoke a
-      // function message, it prints its source (round-4 mutation seat).
+      // MUT:webgl-assertion-message — the message interpolates only the COUNT,
+      // never the rows: a raw-handle regression puts a bigint in `hits`, and
+      // JSON.stringify would throw before this assertion could report the
+      // mismatch (round-9 mutation seat: comparing the raw handle reds here).
+      // It is a plain string, not a function — Node's assert.equal does not
+      // invoke a function message, it prints its source (round-4 seat: a forced
+      // double call reds with "must be forwarded exactly once; got 2").
       assert.equal(hits.length, 1, `${name} must be forwarded exactly once; got ${hits.length}`);
       return hits[0];
     };
@@ -432,7 +434,8 @@ test("every op reaches the context with exactly the arguments the guest passed",
     glue.clear(ctx, 0x4000 | 0x100);
     glue.clear(ctx, 0x4000);
     assert.deepEqual(pair("clear"), [["clear", 0x4100], ["clear", 0x4000]]);
-    // THE RULE THIS TEST ENFORCES (three review rounds converged on it):
+    // MUT:webgl-forwarding-every-argument — THE RULE THIS TEST ENFORCES (three
+    // review rounds converged on it):
     //   1. every op that forwards a scalar is called with two different values
     //      somewhere in the SUITE (here for all but `get-context`, whose kind 1 /
     //      kind 0 pair lives in the door test), so an argument hard-coded to
@@ -442,7 +445,8 @@ test("every op reaches the context with exactly the arguments the guest passed",
     //      transposition reds (round 1);
     //   3. object arguments are asserted as the RESOLVED DOM object, so a raw
     //      bigint handle reds (round 9 of #263).
-    // Measured: 29 mutations across these three classes, 0 survive.
+    // Measured twice, independently: 49 mutations across these three classes
+    // (adversarial seat) and 65 more (mutation seat) — 0 survive.
     glue.viewport(ctx, 3, 5, 64, 48);
     glue.viewport(ctx, 7, 11, 320, 240);
     assert.deepEqual(pair("viewport"), [
@@ -528,9 +532,10 @@ test("every op reaches the context with exactly the arguments the guest passed",
     ], "type is the FLOAT the WIT fixes; both normalized arms reach the DOM as given");
 
     // uniforms and drawing
-    // Each uniform op is called TWICE with different values: within a call the
-    // arguments are pairwise distinct (a transposition reds), and between the
-    // calls every value differs (a hard-coded constant reds).
+    // MUT:webgl-forwarding-every-argument — each uniform op is called TWICE with
+    // different values: within a call the arguments are pairwise distinct (a
+    // transposition reds), and between the calls every value differs (a
+    // hard-coded constant reds).
     glue.uniform1f(ctx, uColor, 0.5);
     glue.uniform1f(ctx, uColor, -0.25);
     glue.uniform2f(ctx, uColor, 0.25, 0.75);
