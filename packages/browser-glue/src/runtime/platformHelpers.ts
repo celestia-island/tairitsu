@@ -391,7 +391,8 @@ export const platformHelpers_exports = {
             })
             .catch((error) => reject(rejectionText(error)));
         }
-      })      .catch((error) => {
+      })
+      .catch((error) => {
         if (
           globalThis.__wasmExports &&
           globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]
