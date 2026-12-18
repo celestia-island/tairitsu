@@ -196,6 +196,48 @@ function fakeWebGLCanvas(opts: FakeOptions = {}) {
       calls.push(["readPixels", x, y, w, h, format, type]);
       for (let i = 0; i < w * h * 4; i += 1) pixels[i] = (i * 7) & 0xff;
     },
+    // -- WebGL 2: the same record shape, fresh mints for the factories.
+    activeTexture: record("activeTexture"),
+    createTexture() {
+      calls.push(["createTexture"]);
+      return opts.nullMint ? null : { tag: "texture" };
+    },
+    bindTexture: record("bindTexture"),
+    texParameteri: record("texParameteri"),
+    texImage2D(...a: unknown[]) { calls.push(["texImage2D", ...a]); },
+    generateMipmap: record("generateMipmap"),
+    deleteTexture: record("deleteTexture"),
+    createVertexArray() {
+      calls.push(["createVertexArray"]);
+      return opts.nullMint ? null : { tag: "vao" };
+    },
+    bindVertexArray: record("bindVertexArray"),
+    deleteVertexArray: record("deleteVertexArray"),
+    deleteBuffer: record("deleteBuffer"),
+    uniformMatrix4fv(...a: unknown[]) { calls.push(["uniformMatrix4fv", a[0], a[1], Array.from(a[2] as ArrayLike<number>)]); },
+    uniformMatrix3fv(...a: unknown[]) { calls.push(["uniformMatrix3fv", a[0], a[1], Array.from(a[2] as ArrayLike<number>)]); },
+    uniform2i: record("uniform2i"),
+    uniform3i: record("uniform3i"),
+    enable: record("enable"),
+    disable: record("disable"),
+    depthFunc: record("depthFunc"),
+    cullFace: record("cullFace"),
+    blendFunc: record("blendFunc"),
+    clearDepth: record("clearDepth"),
+    createFramebuffer() {
+      calls.push(["createFramebuffer"]);
+      return opts.nullMint ? null : { tag: "fbo" };
+    },
+    bindFramebuffer: record("bindFramebuffer"),
+    framebufferTexture2D: record("framebufferTexture2D"),
+    checkFramebufferStatus(...a: unknown[]) { calls.push(["checkFramebufferStatus", ...a]); return 0x8cd5; },
+    deleteFramebuffer: record("deleteFramebuffer"),
+    drawElementsInstanced: record("drawElementsInstanced"),
+    drawArraysInstanced: record("drawArraysInstanced"),
+    getParameter(...a: unknown[]) {
+      calls.push(["getParameter", ...a]);
+      return a[0] === 0x0d33 ? 16384 : a[0] === 0x8dfb ? 1024 : [0, 0, 64, 64];
+    },
   };
   const setPendingError = (code: number) => {
     pendingError = code;
@@ -229,7 +271,7 @@ function withInstance(run: () => void) {
 // ---------------------------------------------------------------------------
 test("webgl: the adapter covers the whole WIT interface, with the WIT's arity", () => {
   const declared = declaredFunctions();
-  assert.equal(declared.length, 35, "the interface declares 35 ops; got " + declared.length);
+  assert.equal(declared.length, 66, "the interface declares 66 ops (35 WebGL 1 + 31 WebGL 2); got " + declared.length);
   const exported = exportsOf() as Record<string, unknown>;
   const wired = Object.keys(exported).sort();
   assert.deepEqual(wired, declared.map(([n]) => camel(n)).sort(), "declared and exported op sets differ");
@@ -420,6 +462,12 @@ test("a null mint (the DOM refusing to create) answers WEBGL_NO_OBJECT, which th
     assert.equal(glue.createShader(ctx, 0x8b31), WEBGL_NO_OBJECT);
     assert.equal(glue.createProgram(ctx), WEBGL_NO_OBJECT, "create-program answers the same none");
     assert.equal(glue.createBuffer(ctx), WEBGL_NO_OBJECT, "create-buffer answers the same none");
+    // MUT:webgl2-factory-bypasses-mint — the WebGL 2 factories go through the same `mint()`: a null texture,
+    // vertex array or framebuffer is the same loud none, never a stored null
+    // (the adversarial seat found the first cut bypassing it).
+    assert.equal(glue.createTexture(ctx), WEBGL_NO_OBJECT, "create-texture answers the same none");
+    assert.equal(glue.createVertexArray(ctx), WEBGL_NO_OBJECT, "create-vertex-array answers the same none");
+    assert.equal(glue.createFramebuffer(ctx), WEBGL_NO_OBJECT, "create-framebuffer answers the same none");
     assert.equal(WEBGL_NO_OBJECT, 0n);
     assert.throws(() => glue.compileShader(ctx, WEBGL_NO_OBJECT), /wrong segment/, "the none must be loud at its next use");
   });
@@ -676,6 +724,158 @@ test("every op reaches the context with exactly the arguments the guest passed",
       ["getUniformLocation", { tag: "program" }, "u_color"],
       ["getUniformLocation", { tag: "program" }, "u_time"],
     ], "the program object and both names, forwarded");
+
+    // -- WebGL 2: the same rule, every op. Two calls with distinct scalars
+    // MUT:webgl2-forwarding-every-argument — (a constant reds), pairwise distinct within a call (a transposition reds),
+    // object arguments as the RESOLVED DOM object (a raw handle reds).
+    const tex = glue.createTexture(ctx);
+    const tex2 = glue.createTexture(ctx);
+    assert.notEqual(tex, tex2, "two createTexture calls mint two handles");
+    const texObject = { tag: "texture" };
+    glue.activeTexture(ctx, 0x84c2);
+    glue.activeTexture(ctx, 0x84c3);
+    assert.deepEqual(pair("activeTexture"), [["activeTexture", 0x84c2], ["activeTexture", 0x84c3]]);
+    glue.bindTexture(ctx, 0x0de1, tex);
+    glue.bindTexture(ctx, 0x0de0, tex2);
+    glue.bindTexture(ctx, 0x0de1, 0n);
+    assert.deepEqual(calls.filter(([n]) => n === "bindTexture"), [["bindTexture", 0x0de1, texObject], ["bindTexture", 0x0de0, texObject], ["bindTexture", 0x0de1, null]], "a texture of 0 unbinds");
+    glue.texParameterI(ctx, 0x0de1, 0x2801, 0x2601);
+    glue.texParameterI(ctx, 0x0de0, 0x2800, 0x2600);
+    assert.deepEqual(pair("texParameteri"), [["texParameteri", 0x0de1, 0x2801, 0x2601], ["texParameteri", 0x0de0, 0x2800, 0x2600]]);
+    // An empty `pixels` is an allocate-without-copy (null to the DOM); a
+    // non-empty one arrives as a Uint8Array of the same bytes.
+    glue.texImage2D(ctx, 0x0de1, 0, 0x8058, 16, 8, 0, 0x1908, 0x1401, []);
+    glue.texImage2D(ctx, 0x0de1, 1, 0x8058, 4, 2, 0, 0x1908, 0x1401, [1, 2, 3, 4]);
+    const texCalls = pair("texImage2D");
+    assert.deepEqual(texCalls[0], ["texImage2D", 0x0de1, 0, 0x8058, 16, 8, 0, 0x1908, 0x1401, null], "empty pixels = null");
+    assert.equal(texCalls[1][9].constructor.name, "Uint8Array");
+    assert.deepEqual(Array.from(texCalls[1][9] as ArrayLike<number>), [1, 2, 3, 4]);
+    glue.generateMipmap(ctx, 0x0de1);
+    assert.deepEqual(one("generateMipmap"), ["generateMipmap", 0x0de1]);
+    glue.deleteTexture(ctx, tex);
+    assert.deepEqual(one("deleteTexture"), ["deleteTexture", texObject]);
+
+    const vao = glue.createVertexArray(ctx);
+    glue.bindVertexArray(ctx, vao);
+    glue.bindVertexArray(ctx, 0n);
+    assert.deepEqual(pair("bindVertexArray"), [["bindVertexArray", { tag: "vao" }], ["bindVertexArray", null]], "a zero handle unbinds");
+    glue.deleteVertexArray(ctx, vao);
+    assert.deepEqual(one("deleteVertexArray"), ["deleteVertexArray", { tag: "vao" }]);
+
+    const buf = glue.createBuffer(ctx);
+    const bufObject = { tag: "buffer" };
+    glue.bindBuffer(ctx, 0x8892, 0n);
+    assert.deepEqual(calls.filter(([n]) => n === "bindBuffer").at(-1), ["bindBuffer", 0x8892, null], "a buffer of 0 unbinds");
+    // bufferData is shared with the WebGL 1 ops above, so take the LAST calls.
+    const bufferCallsBefore = calls.filter(([n]) => n === "bufferData").length;
+    glue.bufferDataU8(ctx, 0x8892, [5, 6, 7], 0x88e4);
+    glue.bufferDataU8(ctx, 0x8893, [8, 9], 0x88e5);
+    glue.bufferDataU32(ctx, 0x8894, [4000000000, 7], 0x88e4);
+    assert.deepEqual(calls.filter(([n]) => n === "bufferData").slice(bufferCallsBefore), [
+      ["bufferData", 0x8892, "Uint8Array", [5, 6, 7], 0x88e4],
+      ["bufferData", 0x8893, "Uint8Array", [8, 9], 0x88e5],
+      ["bufferData", 0x8894, "Uint32Array", [4000000000, 7], 0x88e4],
+    ], "u8 and u32 keep their width and their bytes");
+    glue.deleteBuffer(ctx, buf);
+    assert.deepEqual(one("deleteBuffer"), ["deleteBuffer", bufObject]);
+
+    // A REAL location handle (the table mints it), not a plain object: the
+    // segment lookup is a bigint shift and a plain object is a TypeError.
+    const loc = glue.getUniformLocation(ctx, program, "u_mvp");
+    const locObject = { tag: "location" };
+    glue.uniformMatrix4fv(ctx, loc, false, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    glue.uniformMatrix4fv(ctx, loc, true, [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    const m4 = pair("uniformMatrix4fv");
+    assert.deepEqual(m4[0], ["uniformMatrix4fv", locObject, false, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]], "column-major, 16 floats, transpose forwarded");
+    assert.equal(m4[1][2], true, "the transpose flag is forwarded, not fixed");
+    glue.uniformMatrix3fv(ctx, loc, false, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(one("uniformMatrix3fv"), ["uniformMatrix3fv", locObject, false, [1, 2, 3, 4, 5, 6, 7, 8, 9]]);
+    glue.uniform2i(ctx, loc, 3, 5);
+    glue.uniform2i(ctx, loc, 7, 11);
+    assert.deepEqual(pair("uniform2i"), [["uniform2i", locObject, 3, 5], ["uniform2i", locObject, 7, 11]]);
+    glue.uniform3i(ctx, loc, 2, 4, 6);
+    assert.deepEqual(one("uniform3i"), ["uniform3i", locObject, 2, 4, 6]);
+
+    glue.enable(ctx, 0x0b71);
+    glue.disable(ctx, 0x0b71);
+    assert.deepEqual(one("enable"), ["enable", 0x0b71]);
+    assert.deepEqual(one("disable"), ["disable", 0x0b71]);
+    glue.depthFunc(ctx, 0x0203);
+    glue.depthFunc(ctx, 0x0201);
+    assert.deepEqual(pair("depthFunc"), [["depthFunc", 0x0203], ["depthFunc", 0x0201]]);
+    glue.cullFace(ctx, 0x0404);
+    glue.cullFace(ctx, 0x0405);
+    assert.deepEqual(pair("cullFace"), [["cullFace", 0x0404], ["cullFace", 0x0405]]);
+    glue.blendFunc(ctx, 0x0302, 0x0303);
+    glue.blendFunc(ctx, 0x0300, 0x0301);
+    assert.deepEqual(pair("blendFunc"), [["blendFunc", 0x0302, 0x0303], ["blendFunc", 0x0300, 0x0301]]);
+    glue.clearDepth(ctx, 0.25);
+    glue.clearDepth(ctx, 0.75);
+    assert.deepEqual(pair("clearDepth"), [["clearDepth", 0.25], ["clearDepth", 0.75]], "the depth stays a fraction");
+
+    const fbo = glue.createFramebuffer(ctx);
+    const fboObject = { tag: "fbo" };
+    glue.bindFramebuffer(ctx, 0x8d40, fbo);
+    glue.bindFramebuffer(ctx, 0x8d40, 0n);
+    assert.deepEqual(pair("bindFramebuffer"), [["bindFramebuffer", 0x8d40, fboObject], ["bindFramebuffer", 0x8d40, null]], "a zero handle binds the canvas");
+    glue.framebufferTexture2D(ctx, 0x8d40, 0x8ce0, 0x0de1, tex2, 0);
+    glue.framebufferTexture2D(ctx, 0x8d40, 0x8ce1, 0x0de0, tex, 1);
+    glue.framebufferTexture2D(ctx, 0x8d40, 0x8ce0, 0x0de1, 0n, 0);
+    assert.deepEqual(calls.filter(([n]) => n === "framebufferTexture2D").at(-1), ["framebufferTexture2D", 0x8d40, 0x8ce0, 0x0de1, null, 0], "a texture of 0 detaches");
+    assert.deepEqual(calls.filter(([n]) => n === "framebufferTexture2D").slice(0, 2), [
+      ["framebufferTexture2D", 0x8d40, 0x8ce0, 0x0de1, texObject, 0],
+      ["framebufferTexture2D", 0x8d40, 0x8ce1, 0x0de0, texObject, 1],
+    ]);
+    assert.equal(glue.checkFramebufferStatus(ctx, 0x8d40), 0x8cd5, "the status crosses as the DOM's number");
+    glue.deleteFramebuffer(ctx, fbo);
+    assert.deepEqual(one("deleteFramebuffer"), ["deleteFramebuffer", fboObject]);
+
+    glue.drawElementsInstanced(ctx, 0x0004, 6, 0x1403, 4, 3);
+    glue.drawElementsInstanced(ctx, 0x0005, 9, 0x1405, 8, 5);
+    assert.deepEqual(pair("drawElementsInstanced"), [
+      ["drawElementsInstanced", 0x0004, 6, 0x1403, 4, 3],
+      ["drawElementsInstanced", 0x0005, 9, 0x1405, 8, 5],
+    ]);
+    glue.drawArraysInstanced(ctx, 0x0004, 2, 6, 3);
+    glue.drawArraysInstanced(ctx, 0x0005, 3, 9, 5);
+    assert.deepEqual(pair("drawArraysInstanced"), [
+      ["drawArraysInstanced", 0x0004, 2, 6, 3],
+      ["drawArraysInstanced", 0x0005, 3, 9, 5],
+    ]);
+
+    // MUT:webgl2-second-calls — the ops above that were called once get a second call with a
+    // different scalar, so an argument hard-coded to the first value reds.
+    glue.generateMipmap(ctx, 0x0de0);
+    assert.deepEqual(pair("generateMipmap"), [["generateMipmap", 0x0de1], ["generateMipmap", 0x0de0]]);
+    glue.deleteTexture(ctx, tex2);
+    assert.equal(calls.filter(([n]) => n === "deleteTexture").length, 2, "deleteTexture twice");
+    const vao2 = glue.createVertexArray(ctx);
+    assert.notEqual(vao, vao2, "two vertex arrays are two handles");
+    glue.deleteVertexArray(ctx, vao2);
+    assert.equal(calls.filter(([n]) => n === "deleteVertexArray").length, 2, "deleteVertexArray twice");
+    glue.bufferDataU32(ctx, 0x8893, [9, 8], 0x88e5);
+    assert.deepEqual(calls.filter(([n]) => n === "bufferData").at(-1), ["bufferData", 0x8893, "Uint32Array", [9, 8], 0x88e5]);
+    const buf2 = glue.createBuffer(ctx);
+    glue.deleteBuffer(ctx, buf2);
+    assert.equal(calls.filter(([n]) => n === "deleteBuffer").length, 2, "deleteBuffer twice");
+    glue.uniformMatrix3fv(ctx, loc, true, [9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    assert.deepEqual(calls.filter(([n]) => n === "uniformMatrix3fv").at(-1), ["uniformMatrix3fv", locObject, true, [9, 8, 7, 6, 5, 4, 3, 2, 1]]);
+    glue.uniform3i(ctx, loc, 9, 7, 5);
+    assert.deepEqual(pair("uniform3i"), [["uniform3i", locObject, 2, 4, 6], ["uniform3i", locObject, 9, 7, 5]]);
+    glue.enable(ctx, 0x0b44);
+    glue.disable(ctx, 0x0b44);
+    assert.deepEqual(pair("enable"), [["enable", 0x0b71], ["enable", 0x0b44]]);
+    assert.deepEqual(pair("disable"), [["disable", 0x0b71], ["disable", 0x0b44]]);
+    assert.equal(glue.checkFramebufferStatus(ctx, 0x8ca8), 0x8cd5, "the READ target answers the same");
+    assert.deepEqual(pair("checkFramebufferStatus"), [["checkFramebufferStatus", 0x8d40], ["checkFramebufferStatus", 0x8ca8]]);
+    const fbo2 = glue.createFramebuffer(ctx);
+    glue.deleteFramebuffer(ctx, fbo2);
+    assert.equal(calls.filter(([n]) => n === "deleteFramebuffer").length, 2, "deleteFramebuffer twice");
+
+    // get-parameter: a number crosses, an array (VIEWPORT's shape) is none.
+    assert.equal(glue.getParameter(ctx, 0x0d33), 16384);
+    assert.equal(glue.getParameter(ctx, 0x8dfb), 1024, "a second limit, so a constant reds");
+    assert.equal(glue.getParameter(ctx, 0x0ba2), undefined, "a non-number answer is none");
   });
 });
 
@@ -822,4 +1022,71 @@ test("dispose empties the webgl table and a disposed instance's numbers stop res
   assert.equal(instance.tables.webglObjectHandles.size, 0);
   // After dispose the accessors answer a fresh instance whose table is empty.
   assert.throws(() => glue.clear(ctx as bigint, 1), /not found/);
+});
+
+
+// MUT:webgl2-guard-table — the generation guard, driven over EVERY WebGL 2 op. 26 of the 31 methods exist
+// on a WebGL 1 context too, so the DOM would run them with WebGL 1 semantics and
+// answer a GL error nobody reads; the host checks the generation and throws,
+// naming the op. The adversarial seat measured the first cut of this test sampling
+// five ops and found the other 26 could drop the guard and stay green, so this
+// table is the whole interface, and the count is pinned.
+test("every WebGL 2 op refuses a webgl (1) context, naming the op and the way out", () => {
+  withInstance(() => {
+    const glue = exportsOf();
+    const { element, calls } = fakeWebGLCanvas();
+    const canvas = globalThis.__storeElement(element);
+    const ctx = glue.getContext(canvas, 0);
+    assert.ok(ctx, "a webgl context is minted");
+    calls.length = 0;
+    // One row per WebGL 2 op, each with at least one argument so the op's own
+    // arity is exercised. The handles are plain numbers on purpose: the guard
+    // throws before any of them is looked up, so a row that resolved its
+    // handle first would be testing the lookup, not the guard.
+    const loc = 1n;
+    const tex = 2n;
+    const vao = 3n;
+    const buf = 4n;
+    const fbo = 5n;
+    const every: Array<[string, () => unknown]> = [
+      ["active-texture", () => glue.activeTexture(ctx, 0x84c2)],
+      ["create-texture", () => glue.createTexture(ctx)],
+      ["bind-texture", () => glue.bindTexture(ctx, 0x0de1, tex)],
+      ["tex-parameter-i", () => glue.texParameterI(ctx, 0x0de1, 0x2801, 0x2601)],
+      ["tex-image2-d", () => glue.texImage2D(ctx, 0x0de1, 0, 0x8058, 1, 1, 0, 0x1908, 0x1401, [])],
+      ["generate-mipmap", () => glue.generateMipmap(ctx, 0x0de1)],
+      ["delete-texture", () => glue.deleteTexture(ctx, tex)],
+      ["create-vertex-array", () => glue.createVertexArray(ctx)],
+      ["bind-vertex-array", () => glue.bindVertexArray(ctx, vao)],
+      ["delete-vertex-array", () => glue.deleteVertexArray(ctx, vao)],
+      ["buffer-data-u8", () => glue.bufferDataU8(ctx, 0x8892, [1], 0x88e4)],
+      ["buffer-data-u32", () => glue.bufferDataU32(ctx, 0x8893, [1], 0x88e4)],
+      ["delete-buffer", () => glue.deleteBuffer(ctx, buf)],
+      ["uniform-matrix-4fv", () => glue.uniformMatrix4fv(ctx, loc, false, new Array(16).fill(1))],
+      ["uniform-matrix-3fv", () => glue.uniformMatrix3fv(ctx, loc, false, new Array(9).fill(1))],
+      ["uniform-2i", () => glue.uniform2i(ctx, loc, 1, 2)],
+      ["uniform-3i", () => glue.uniform3i(ctx, loc, 1, 2, 3)],
+      ["enable", () => glue.enable(ctx, 0x0b71)],
+      ["disable", () => glue.disable(ctx, 0x0b71)],
+      ["depth-func", () => glue.depthFunc(ctx, 0x0203)],
+      ["cull-face", () => glue.cullFace(ctx, 0x0404)],
+      ["blend-func", () => glue.blendFunc(ctx, 0x0302, 0x0303)],
+      ["clear-depth", () => glue.clearDepth(ctx, 0.5)],
+      ["create-framebuffer", () => glue.createFramebuffer(ctx)],
+      ["bind-framebuffer", () => glue.bindFramebuffer(ctx, 0x8d40, fbo)],
+      ["framebuffer-texture2-d", () => glue.framebufferTexture2D(ctx, 0x8d40, 0x8ce0, 0x0de1, tex, 0)],
+      ["check-framebuffer-status", () => glue.checkFramebufferStatus(ctx, 0x8d40)],
+      ["delete-framebuffer", () => glue.deleteFramebuffer(ctx, fbo)],
+      ["draw-elements-instanced", () => glue.drawElementsInstanced(ctx, 0x0004, 3, 0x1403, 0, 1)],
+      ["draw-arrays-instanced", () => glue.drawArraysInstanced(ctx, 0x0004, 0, 3, 1)],
+      ["get-parameter", () => glue.getParameter(ctx, 0x0d33)],
+    ];
+    assert.equal(every.length, 31, "the table is the whole WebGL 2 half; grew or shrank, say so");
+    for (const [op, call] of every) {
+      assert.throws(call, new RegExp("webgl\\." + op + " needs a webgl2 context"), op + " is refused");
+    }
+    // Nothing reached the DOM: the guard is before every op. The fake records
+    // every call it receives, so a WebGL 2 op that got past the guard is a row.
+    assert.equal(calls.length, 0, "no WebGL 2 op reaches a WebGL 1 context");
+  });
 });

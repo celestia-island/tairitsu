@@ -35,10 +35,11 @@ GLUE = REPO / "packages" / "browser-glue"
 MIRROR = REPO / "packages" / "npm" / "celestia-tairitsu-web-glue"
 
 # The runtime arm's summary, pinned by its own suite; the mirror arm's summary, pinned here.
-# 31/609/329 -> 32/644/364 when the handwritten WebGL subset was wired (#263):
+# 31/609/329 -> 32/644/364 when the handwritten WebGL subset was wired (#263),
+# -> 675/395 when its WebGL 2 half joined (#268):
 # one interface, 35 ops, every one a call-through — the same delta the runtime's own
 # `test/wit-arity.test.ts` pins.
-RUNTIME_OK = re.compile(r"WIT arity OK: 32 wired interfaces, 644 declared ops \(364 compared\b")
+RUNTIME_OK = re.compile(r"WIT arity OK: 32 wired interfaces, 675 declared ops \(395 compared\b")
 MIRROR_OK = re.compile(
     r"WIT arity OK \(mirror\): 30 table interfaces, 608 declared ops "
     r"\(324 compared with the mirror tables, 284 not implemented\), "

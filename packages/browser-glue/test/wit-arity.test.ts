@@ -189,7 +189,7 @@ test("check_wit_arity.py: green on the tree as it stands, and it says what it co
   assert.match(out, /selftest ok: the WIT parameter counter still produces every captured verdict/);
   assert.match(
     out,
-    /WIT arity OK: 32 wired interfaces, 644 declared ops \(364 compared with the runtime table, 280 not implemented\), 3 arity allowances \(3\/3 in force\), 0 unparseable WIT parameter lists/,
+    /WIT arity OK: 32 wired interfaces, 675 declared ops \(395 compared with the runtime table, 280 not implemented\), 3 arity allowances \(3\/3 in force\), 0 unparseable WIT parameter lists/,
     "the summary line is the artifact a reviewer reads; got: " + out,
   );
 });
@@ -296,7 +296,7 @@ test("check_wit_arity.py: an interface dropped from the table is RED, not silent
   assert.equal(rc, 1, "dropping a wired interface must fail the gate");
   assert.match(
     out,
-    /the arity arm compared \d+ implemented ops, expected 364/,
+    /the arity arm compared \d+ implemented ops, expected 395/,
     "a smaller comparison must trip the exact pin; got: " + out,
   );
 });
@@ -418,14 +418,14 @@ test("check_wit_arity.py: the compared-op count is an EQUALITY, not a floor", ()
   const { rc, out } = runGateAgainst((root) => {
     patch(
       gateFile(root),
-      "EXPECTED_ARITY_COMPARED = 364",
-      "EXPECTED_ARITY_COMPARED = 362",
+      "EXPECTED_ARITY_COMPARED = 395",
+      "EXPECTED_ARITY_COMPARED = 393",
     );
   });
   assert.equal(rc, 1, "a wrong expected count must fail the gate");
   assert.match(
     out,
-    /the arity arm compared 364 implemented ops, expected 362/,
+    /the arity arm compared 395 implemented ops, expected 393/,
     "the pin must name both numbers; got: " + out,
   );
 });
@@ -714,17 +714,17 @@ test("check_wit_arity.py: a PLANTED source read turns --check RED", () => {
 
 test("check_wit_arity.py: --list-compared prints the pin's number, not every declared op", () => {
   // The how-to-update note pointed at --list, which prints the unimplemented ops too and
-  // therefore yields 644, not the 364 the pin holds. Following the documented instruction
+  // therefore yields 675, not the 395 the pin holds. Following the documented instruction
   // would have set the pin wrong on the first edit.
   // MUT: list-compared-documentation
   const compared = runPython([GATE, "--list-compared"], { cwd: REPO });
   assert.equal(compared.rc, 0, "got: " + compared.out);
   const count = compared.out.trim().split("\n").length;
-  assert.equal(count, 364, "--list-compared must print exactly EXPECTED_ARITY_COMPARED rows; got: " + count);
+  assert.equal(count, 395, "--list-compared must print exactly EXPECTED_ARITY_COMPARED rows; got: " + count);
   const full = runPython([GATE, "--list"], { cwd: REPO });
   assert.equal(
     full.out.trim().split("\n").length,
-    644,
+    675,
     "the full listing is the larger number; got: " + full.out.slice(0, 200),
   );
 });
@@ -737,7 +737,7 @@ test("check_wit_arity.py: a column-0 brace comment keeps the func after it in th
   const baseline = runPython([GATE, "--list"], { cwd: REPO });
   assert.equal(baseline.rc, 0, "the baseline listing must run: " + baseline.out);
   const before = baseline.out.trim().split("\n").length;
-  assert.equal(before, 644, "the baseline count is the pin; got: " + before);
+  assert.equal(before, 675, "the baseline count is the pin; got: " + before);
   const { out } = runGateAgainst((root) => {
     patch(
       witFile(root, "_handwritten.wit"),
@@ -745,7 +745,7 @@ test("check_wit_arity.py: a column-0 brace comment keeps the func after it in th
       "/*\n}\n*/\n    after-the-comment: func(a: u64, b: u64);\n    remove-event-listener: func(target: u64, listener-id: u64) -> result<_, string>;",
     );
   });
-  assert.match(out, /645 declared ops/, "the func after the comment must be counted; got: " + out);
+  assert.match(out, /676 declared ops/, "the func after the comment must be counted; got: " + out);
 });
 
 test("check_wit_arity.py: disabling the comment stripper turns --check RED via its own shapes", () => {
@@ -874,8 +874,8 @@ test("column-0 brace comment hiding an UNIMPLEMENTED op: ops gate RED and names 
   const arity = runGateAgainst(inject);
   assert.match(
     arity.out,
-    /645 declared ops/,
-    "the arity gate must still PARSE the func after the comment (644 + 1); a 644 here means " +
+    /676 declared ops/,
+    "the arity gate must still PARSE the func after the comment (675 + 1); a 675 here means " +
       "the body truncated and the op was silently dropped; got: " + arity.out,
   );
   assert.match(arity.out, /281 not implemented/, "got: " + arity.out);

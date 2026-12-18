@@ -20,7 +20,7 @@
  * wrong object.
  */
 
-import { lookupWebglContext, lookupWebglObject, storeWebglObject, WEBGL_NO_OBJECT } from "./webglShared";
+import { lookupWebglContext, lookupWebglObject, noteContextGeneration, requireWebgl2, storeWebglObject, WEBGL_NO_OBJECT } from "./webglShared";
 
 /** The DOM strings `get-context` names by number: 0 = webgl, 1 = webgl2. */
 const CONTEXT_KINDS: Readonly<Record<number, string>> = { 0: "webgl", 1: "webgl2" };
@@ -37,6 +37,24 @@ function f32Array(data: ArrayLike<number>): Float32Array {
 }
 function u16Array(data: ArrayLike<number>): Uint16Array {
   return data instanceof Uint16Array ? data : new Uint16Array(data);
+}
+
+/**
+ * The bind ops take a handle OR zero: zero is the DOM's `null`, which unbinds
+ * (a texture, a vertex array, a framebuffer, a buffer). A zero is in no
+ * handle segment, so the ordinary lookup refuses it before any table is read
+ * — this is the one place a zero is an answer and not a foreign number.
+ */
+function lookupOrUnbind(handle: bigint): unknown {
+  return handle === 0n ? null : lookupWebglObject(handle);
+}
+
+function u8Array(data: ArrayLike<number>): Uint8Array {
+  return data instanceof Uint8Array ? data : Uint8Array.from(data);
+}
+
+function u32Array(data: ArrayLike<number>): Uint32Array {
+  return data instanceof Uint32Array ? data : Uint32Array.from(data);
 }
 
 /** `option<string>` of the DOM's `string | null`: null answers undefined. */
@@ -69,6 +87,7 @@ export const webgl_exports = {
     if (typeof (element as HTMLCanvasElement).getContext !== "function") return undefined;
     const context = (element as HTMLCanvasElement).getContext(contextType);
     if (!context) return undefined;
+    noteContextGeneration(context as object, kind === 1 ? 2 : 1);
     return storeWebglObject(context);
   },
 
@@ -146,7 +165,7 @@ export const webgl_exports = {
     return mint(lookupWebglContext(self).createBuffer());
   },
   bindBuffer(self: bigint, target: number, buffer: bigint): void {
-    lookupWebglContext(self).bindBuffer(target, lookupWebglObject(buffer));
+    lookupWebglContext(self).bindBuffer(target, lookupOrUnbind(buffer));
   },
   bufferDataF32(self: bigint, target: number, data: ArrayLike<number>, usage: number): void {
     lookupWebglContext(self).bufferData(target, f32Array(data), usage);
@@ -205,5 +224,136 @@ export const webgl_exports = {
     const pixels = new Uint8Array(width * height * 4);
     lookupWebglContext(self).readPixels(x, y, width, height, RGBA, UNSIGNED_BYTE, pixels);
     return pixels;
+  },
+
+  // -- WebGL 2 ---------------------------------------------------------------
+  // Every op below goes through `requireWebgl2`, which refuses a `webgl` (1)
+  // context by name. Only five of these methods are absent on such a context
+  // (the vertex arrays and the instanced draws); the other twenty-six EXIST
+  // there and would run with WebGL 1 semantics, answering a GL error nobody
+  // reads for a WebGL 2 format. The guard, not the DOM, is what makes the
+  // guest learn at the call — and the guard test drives every one of them.
+
+  activeTexture(self: bigint, unit: number): void {
+    requireWebgl2(self, "active-texture").activeTexture(unit);
+  },
+  createTexture(self: bigint): bigint {
+    return mint(requireWebgl2(self, "create-texture").createTexture());
+  },
+  bindTexture(self: bigint, target: number, texture: bigint): void {
+    requireWebgl2(self, "bind-texture").bindTexture(target, lookupOrUnbind(texture));
+  },
+  texParameterI(self: bigint, target: number, pname: number, param: number): void {
+    requireWebgl2(self, "tex-parameter-i").texParameteri(target, pname, param);
+  },
+  /** `pixels` empty = allocate without copying (a render target's texture). */
+  texImage2D(
+    self: bigint,
+    target: number,
+    level: number,
+    internalformat: number,
+    width: number,
+    height: number,
+    border: number,
+    format: number,
+    type: number,
+    pixels: ArrayLike<number>,
+  ): void {
+    const data = pixels.length === 0 ? null : u8Array(pixels);
+    // The WIT op is `tex-image2-d`, following the generator's own convention for
+    // WebIDL names with a digit-then-letter (`copy-tex-image2-d` beside it), so
+    // jco's camelCase IS the DOM method name. The first cut named it
+    // `tex-image-2d`, jco made that `texImage2d`, and the adapter called the DOM
+    // by that spelling and threw on every real browser — the seam seat measured
+    // it on Chromium. The ops gate was green throughout: it compares the WIT
+    // name's camelCase with the export key, never with the DOM.
+    requireWebgl2(self, "tex-image2-d").texImage2D(target, level, internalformat, width, height, border, format, type, data);
+  },
+  generateMipmap(self: bigint, target: number): void {
+    requireWebgl2(self, "generate-mipmap").generateMipmap(target);
+  },
+  deleteTexture(self: bigint, texture: bigint): void {
+    requireWebgl2(self, "delete-texture").deleteTexture(lookupWebglObject(texture));
+  },
+  createVertexArray(self: bigint): bigint {
+    return mint(requireWebgl2(self, "create-vertex-array").createVertexArray());
+  },
+  bindVertexArray(self: bigint, array: bigint): void {
+    requireWebgl2(self, "bind-vertex-array").bindVertexArray(lookupOrUnbind(array));
+  },
+  deleteVertexArray(self: bigint, array: bigint): void {
+    requireWebgl2(self, "delete-vertex-array").deleteVertexArray(lookupWebglObject(array));
+  },
+  bufferDataU8(self: bigint, target: number, data: ArrayLike<number>, usage: number): void {
+    requireWebgl2(self, "buffer-data-u8").bufferData(target, u8Array(data), usage);
+  },
+  bufferDataU32(self: bigint, target: number, data: ArrayLike<number>, usage: number): void {
+    requireWebgl2(self, "buffer-data-u32").bufferData(target, u32Array(data), usage);
+  },
+  deleteBuffer(self: bigint, buffer: bigint): void {
+    requireWebgl2(self, "delete-buffer").deleteBuffer(lookupWebglObject(buffer));
+  },
+  uniformMatrix4fv(self: bigint, location: bigint, transpose: boolean, data: ArrayLike<number>): void {
+    requireWebgl2(self, "uniform-matrix-4fv").uniformMatrix4fv(lookupWebglObject(location), transpose, f32Array(data));
+  },
+  uniformMatrix3fv(self: bigint, location: bigint, transpose: boolean, data: ArrayLike<number>): void {
+    requireWebgl2(self, "uniform-matrix-3fv").uniformMatrix3fv(lookupWebglObject(location), transpose, f32Array(data));
+  },
+  uniform2i(self: bigint, location: bigint, x: number, y: number): void {
+    requireWebgl2(self, "uniform-2i").uniform2i(lookupWebglObject(location), x, y);
+  },
+  uniform3i(self: bigint, location: bigint, x: number, y: number, z: number): void {
+    requireWebgl2(self, "uniform-3i").uniform3i(lookupWebglObject(location), x, y, z);
+  },
+  enable(self: bigint, cap: number): void {
+    requireWebgl2(self, "enable").enable(cap);
+  },
+  disable(self: bigint, cap: number): void {
+    requireWebgl2(self, "disable").disable(cap);
+  },
+  depthFunc(self: bigint, func: number): void {
+    requireWebgl2(self, "depth-func").depthFunc(func);
+  },
+  cullFace(self: bigint, mode: number): void {
+    requireWebgl2(self, "cull-face").cullFace(mode);
+  },
+  blendFunc(self: bigint, sfactor: number, dfactor: number): void {
+    requireWebgl2(self, "blend-func").blendFunc(sfactor, dfactor);
+  },
+  clearDepth(self: bigint, depth: number): void {
+    requireWebgl2(self, "clear-depth").clearDepth(depth);
+  },
+  createFramebuffer(self: bigint): bigint {
+    return mint(requireWebgl2(self, "create-framebuffer").createFramebuffer());
+  },
+  bindFramebuffer(self: bigint, target: number, framebuffer: bigint): void {
+    requireWebgl2(self, "bind-framebuffer").bindFramebuffer(target, lookupOrUnbind(framebuffer));
+  },
+  framebufferTexture2D(
+    self: bigint,
+    target: number,
+    attachment: number,
+    textarget: number,
+    texture: bigint,
+    level: number,
+  ): void {
+    requireWebgl2(self, "framebuffer-texture2-d").framebufferTexture2D(target, attachment, textarget, lookupOrUnbind(texture), level);
+  },
+  checkFramebufferStatus(self: bigint, target: number): number {
+    return requireWebgl2(self, "check-framebuffer-status").checkFramebufferStatus(target);
+  },
+  deleteFramebuffer(self: bigint, framebuffer: bigint): void {
+    requireWebgl2(self, "delete-framebuffer").deleteFramebuffer(lookupWebglObject(framebuffer));
+  },
+  drawElementsInstanced(self: bigint, mode: number, count: number, type: number, offset: number, instances: number): void {
+    requireWebgl2(self, "draw-elements-instanced").drawElementsInstanced(mode, count, type, offset, instances);
+  },
+  drawArraysInstanced(self: bigint, mode: number, first: number, count: number, instances: number): void {
+    requireWebgl2(self, "draw-arrays-instanced").drawArraysInstanced(mode, first, count, instances);
+  },
+  /** `none` for a `pname` the DOM does not answer with a number. */
+  getParameter(self: bigint, pname: number): number | undefined {
+    const value = requireWebgl2(self, "get-parameter").getParameter(pname);
+    return typeof value === "number" ? value : undefined;
   },
 };

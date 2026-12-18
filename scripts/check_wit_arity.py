@@ -112,8 +112,8 @@ Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
     python3 scripts/check_wit_arity.py --selftest  # the WIT parameter counter, on shapes
     python3 scripts/check_wit_arity.py --check --mirror   # both implementations
-    python3 scripts/check_wit_arity.py --list            # every DECLARED op (644 today)
-    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 364)
+    python3 scripts/check_wit_arity.py --list            # every DECLARED op (675 today)
+    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 395)
     python3 scripts/check_wit_arity.py --list-compared --mirror   # the mirror's pin: 324
     python3 scripts/check_wit_arity.py --audit           # every file read, and its phase
 """
@@ -164,7 +164,7 @@ NODE_TIMEOUT_SECONDS = 180
 #
 # HOW TO UPDATE (a deliberate edit, never a blind bump):
 #   1. EXPECTED_ARITY_COMPARED = `python3 scripts/check_wit_arity.py --list-compared | wc -l`
-#      (364 today). NOT `--list`: that prints every declared op including the ~280 nobody
+#      (395 today). NOT `--list`: that prints every declared op including the ~280 nobody
 #      implements, and its count is not the number this pin holds.
 #      EXPECTED_ARITY_ALLOWED  = `grep -cv '^#' packages/browser-glue/wit-arity-allow.tsv`.
 #      The failing finding prints both numbers too, so a mismatch is self-describing;
@@ -193,7 +193,19 @@ NODE_TIMEOUT_SECONDS = 180
 # generated `web-gl-*` interfaces stay unwired (they are the u64-shaped ones this
 # interface replaces), so `--list` grew by exactly 35 as well: 609 -> 644.
 # EXPECTED_ARITY_ALLOWED stays 3: no allowance was added.
-EXPECTED_ARITY_COMPARED = 364
+# 364 -> 395 when the WebGL 2 half of `webgl` was wired (the midori renderer's
+# surface: textures, vertex arrays, framebuffers, instanced draws). `webgl`
+# declares 66 ops and exports 66, every one a call-through to the context or a
+# mint into the webgl handle table; no stubs, so nothing moved to
+# `wit-op-allow.tsv`. 31 = 7 (textures) + 3 (vertex arrays) + 3 (buffers) + 4
+# (uniforms) + 6 (state) + 5 (framebuffers) + 2 (instanced draws) + 1 (limits:
+# get-parameter).
+# `--list` grew by exactly 31 as well: 644 -> 675. Names with a digit-then-
+# a-letter follow the generator's own convention (`tex-image2-d`), so jco's
+# camelCase is the DOM method name; `tex-image-2d` would have made `texImage2d`
+# and thrown on every browser (the seam seat measured it).
+# EXPECTED_ARITY_ALLOWED stays 3: no allowance was added.
+EXPECTED_ARITY_COMPARED = 395
 EXPECTED_ARITY_ALLOWED = 3
 # The mirror arm's pins, same shape and same rule (an EQUALITY, changed only with every
 # digit accounted for). 324 against the runtime's 364, every op of the difference named:
