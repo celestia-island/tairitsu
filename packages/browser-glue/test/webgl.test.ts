@@ -462,7 +462,7 @@ test("a null mint (the DOM refusing to create) answers WEBGL_NO_OBJECT, which th
     assert.equal(glue.createShader(ctx, 0x8b31), WEBGL_NO_OBJECT);
     assert.equal(glue.createProgram(ctx), WEBGL_NO_OBJECT, "create-program answers the same none");
     assert.equal(glue.createBuffer(ctx), WEBGL_NO_OBJECT, "create-buffer answers the same none");
-    // The WebGL 2 factories go through the same `mint()`: a null texture,
+    // MUT:webgl2-factory-bypasses-mint — the WebGL 2 factories go through the same `mint()`: a null texture,
     // vertex array or framebuffer is the same loud none, never a stored null
     // (the adversarial seat found the first cut bypassing it).
     assert.equal(glue.createTexture(ctx), WEBGL_NO_OBJECT, "create-texture answers the same none");
@@ -726,7 +726,7 @@ test("every op reaches the context with exactly the arguments the guest passed",
     ], "the program object and both names, forwarded");
 
     // -- WebGL 2: the same rule, every op. Two calls with distinct scalars
-    // (a constant reds), pairwise distinct within a call (a transposition reds),
+    // MUT:webgl2-forwarding-every-argument — (a constant reds), pairwise distinct within a call (a transposition reds),
     // object arguments as the RESOLVED DOM object (a raw handle reds).
     const tex = glue.createTexture(ctx);
     const tex2 = glue.createTexture(ctx);
@@ -843,7 +843,7 @@ test("every op reaches the context with exactly the arguments the guest passed",
       ["drawArraysInstanced", 0x0005, 3, 9, 5],
     ]);
 
-    // The twelve ops above that were called once: a second call with a
+    // MUT:webgl2-second-calls — the ops above that were called once get a second call with a
     // different scalar, so an argument hard-coded to the first value reds.
     glue.generateMipmap(ctx, 0x0de0);
     assert.deepEqual(pair("generateMipmap"), [["generateMipmap", 0x0de1], ["generateMipmap", 0x0de0]]);
@@ -1025,7 +1025,7 @@ test("dispose empties the webgl table and a disposed instance's numbers stop res
 });
 
 
-// The generation guard, driven over EVERY WebGL 2 op. 26 of the 31 methods exist
+// MUT:webgl2-guard-table — the generation guard, driven over EVERY WebGL 2 op. 26 of the 31 methods exist
 // on a WebGL 1 context too, so the DOM would run them with WebGL 1 semantics and
 // answer a GL error nobody reads; the host checks the generation and throws,
 // naming the op. The adversarial seat measured the first cut of this test sampling
@@ -1034,10 +1034,11 @@ test("dispose empties the webgl table and a disposed instance's numbers stop res
 test("every WebGL 2 op refuses a webgl (1) context, naming the op and the way out", () => {
   withInstance(() => {
     const glue = exportsOf();
-    const { element, objects } = fakeWebGLCanvas();
+    const { element, calls } = fakeWebGLCanvas();
     const canvas = globalThis.__storeElement(element);
     const ctx = glue.getContext(canvas, 0);
     assert.ok(ctx, "a webgl context is minted");
+    calls.length = 0;
     // One row per WebGL 2 op, each with at least one argument so the op's own
     // arity is exercised. The handles are plain numbers on purpose: the guard
     // throws before any of them is looked up, so a row that resolved its
@@ -1084,9 +1085,8 @@ test("every WebGL 2 op refuses a webgl (1) context, naming the op and the way ou
     for (const [op, call] of every) {
       assert.throws(call, new RegExp("webgl\\." + op + " needs a webgl2 context"), op + " is refused");
     }
-    // Nothing reached the DOM: the guard is before every op.
-    const reached = (globalThis as unknown as { __webglCalls?: unknown[] }).__webglCalls;
-    assert.equal(reached, undefined, "no WebGL 2 op reaches a WebGL 1 context");
-    void objects;
+    // Nothing reached the DOM: the guard is before every op. The fake records
+    // every call it receives, so a WebGL 2 op that got past the guard is a row.
+    assert.equal(calls.length, 0, "no WebGL 2 op reaches a WebGL 1 context");
   });
 });
