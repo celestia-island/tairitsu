@@ -429,14 +429,12 @@ test("promise bridge binds `onPromiseResolved` / `onPromiseRejected`", async () 
     assert.equal(calls.length >= 1, true, "a settled fetch must reach the guest");
     assert.equal(calls[0][1], "onPromiseResolved");
     assert.equal(calls[0][2][0], id, "the promise id the caller received comes back");
-    // `on-promise-resolved(promise-id, value: string)` — a required string, not
-    // a `Response` object (`jco` cannot lower one into a `string`).
-    // MUT: promise-bridge-passes-response-object
-    assert.equal(
-      typeof calls[0][2][1],
-      "string",
-      "the resolved value must be a string, or the call cannot be lowered",
-    );
+    // The resolved value is the BODY, as text. The first cut handed over the
+    // status line ("200 OK") and a comment about the guest reading the body
+    // itself, through an interface that did not exist; this test checked only
+    // that the value was a string, so the status line passed it.
+    // MUT: promise-bridge-passes-status-line
+    assert.equal(calls[0][2][1], "{}", "the data: URL's body, not its status line");
 
     // The rejection arm declares `error: string` just as firmly, and the bridge
     // used to call `handler(id)` there — an arity the wrapper cannot satisfy.
@@ -447,6 +445,66 @@ test("promise bridge binds `onPromiseResolved` / `onPromiseRejected`", async () 
     assert.ok(rejectCall, "a failed fetch must report through onPromiseRejected");
     assert.equal(rejectCall[2][0], rejected);
     assert.equal(typeof rejectCall[2][1], "string", "`error` is a required string");
+
+    // A 404 is a rejection carrying the status: the first cut resolved it with
+    // the status line as the body, and a scene loader would have parsed "404 Not
+    // Found" as a document. A data: URL cannot 404, so this goes through a real
+    // HTTP server that answers 404 — the same loopback the rejection arm above
+    // uses for a refused connection.
+    // MUT: promise-bridge-resolves-404
+    const { createServer } = await import("node:http");
+    const notFound = createServer((_req, res) => {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("no such scene");
+    });
+    await new Promise<void>((resolve) => notFound.listen(0, "127.0.0.1", resolve));
+    const { port } = notFound.address() as { port: number };
+    try {
+      const before = calls.length;
+      withInstance(() => platformHelpers.fetchPromise(`http://127.0.0.1:${port}/scene.toml`, null));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const after = calls.slice(before);
+      const resolvedAfter = after.find(([, name]) => name === "onPromiseResolved");
+      assert.equal(resolvedAfter, undefined, "a 404 must not resolve: %o", resolvedAfter);
+      const rejected404 = after.find(([, name]) => name === "onPromiseRejected");
+      assert.ok(rejected404, "a 404 must reject");
+      assert.match(rejected404[2][1], /404/, "and say the status");
+    } finally {
+      notFound.close();
+    }
+
+    // A body that dies mid-read must REJECT, not vanish. The server declares a
+    // length it never sends and destroys the socket: `resp.text()` rejects with
+    // `TypeError: terminated`, and the bridge's `.catch` turns that into a
+    // rejection. The adversarial seat deleted that catch and every one of the
+    // 255 tests stayed green — while the page died of an uncaught error.
+    // MUT: promise-bridge-drops-body-read-error
+    const truncated = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain", "content-length": "100" });
+      // Flush the headers and a few bytes first, THEN die: the status line has
+      // arrived, so `fetch` resolves and it is `resp.text()` that rejects. (A
+      // destroy before the headers reach the client rejects the fetch itself,
+      // which is the outer catch — the one the adversarial seat's mutation
+      // left standing.)
+      res.write("partial", () => {
+        setTimeout(() => res.destroy(), 30);
+      });
+    });
+    await new Promise<void>((resolve) => truncated.listen(0, "127.0.0.1", resolve));
+    const { port: cutPort } = truncated.address() as { port: number };
+    try {
+      const before = calls.length;
+      withInstance(() => platformHelpers.fetchPromise(`http://127.0.0.1:${cutPort}/scene.toml`, null));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const after = calls.slice(before);
+      const resolvedCut = after.find(([, name]) => name === "onPromiseResolved");
+      assert.equal(resolvedCut, undefined, "a body that dies mid-read must not resolve");
+      const rejectedCut = after.find(([, name]) => name === "onPromiseRejected");
+      assert.ok(rejectedCut, "a body that dies mid-read must reject");
+      assert.match(rejectedCut[2][1], /terminated|fetch failed/i, "and name the failure");
+    } finally {
+      truncated.close();
+    }
   } finally {
     delete globalThis.__wasmExports;
   }
@@ -494,9 +552,9 @@ test("geolocation bridge binds `onPositionSuccess` / `onPositionError`", () => {
 test("every promise-callback dispatch passes the arity the WIT declares", () => {
   // `on-promise-resolved(promise-id, value: string)` and
   // `on-promise-rejected(promise-id, error: string)` both take a second,
-  // REQUIRED string. Six arms dispatch into them (clipboard write, clipboard
-  // read, `fetchPromise` resolve, and the fetch rejection arms); a per-arm test
-  // would leave five of them pinned only by inspection, so this one walks the
+  // REQUIRED string. Eight arms dispatch into them (clipboard write, clipboard
+  // read, `fetchPromise` resolve, and five rejection arms); a per-arm test
+  // would leave most of them pinned only by inspection, so this one walks the
   // source and asserts the CALL SHAPE at every site.
   // MUT: promise-arm-rejects-without-error
   const source = readFileSync(join(RUNTIME, "platformHelpers.ts"), "utf8");
@@ -508,12 +566,12 @@ test("every promise-callback dispatch passes the arity the WIT declares", () => 
   );
   assert.ok(calls.length >= 30, `expected every dispatch arm, saw ${calls.length}`);
   const promiseArms = calls.filter((args) => args === "id" || args.startsWith("id,"));
-  // Seven: clipboard write + clipboard read + `fetchPromise` = 3 resolve arms,
-  // and 4 rejection arms (write, read, JSON-parse, fetch).
+  // Eight: clipboard write + clipboard read + `fetchPromise` = 3 resolve arms,
+  // and 5 rejection arms (write, read, JSON-parse, fetch refused, fetch non-2xx).
   assert.equal(
     promiseArms.length,
-    7,
-    `the seven promise arms (3 resolve + 4 rejection) were expected, saw ${promiseArms.length}: ${promiseArms.join(" | ")}`,
+    8,
+    `the eight promise arms (3 resolve + 5 rejection) were expected, saw ${promiseArms.length}: ${promiseArms.join(" | ")}`,
   );
   for (const args of promiseArms) {
     assert.notEqual(
