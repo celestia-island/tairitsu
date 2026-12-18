@@ -4337,6 +4337,12 @@ pub fn ws_close(conn: &WsConnection, code: Option<u16>, reason: Option<&str>) {
     conn.close(code, reason);
 }
 
+/// Fetches `url` and hands `on_complete` the body as text, or the error.
+///
+/// A non-2xx answer is an `Err` whose message carries the status (the bridge
+/// used to resolve with the status line as the body, so a 404 arrived as a
+/// document reading "404 Not Found"). The body is text: a binary asset needs
+/// a bytes path, which this does not yet offer.
 #[cfg(all(feature = "wit-bindings", target_family = "wasm"))]
 pub fn fetch_text(url: &str, on_complete: Box<dyn FnOnce(Result<String, String>)>) {
     let promise_id =

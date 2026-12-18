@@ -369,15 +369,29 @@ export const platformHelpers_exports = {
         ) {
           const guest =
             globalThis.__wasmExports?.["tairitsu-browser:full/promise-callbacks@0.2.0"];
-          const handler = guest?.onPromiseResolved;
-          // `value` is a required `string`; a `Response` is not one. The bridge
-          // reports what it can say synchronously — the status line — and the
-          // guest reads the body through `fetch` itself, which is where the
-          // content belongs (`_handwritten.wit` declares no response record).
-          if (handler) handler(id, resp.status + " " + resp.statusText);
+          // The body, as text. The first cut handed the guest the status line and
+          // a comment saying the guest would read the body itself — through an
+          // interface that does not exist. No consumer had called this, so the gap
+          // stayed green until one did (midori's scene loader). A non-2xx is a
+          // rejection with the status in the message, so a 404 does not arrive as
+          // a resolved empty document.
+          const reject = (message: string) => {
+            const handler = guest?.onPromiseRejected;
+            if (handler) handler(id, message);
+          };
+          if (!resp.ok) {
+            reject(resp.status + " " + resp.statusText);
+            return;
+          }
+          resp
+            .text()
+            .then((text) => {
+              const handler = guest?.onPromiseResolved;
+              if (handler) handler(id, text);
+            })
+            .catch((error) => reject(rejectionText(error)));
         }
-      })
-      .catch((error) => {
+      })      .catch((error) => {
         if (
           globalThis.__wasmExports &&
           globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]
