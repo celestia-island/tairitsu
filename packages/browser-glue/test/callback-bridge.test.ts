@@ -472,6 +472,39 @@ test("promise bridge binds `onPromiseResolved` / `onPromiseRejected`", async () 
     } finally {
       notFound.close();
     }
+
+    // A body that dies mid-read must REJECT, not vanish. The server declares a
+    // length it never sends and destroys the socket: `resp.text()` rejects with
+    // `TypeError: terminated`, and the bridge's `.catch` turns that into a
+    // rejection. The adversarial seat deleted that catch and every one of the
+    // 255 tests stayed green — while the page died of an uncaught error.
+    // MUT: promise-bridge-drops-body-read-error
+    const truncated = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain", "content-length": "100" });
+      // Flush the headers and a few bytes first, THEN die: the status line has
+      // arrived, so `fetch` resolves and it is `resp.text()` that rejects. (A
+      // destroy before the headers reach the client rejects the fetch itself,
+      // which is the outer catch — the one the adversarial seat's mutation
+      // left standing.)
+      res.write("partial", () => {
+        setTimeout(() => res.destroy(), 30);
+      });
+    });
+    await new Promise<void>((resolve) => truncated.listen(0, "127.0.0.1", resolve));
+    const { port: cutPort } = truncated.address() as { port: number };
+    try {
+      const before = calls.length;
+      withInstance(() => platformHelpers.fetchPromise(`http://127.0.0.1:${cutPort}/scene.toml`, null));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const after = calls.slice(before);
+      const resolvedCut = after.find(([, name]) => name === "onPromiseResolved");
+      assert.equal(resolvedCut, undefined, "a body that dies mid-read must not resolve");
+      const rejectedCut = after.find(([, name]) => name === "onPromiseRejected");
+      assert.ok(rejectedCut, "a body that dies mid-read must reject");
+      assert.match(rejectedCut[2][1], /terminated|fetch failed/i, "and name the failure");
+    } finally {
+      truncated.close();
+    }
   } finally {
     delete globalThis.__wasmExports;
   }
