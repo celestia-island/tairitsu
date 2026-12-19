@@ -39,6 +39,18 @@ function nextPromiseId(): bigint {
   return id;
 }
 
+/**
+ * A rejection value as the required `string` the promise callbacks declare.
+ *
+ * Shared by the three promise producers: the runtime's own `platformHelpers`
+ * spells `Err.name + ": " + Err.message`, and `String(err || "promise
+ * rejected")` turned a refused fetch into `"TypeError: fetch failed"` that
+ * the guest read as a RESOLVED value.
+ */
+function rejectionText(error: unknown): string {
+  if (error instanceof Error) return error.name + ": " + error.message;
+  return String(error ?? "rejected");
+}
 export const platformHelpers_exports = {
   innerWidth() {
     return window.innerWidth;
@@ -283,22 +295,42 @@ export const platformHelpers_exports = {
 
   fetchPromise(url: string, options: string | null) {
     const id = nextPromiseId();
-    const opts = options ? JSON.parse(options) : undefined;
-    fetch(url, opts).then(async (resp) => {
-      // 0.5.26 guest onPromiseResolved expects the body text (String);
-      // handing it the raw Response breaks the ABI.
-      const text = await resp.text();
-      if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]) {
-        globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]?.onPromiseResolved?.(id, text);
+    const guest = () =>
+      globalThis.__wasmExports?.["tairitsu-browser:full/promise-callbacks@0.2.0"];
+    const reject = (message: string) => {
+      const handler = guest()?.onPromiseRejected;
+      if (handler) handler(id, message);
+    };
+    let opts: RequestInit | undefined;
+    if (options) {
+      try {
+        opts = JSON.parse(options);
+      } catch (error) {
+        // A malformed option string is a rejection, not a synchronous throw
+        // out of a function whose caller only reads the returned id.
+        reject(rejectionText(error));
+        return id;
       }
-    }).catch((err) => {
-      if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]) {
-        globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]?.onPromiseRejected?.(
-          id,
-          String(err || "promise rejected"),
-        );
-      }
-      });
+    }
+    fetch(url, opts)
+      .then((resp) => {
+        // The body, as text — and a non-2xx is a rejection carrying the
+        // status. The mirror used to hand over every status's body, so a 404
+        // arrived as a document reading "404 Not Found"; the runtime bridge
+        // was fixed in #269 and this second implementation has to agree.
+        if (!resp.ok) {
+          reject(resp.status + " " + resp.statusText);
+          return;
+        }
+        resp
+          .text()
+          .then((text) => {
+            const handler = guest()?.onPromiseResolved;
+            if (handler) handler(id, text);
+          })
+          .catch((error) => reject(rejectionText(error)));
+      })
+      .catch((error) => reject(rejectionText(error)));
     return id;
   },
 
