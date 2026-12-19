@@ -546,11 +546,14 @@ test("check_wit_ops.py: the per-file binding SET is pinned, not just its size", 
   // losing one binding and requiring the gate to say so.
   // 45 -> 48 (and 88 -> 94 lookups, 47 -> 50 bound) when `fetch-promise-bytes`
   // joined the promise bridge: three more `promise-callbacks` bindings in
-  // `platformHelpers.ts` (JSON-parse rejection, response arm, outer catch) and
-  // six more lookups, the same shape as `fetchPromise`.
+  // `platformHelpers.ts` — the JSON-parse refusal, the response arm and the
+  // body-read arm — and six more lookups, the same shape as `fetchPromise`.
   // 48 / 94 / 50 are the gate's own summary numbers (its
   // `WIT host surface ops OK: … 94 guest-export lookups (50 bound)` line), which
-  // the two regexes below read back
+  // the two regexes below read back.
+  // MUT: per-file-binding-set-drift (this test loses one binding and requires
+  // the gate to name it; the three numbers above are read back by the regexes
+  // below, so a gate that stopped counting them reddens here)
   const { rc, out } = runGateAgainst((root) => {
     const path = join(root, "packages", "browser-glue", "src", "runtime", "platformHelpers.ts");
     const source = readFileSync(path, "utf8");
