@@ -916,6 +916,28 @@ pub(crate) mod promise_bytes {
             None => false,
         }
     }
+
+    /// Whether the bridge will accept `options` as the JSON `RequestInit` it
+    /// parses. The bridge does `JSON.parse(options)` and rejects anything that
+    /// does not parse BEFORE the promise id is even returned — synchronously,
+    /// while the Rust wrapper has not registered the caller's callback yet. The
+    /// wrappers that take options check through this first, so a bad string is
+    /// reported to the caller instead of being settled against a callback that
+    /// is not there yet and then stranded in the table under an id that can
+    /// never settle again.
+    ///
+    /// A string that parses but is not an object (`"null"`, `"3"`) passes the
+    /// bridge's `JSON.parse` and is handed to `fetch` as-is, so it passes here
+    /// too: this check answers exactly the bridge's own question.
+    pub(crate) fn check_options(options: &str) -> Result<(), String> {
+        // Mirrors `JSON.parse` to the extent a document can differ: a JSON
+        // document is the same grammar on both sides. The error text is spelled
+        // the way the bridge's `rejectionText` spells a `SyntaxError`, so the
+        // caller sees one shape whichever side turned the string away.
+        serde_json::from_str::<serde_json::Value>(options)
+            .map(|_| ())
+            .map_err(|error| format!("SyntaxError: {error}"))
+    }
 }
 
 /// The live write that goes with `attribute` being written (`Some(text)`) or
@@ -4420,6 +4442,14 @@ pub fn fetch_text_with_options(
     options: &str,
     on_complete: Box<dyn FnOnce(Result<String, String>)>,
 ) {
+    // A string the bridge cannot parse is rejected by the bridge SYNCHRONOUSLY,
+    // before this function returns — so the callback would be registered after
+    // its own rejection had already come and gone. Parse here first, so a bad
+    // string is reported to the caller instead of stranded in the table.
+    if let Err(problem) = crate::wit_platform::promise_bytes::check_options(options) {
+        on_complete(Err(problem));
+        return;
+    }
     let promise_id = wasm_impl::bindings::tairitsu_browser::full::platform_helpers::fetch_promise(
         url,
         Some(options),
@@ -4459,6 +4489,14 @@ pub fn fetch_bytes_with_options(
     options: &str,
     on_complete: Box<dyn FnOnce(Result<Vec<u8>, String>)>,
 ) {
+    // The same synchronous rejection as `fetch_text_with_options`: the bridge
+    // rejects a string it cannot parse before returning, so the callback is
+    // checked into the table only after the string is known to be one the
+    // bridge will accept.
+    if let Err(problem) = crate::wit_platform::promise_bytes::check_options(options) {
+        on_complete(Err(problem));
+        return;
+    }
     let promise_id =
         wasm_impl::bindings::tairitsu_browser::full::platform_helpers::fetch_promise_bytes(
             url,
@@ -4608,6 +4646,32 @@ mod tests {
             // The nested entry is a live promise: it settles normally afterwards.
             assert!(settle(&TABLE, 6, Ok(vec![9])));
             assert_eq!(received(), vec![(6, Ok(vec![9]))]);
+        }
+
+        // The bridge rejects a string JSON.parse cannot read BEFORE returning the
+        // promise id, so the wrapper has to turn it away first or the caller's
+        // callback is registered after its own rejection. The check answers
+        // exactly the bridge's question: a JSON document passes, a non-object
+        // JSON value passes with it (fetch decides what to do with it), and a
+        // string that is not JSON fails with a SyntaxError-shaped text.
+        // MUT: check-options-always-ok — answering Ok for everything reds the
+        // three refusals; MUT: check-options-rejects-non-object — refusing
+        // "null" and "3" reds the two acceptance arms.
+        #[test]
+        fn check_options_mirrors_the_bridge_s_json_parse() {
+            for good in [r#"{"method":"GET"}"#, "null", "3", r#"[]"#, "  {\"headers\":{}}  "] {
+                assert!(
+                    super::super::promise_bytes::check_options(good).is_ok(),
+                    "the bridge accepts {good:?}, so must the check"
+                );
+            }
+            for bad in ["", "{", "not json", r#"{"method":}"#] {
+                let problem = super::super::promise_bytes::check_options(bad).unwrap_err();
+                assert!(
+                    problem.starts_with("SyntaxError:"),
+                    "the refusal is spelled like the bridge's: {problem}"
+                );
+            }
         }
     }
 
