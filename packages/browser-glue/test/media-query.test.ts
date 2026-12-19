@@ -548,7 +548,7 @@ test("check_wit_ops.py: the per-file binding SET is pinned, not just its size", 
   // joined the promise bridge: three more `promise-callbacks` bindings in
   // `platformHelpers.ts` (JSON-parse rejection, response arm, outer catch) and
   // six more lookups, the same shape as `fetchPromise`.
-  // comment-gate-ok: 48 / 94 / 50 are the gate's own summary numbers (its
+  // 48 / 94 / 50 are the gate's own summary numbers (its
   // `WIT host surface ops OK: … 94 guest-export lookups (50 bound)` line), which
   // the two regexes below read back
   const { rc, out } = runGateAgainst((root) => {
