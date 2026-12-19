@@ -99,6 +99,9 @@ test("fetch: a body that dies mid-read rejects instead of vanishing", async () =
       // Headers and some bytes first, THEN die, so `fetch` resolves and it is
       // `resp.text()` that rejects. A destroy before the headers rejects the
       // fetch itself, which the outer catch handles.
+      // MUT: fetch-mid-read-shape (destroy before the headers and this test
+      // still passes — the outer catch takes it — but it then no longer
+      // exercises the inner `.catch`, which is what it exists for)
       res.writeHead(200, { "content-type": "text/plain", "content-length": "100" });
       res.write("partial", () => {
         setTimeout(() => res.destroy(), 30);
