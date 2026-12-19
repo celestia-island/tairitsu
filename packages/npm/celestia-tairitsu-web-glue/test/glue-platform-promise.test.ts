@@ -120,3 +120,44 @@ test("promise ids: every in-flight promise gets its own id", async () => {
     delete globalThis.__wasmExports;
   }
 });
+
+test("clipboard write: a non-Error rejection spells the shared fallback", async () => {
+  // The mirror's three promise producers share `rejectionText` now (fetch and
+  // both clipboard arms), matching the runtime bridge. `String(err || "promise
+  // rejected")` agreed for an `Error` and differed for anything else: `undefined`
+  // became its own default and a bare value went through `||`. The `Error` arm
+  // above cannot tell the two spellings apart — this one can.
+  // MUT: clipboard-rejection-uses-String-or (revert the two arms to
+  // `String(err || "promise rejected")` and this test reds)
+  const restore = installClipboard({ write: () => Promise.reject(undefined) });
+  const calls = installStrictGuest();
+  try {
+    const id = platformHelpers.clipboardWriteTextPromise("hello");
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], "rejected");
+    assert.equal(calls[0][1], id);
+    assert.equal(calls[0][2], "rejected", "an undefined rejection says so, not an empty string");
+  } finally {
+    restore();
+    delete globalThis.__wasmExports;
+  }
+});
+
+test("clipboard read: a non-Error rejection spells the shared fallback", async () => {
+  // Same contract on the read arm: a mirror that reverted only one of the two
+  // would still pass the write arm's test.
+  const restore = installClipboard({ read: () => Promise.reject(0) });
+  const calls = installStrictGuest();
+  try {
+    const id = platformHelpers.clipboardReadTextPromise();
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], "rejected");
+    assert.equal(calls[0][1], id);
+    assert.equal(calls[0][2], "0", "a falsy non-undefined rejection survives: 0 -> \"0\"");
+  } finally {
+    restore();
+    delete globalThis.__wasmExports;
+  }
+});
