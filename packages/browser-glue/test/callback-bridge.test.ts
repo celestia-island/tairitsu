@@ -510,6 +510,224 @@ test("promise bridge binds `onPromiseResolved` / `onPromiseRejected`", async () 
   }
 });
 
+/**
+ * The `promise-callbacks` guest, as jco 1.42.0 builds it from
+ * `packages/browser-worlds/wit/composed` (`jco types … -n browser-full`):
+ * `onPromiseResolved(promiseId, value: string)`,
+ * `onPromiseResolvedBytes(promiseId, value: Uint8Array)` — the lowering of
+ * `on-promise-resolved-bytes(…, value: list<u8>)` — and
+ * `onPromiseRejected(promiseId, error: string)`. The names are spelled here
+ * from that output, never from the glue's own spelling: a glue that read a
+ * property jco never emits would find `undefined`, and the call would drop
+ * with no error — so the fake must not be registered by copying the glue.
+ * MUT: bytes-bridge-misspells-the-export (a glue reading such a property calls
+ * nothing, and the first bytes test below reds on zero calls)
+ * Like the wrapper, each arm refuses the wrong value type: a string cannot be
+ * lowered into a `list<u8>`.
+ */
+function installStrictPromiseGuest() {
+  const calls = [];
+  const slot = {
+    onPromiseResolved(id, value) {
+      assert.equal(typeof value, "string", "on-promise-resolved carries a string");
+      calls.push(["promise-callbacks", "onPromiseResolved", [id, value]]);
+    },
+    onPromiseResolvedBytes(id, value) {
+      assert.ok(value instanceof Uint8Array, "on-promise-resolved-bytes carries a list<u8>");
+      calls.push(["promise-callbacks", "onPromiseResolvedBytes", [id, value]]);
+    },
+    onPromiseRejected(id, error) {
+      assert.equal(typeof error, "string", "on-promise-rejected carries a string");
+      calls.push(["promise-callbacks", "onPromiseRejected", [id, error]]);
+    },
+  };
+  globalThis.__wasmExports = { [`${NS}/promise-callbacks@0.2.0`]: slot };
+  return calls;
+}
+
+/** A loopback server answering every request with `status` and `body`. */
+async function listen(createServer, status, headers, body) {
+  const server = createServer((_req, res) => {
+    res.writeHead(status, headers);
+    res.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  return { server, port, url: (path) => `http://127.0.0.1:${port}${path}` };
+}
+
+// A glb's first bytes: the `glTF` magic, version 2, then byte values that are
+// not UTF-8 (0xFF, 0xFE, 0x80, 0xC0) and a NUL — the shape a text decode eats.
+const GLB_BYTES = Uint8Array.from([
+  0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00, 0xff, 0xfe, 0x80, 0xc0, 0x00, 0x0d, 0x1a, 0x0a,
+]);
+
+/** The recorded calls for a failure message: names and arguments, BigInt-safe. */
+function describe(calls) {
+  return calls
+    .map(([, name, args]) => `${name}(${args.map((a) => (typeof a === "bigint" ? `${a}n` : typeof a === "string" ? JSON.stringify(a) : Object.prototype.toString.call(a))).join(", ")})`)
+    .join("; ") || "none";
+}
+
+test("promise bridge: `fetchPromiseBytes` hands the body to `onPromiseResolvedBytes` byte for byte", async () => {
+  // `fetch-promise-bytes` is `fetch-promise` with the body delivered through
+  // `on-promise-resolved-bytes`. Through the text arm these bytes are not UTF-8
+  // and arrive as U+FFFD with no error anywhere — which is why midori's scene
+  // loader compiled its glb into the component instead of fetching it.
+  // MUT: bytes-bridge-reads-text-op (the glue reading `guest?.onPromiseResolved`
+  // instead of `onPromiseResolvedBytes`: the strict fake's string assertion throws
+  // inside `.then`, the outer catch reports it through `onPromiseRejected`, and
+  // the `onPromiseResolvedBytes` assertion reds)
+  // MUT: bytes-bridge-misspells-the-export (any other property name, e.g.
+  // `onPromiseResolvedByte`: jco emits no such property, the read is `undefined`,
+  // nothing is ever called, and `calls.length` is 0)
+  // MUT: bytes-bridge-passes-text (the glue calling `resp.text()` and handing the
+  // string over: the strict fake's `instanceof Uint8Array` assertion reds)
+  const { createServer } = await import("node:http");
+  const calls = installStrictPromiseGuest();
+  const glb = await listen(
+    createServer,
+    200,
+    { "content-type": "model/gltf-binary" },
+    Buffer.from(GLB_BYTES),
+  );
+  try {
+    const id = withInstance(() => platformHelpers.fetchPromiseBytes(glb.url("/scene.glb"), null));
+    assert.equal(typeof id, "bigint");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(calls.length, 1, `one callback, saw ${describe(calls)}`);
+    assert.equal(calls[0][1], "onPromiseResolvedBytes");
+    assert.equal(calls[0][2][0], id, "the promise id the caller received comes back");
+    assert.deepEqual([...calls[0][2][1]], [...GLB_BYTES], "every byte, including the non-UTF-8 ones");
+
+    // The same bytes through the text arm, for contrast: that is the corruption
+    // this op exists to avoid, and it is silent.
+    const before = calls.length;
+    withInstance(() => platformHelpers.fetchPromise(glb.url("/scene.glb"), null));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const textCall = calls.slice(before).find(([, name]) => name === "onPromiseResolved");
+    assert.ok(textCall, "the text arm still resolves");
+    assert.ok(textCall[2][1].includes("\uFFFD"), "and a non-UTF-8 byte becomes U+FFFD");
+    assert.equal(calls.slice(before).some(([, name]) => name === "onPromiseResolvedBytes"), false);
+
+    // An empty body is a resolved EMPTY byte list, not a rejection and not a
+    // missing callback: a zero-length asset is a valid answer.
+    const empty = await listen(createServer, 200, { "content-type": "application/octet-stream", "content-length": "0" }, Buffer.alloc(0));
+    try {
+      const beforeEmpty = calls.length;
+      const emptyId = withInstance(() => platformHelpers.fetchPromiseBytes(empty.url("/empty.glb"), null));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const afterEmpty = calls.slice(beforeEmpty);
+      assert.equal(afterEmpty.length, 1, `one callback, saw ${describe(afterEmpty)}`);
+      assert.equal(afterEmpty[0][1], "onPromiseResolvedBytes");
+      assert.equal(afterEmpty[0][2][0], emptyId);
+      assert.equal(afterEmpty[0][2][1].length, 0, "zero bytes");
+    } finally {
+      empty.server.close();
+    }
+  } finally {
+    glb.server.close();
+    delete globalThis.__wasmExports;
+  }
+});
+
+test("promise bridge: `fetchPromiseBytes` rejects a non-2xx with the status, and never resolves it", async () => {
+  // The same status rule as `fetchPromise`: a 404 is a rejection carrying the
+  // status, not a resolved byte list holding the error page.
+  // MUT: bytes-bridge-resolves-404 (delete the `!resp.ok` gate in
+  // `fetchPromiseBytes`: the 404 body arrives through `onPromiseResolvedBytes`
+  // and the `resolved, undefined` assertion reds)
+  const { createServer } = await import("node:http");
+  const calls = installStrictPromiseGuest();
+  const notFound = await listen(createServer, 404, { "content-type": "text/plain" }, "no such scene");
+  try {
+    const id = withInstance(() => platformHelpers.fetchPromiseBytes(notFound.url("/scene.glb"), null));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(calls.length, 1, `one callback, saw ${describe(calls)}`);
+    assert.equal(calls[0][1], "onPromiseRejected");
+    assert.equal(calls[0][2][0], id);
+    assert.match(calls[0][2][1], /404/, "and say the status");
+    assert.equal(calls.some(([, name]) => name === "onPromiseResolvedBytes"), false, "a 404 must not resolve");
+  } finally {
+    notFound.server.close();
+    delete globalThis.__wasmExports;
+  }
+});
+
+test("promise bridge: `fetchPromiseBytes` rejects a malformed options string instead of throwing", async () => {
+  // The caller only reads the returned id, so a synchronous throw escapes it.
+  // MUT: bytes-bridge-throws-on-bad-options (move the `JSON.parse` out of its
+  // `try`: the `withInstance(…)` call throws and this test reds on the throw)
+  const calls = installStrictPromiseGuest();
+  try {
+    const id = withInstance(() => platformHelpers.fetchPromiseBytes("http://127.0.0.1:1/scene.glb", "{not json"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(calls.length, 1, `one callback, saw ${describe(calls)}`);
+    assert.equal(calls[0][1], "onPromiseRejected");
+    assert.equal(calls[0][2][0], id);
+    assert.match(calls[0][2][1], /SyntaxError/, "and say what was wrong");
+  } finally {
+    delete globalThis.__wasmExports;
+  }
+});
+
+test("promise bridge: `fetchPromiseBytes` reports a non-Error rejection through `rejectionText`", async () => {
+  // `rejectionText` is the one spelling every rejection arm shares:
+  // `Err.name + ": " + Err.message` for an `Error`, `String(value ?? "rejected")`
+  // otherwise. The bytes arm is new, so it is pinned on the value only the
+  // second half can tell apart: `undefined`.
+  // MUT: bytes-bridge-String-or-rejection (spell this arm's `rejectionText` as
+  // `String(error || "promise rejected")` and the `"rejected"` assertion reds
+  // on `"promise rejected"`)
+  const calls = installStrictPromiseGuest();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = () => Promise.reject(undefined);
+    const id = withInstance(() => platformHelpers.fetchPromiseBytes("http://127.0.0.1:1/scene.glb", null));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(calls.length, 1, `one callback, saw ${describe(calls)}`);
+    assert.equal(calls[0][1], "onPromiseRejected");
+    assert.equal(calls[0][2][0], id);
+    assert.equal(calls[0][2][1], "rejected", "an undefined rejection says so, not an empty string");
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.__wasmExports;
+  }
+});
+
+test("promise bridge: `fetchPromiseBytes` rejects a body that dies mid-read instead of vanishing", async () => {
+  // Headers and a few bytes first, THEN die, so `fetch` resolves and it is
+  // `resp.arrayBuffer()` that rejects (the inner catch). A destroy before the
+  // headers rejects the fetch itself, which the outer catch takes — the same
+  // shape the text arm's test needed (tairitsu #269).
+  // MUT: bytes-bridge-drops-body-read-error (delete the `.catch` on the
+  // `arrayBuffer()` read: no callback ever arrives and `calls.length` is 0)
+  // MUT: bytes-mid-read-shape (destroy before the headers and this test still
+  // passes — through the outer catch — but it then no longer exercises the
+  // inner `.catch`, which is what it exists for)
+  const { createServer } = await import("node:http");
+  const calls = installStrictPromiseGuest();
+  const truncated = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "model/gltf-binary", "content-length": "100" });
+    res.write(Buffer.from(GLB_BYTES), () => {
+      setTimeout(() => res.destroy(), 30);
+    });
+  });
+  await new Promise<void>((resolve) => truncated.listen(0, "127.0.0.1", resolve));
+  const { port } = truncated.address() as { port: number };
+  try {
+    const id = withInstance(() => platformHelpers.fetchPromiseBytes(`http://127.0.0.1:${port}/scene.glb`, null));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal(calls.length, 1, `one callback, saw ${describe(calls)}`);
+    assert.equal(calls[0][1], "onPromiseRejected", "a body that dies mid-read must reject");
+    assert.equal(calls[0][2][0], id);
+    assert.match(calls[0][2][1], /terminated|fetch failed/i, "and name the failure");
+  } finally {
+    truncated.close();
+    delete globalThis.__wasmExports;
+  }
+});
+
 test("geolocation bridge binds `onPositionSuccess` / `onPositionError`", () => {
   // Were `on_geolocation_success` / `_error`; the WIT declares
   // `on-position-success` / `on-position-error`.
@@ -552,8 +770,10 @@ test("geolocation bridge binds `onPositionSuccess` / `onPositionError`", () => {
 test("every promise-callback dispatch passes the arity the WIT declares", () => {
   // `on-promise-resolved(promise-id, value: string)` and
   // `on-promise-rejected(promise-id, error: string)` both take a second,
-  // REQUIRED string. Eight arms dispatch into them (clipboard write, clipboard
-  // read, `fetchPromise` resolve, and five rejection arms); a per-arm test
+  // REQUIRED string, and `on-promise-resolved-bytes(promise-id, value:
+  // list<u8>)` a required byte list. Twelve arms dispatch into them (clipboard
+  // write, clipboard read, `fetchPromise` resolve, `fetchPromiseBytes` resolve,
+  // and eight rejection arms); a per-arm test
   // would leave most of them pinned only by inspection, so this one walks the
   // source and asserts the CALL SHAPE at every site.
   // MUT: promise-arm-rejects-without-error
@@ -566,18 +786,20 @@ test("every promise-callback dispatch passes the arity the WIT declares", () => 
   );
   assert.ok(calls.length >= 30, `expected every dispatch arm, saw ${calls.length}`);
   const promiseArms = calls.filter((args) => args === "id" || args.startsWith("id,"));
-  // Eight: clipboard write + clipboard read + `fetchPromise` = 3 resolve arms,
-  // and 5 rejection arms (write, read, JSON-parse, fetch refused, fetch non-2xx).
+  // Twelve: clipboard write + clipboard read + `fetchPromise` + `fetchPromiseBytes`
+  // = 4 resolve arms, and 8 rejection arms (write, read, JSON-parse, fetch
+  // refused, fetch non-2xx, and the same three for the bytes op: JSON-parse,
+  // refused, non-2xx).
   assert.equal(
     promiseArms.length,
-    8,
-    `the eight promise arms (3 resolve + 5 rejection) were expected, saw ${promiseArms.length}: ${promiseArms.join(" | ")}`,
+    12,
+    `the twelve promise arms (4 resolve + 8 rejection) were expected, saw ${promiseArms.length}: ${promiseArms.join(" | ")}`,
   );
   for (const args of promiseArms) {
     assert.notEqual(
       args,
       "id",
-      "a promise callback called with only the id cannot be lowered (the WIT requires a value/error string)",
+      "a promise callback called with only the id cannot be lowered (the WIT requires a value/error string or a byte list)",
     );
   }
 });

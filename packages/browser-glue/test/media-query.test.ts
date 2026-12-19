@@ -536,7 +536,7 @@ test("check_wit_ops.py: the per-file binding SET is pinned, not just its size", 
   // The per-file floor asked "> 0 bindings", so `platformHelpers.ts` — 45 of them
   // — could lose 37 to a refactor the scan does not understand (`Reflect.get`,
   // a renamed local) and still read green. (The `88 (46)` of that round is
-  // historical — the count is 47 bound now.) The dual with the base count is a
+  // historical — the count is 50 bound now.) The dual with the base count is a
   // size; this is the identity: which files carry bridges,
   // and how many each. A bridge that stops being recognised must be re-declared
   // here, on purpose.
@@ -544,6 +544,13 @@ test("check_wit_ops.py: the per-file binding SET is pinned, not just its size", 
   // The pin lives IN THE GATE (`EXPECTED_BINDINGS_BY_FILE`), because `just ci`
   // runs `wit-ops-check` alone; this test proves the gate actually holds it by
   // losing one binding and requiring the gate to say so.
+  // 45 -> 48 (and 88 -> 94 lookups, 47 -> 50 bound) when `fetch-promise-bytes`
+  // joined the promise bridge: three more `promise-callbacks` bindings in
+  // `platformHelpers.ts` (JSON-parse rejection, response arm, outer catch) and
+  // six more lookups, the same shape as `fetchPromise`.
+  // comment-gate-ok: 48 / 94 / 50 are the gate's own summary numbers (its
+  // `WIT host surface ops OK: … 94 guest-export lookups (50 bound)` line), which
+  // the two regexes below read back
   const { rc, out } = runGateAgainst((root) => {
     const path = join(root, "packages", "browser-glue", "src", "runtime", "platformHelpers.ts");
     const source = readFileSync(path, "utf8");
@@ -559,7 +566,7 @@ test("check_wit_ops.py: the per-file binding SET is pinned, not just its size", 
     );
   });
   assert.equal(rc, 1, "losing one binding must fail the GATE, not only the suite");
-  assert.match(out, /platformHelpers\.ts: expected 45 guest-object bindings, the scan found 44/, `got: ${out}`);
+  assert.match(out, /platformHelpers\.ts: expected 48 guest-object bindings, the scan found 47/, `got: ${out}`);
 });
 
 test("check_wit_ops.py: the scan's own base count is pinned", () => {
@@ -574,7 +581,7 @@ test("check_wit_ops.py: the scan's own base count is pinned", () => {
   const out = execFileSync("python3", [GATE, "--check"], { cwd: REPO, encoding: "utf8" });
   assert.match(
     out,
-    /88 guest-export lookups \(47 bound\) named correctly/,
+    /94 guest-export lookups \(50 bound\) named correctly/,
     `the scan base moved — update this pin only with a reason; got: ${out}`,
   );
 });
@@ -1038,7 +1045,7 @@ test("check_wit_ops.py: an excluded file is out of EVERY callback scan, inline i
   // An excluded file is out of scope, so this is GREEN — but the count must not
   // move either, which is what "out of the scan" means.
   assert.equal(rc, 0, `an excluded file must not be scanned; got: ${out}`);
-  assert.match(out, /88 guest-export lookups \(47 bound\)/, `the excluded file must not be counted; got: ${out}`);
+  assert.match(out, /94 guest-export lookups \(50 bound\)/, `the excluded file must not be counted; got: ${out}`);
 });
 
 test("check_wit_ops.py: an exclusion really takes a file out of the scan", () => {

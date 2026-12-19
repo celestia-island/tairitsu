@@ -601,7 +601,10 @@ def callback_scan_files() -> list[Path]:
 EXPECTED_BINDINGS_BY_FILE = {
     "eventTarget.ts": 1,
     "mediaQueryList.ts": 1,
-    "platformHelpers.ts": 45,
+    # 45 -> 48 when `fetch-promise-bytes` joined the promise bridge: one more
+    # producer, binding `promise-callbacks` three times like `fetchPromise`
+    # (the JSON-parse rejection, the response arm, the outer catch).
+    "platformHelpers.ts": 48,
 }
 
 

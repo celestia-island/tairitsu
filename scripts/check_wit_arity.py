@@ -205,7 +205,11 @@ NODE_TIMEOUT_SECONDS = 180
 # camelCase is the DOM method name; `tex-image-2d` would have made `texImage2d`
 # and thrown on every browser (the seam seat measured it).
 # EXPECTED_ARITY_ALLOWED stays 3: no allowance was added.
-EXPECTED_ARITY_COMPARED = 395
+# 395 -> 396 when `platform-helpers.fetch-promise-bytes` was wired: one declared
+# op, exported by the runtime as `fetchPromiseBytes(url, options)` — 2 parameters
+# against the WIT's 2, a call-through with no stub. `--list` grew by exactly 1 as
+# well: 675 -> 676. EXPECTED_ARITY_ALLOWED stays 3: no allowance was added.
+EXPECTED_ARITY_COMPARED = 396
 EXPECTED_ARITY_ALLOWED = 3
 # The mirror arm's pins, same shape and same rule (an EQUALITY, changed only with every
 # digit accounted for). 324 against the runtime's 364, every op of the difference named:
@@ -227,7 +231,9 @@ EXPECTED_ARITY_ALLOWED = 3
 # publishes no webgl glue. The three allowances are the three adapters the mirror arm
 # found disagreeing on the day it was wired (create-element, request-fullscreen: a trailing
 # `options` the adapter omits; exec-command: a recorded defect — see the mirror's tsv).
-EXPECTED_MIRROR_ARITY_COMPARED = 324
+# 324 -> 325 for the same reason as the runtime's 395 -> 396: the mirror exports
+# `fetchPromiseBytes(url, options)` too, so the two arms moved together.
+EXPECTED_MIRROR_ARITY_COMPARED = 325
 EXPECTED_MIRROR_ARITY_ALLOWED = 3
 
 # A reason shorter than this is a placeholder, and a placeholder is how an allowance list

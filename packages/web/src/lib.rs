@@ -33,7 +33,9 @@ pub use ssr::SsrPlatform;
 #[cfg(all(feature = "wit-bindings", target_family = "wasm"))]
 pub use wit_platform::prevent_event_default;
 #[cfg(all(feature = "wit-bindings", target_family = "wasm"))]
-pub use wit_platform::{fetch_text, fetch_text_with_options};
+pub use wit_platform::{
+    fetch_bytes, fetch_bytes_with_options, fetch_text, fetch_text_with_options,
+};
 #[cfg(feature = "wit-bindings")]
 pub use wit_platform::{
     get_pathname, push_state, replace_state, WitElement, WitEvent, WitPlatform,

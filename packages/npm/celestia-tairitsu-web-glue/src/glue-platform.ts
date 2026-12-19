@@ -335,6 +335,47 @@ export const platformHelpers_exports = {
     return id;
   },
 
+  fetchPromiseBytes(url: string, options: string | null) {
+    // The bytes sibling of `fetchPromise`: the same request, the same non-2xx
+    // rule, and the body handed to `on-promise-resolved-bytes` as a byte list
+    // instead of being decoded as text (a binary asset is not UTF-8, and the
+    // text arm delivers it replaced with U+FFFD, silently). Arm for arm the
+    // same as the runtime bridge's `fetchPromiseBytes`, which is the contract
+    // this mirror owes (#270).
+    const id = nextPromiseId();
+    const guest = () =>
+      globalThis.__wasmExports?.["tairitsu-browser:full/promise-callbacks@0.2.0"];
+    const reject = (message: string) => {
+      const handler = guest()?.onPromiseRejected;
+      if (handler) handler(id, message);
+    };
+    let opts: RequestInit | undefined;
+    if (options) {
+      try {
+        opts = JSON.parse(options);
+      } catch (error) {
+        reject(rejectionText(error));
+        return id;
+      }
+    }
+    fetch(url, opts)
+      .then((resp) => {
+        if (!resp.ok) {
+          reject(resp.status + " " + resp.statusText);
+          return;
+        }
+        resp
+          .arrayBuffer()
+          .then((buffer) => {
+            const handler = guest()?.onPromiseResolvedBytes;
+            if (handler) handler(id, new Uint8Array(buffer));
+          })
+          .catch((error) => reject(rejectionText(error)));
+      })
+      .catch((error) => reject(rejectionText(error)));
+    return id;
+  },
+
   getGeolocationHandle() {
     return 0n;
   },

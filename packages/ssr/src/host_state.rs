@@ -371,6 +371,14 @@ impl crate::bindings::PlatformHelpersHost for SsrHostState {
         0
     }
 
+    /// The bytes sibling of `fetch_promise` (WIT `fetch-promise-bytes`): the SSR
+    /// host has no network, so like `fetch_promise` it mints no promise — `0`,
+    /// the id nothing is registered under, so neither `on-promise-resolved-bytes`
+    /// nor `on-promise-rejected` ever fires for it.
+    fn fetch_promise_bytes(&mut self, _url: String, _options: Option<String>) -> u64 {
+        0
+    }
+
     fn prefers_dark_mode(&mut self) -> bool {
         false
     }
