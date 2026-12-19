@@ -110,6 +110,12 @@ interface video-frame-callbacks {
 /// Promise callback - host delivers promise resolution/rejection to the component.
 interface promise-callbacks {
     on-promise-resolved: func(promise-id: u64, value: string);
+    /// The bytes sibling of `on-promise-resolved`: the body of a promise minted
+    /// by `platform-helpers.fetch-promise-bytes`, byte for byte. A binary asset
+    /// (a glb) cannot go through `on-promise-resolved` — its value is a `string`,
+    /// and bytes that are not UTF-8 arrive there replaced, with no error anywhere.
+    /// A failure still reports through `on-promise-rejected`, like every promise.
+    on-promise-resolved-bytes: func(promise-id: u64, value: list<u8>);
     on-promise-rejected: func(promise-id: u64, error: string);
 }
 

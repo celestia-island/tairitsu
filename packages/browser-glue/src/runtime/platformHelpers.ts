@@ -406,6 +406,71 @@ export const platformHelpers_exports = {
     return id;
   },
 
+  fetchPromiseBytes(url: string, options: string | null) {
+    const id = globalThis.__nextHandle++;
+    let opts: RequestInit | undefined;
+    if (options) {
+      try {
+        opts = JSON.parse(options);
+      } catch (error) {
+        if (
+          globalThis.__wasmExports &&
+          globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]
+        ) {
+          const guest =
+            globalThis.__wasmExports?.["tairitsu-browser:full/promise-callbacks@0.2.0"];
+          const handler = guest?.onPromiseRejected;
+          if (handler) handler(id, rejectionText(error));
+        }
+        return id;
+      }
+    }
+    fetch(url, opts)
+      .then((resp) => {
+        if (
+          globalThis.__wasmExports &&
+          globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]
+        ) {
+          const guest =
+            globalThis.__wasmExports?.["tairitsu-browser:full/promise-callbacks@0.2.0"];
+          // The body, as BYTES: `fetch-promise-bytes` is `fetch-promise` with the
+          // body delivered through `on-promise-resolved-bytes` (a `list<u8>`) instead
+          // of `on-promise-resolved` (a `string`). `fetchPromise` decodes the body as
+          // text, and a binary asset — a glb — is not UTF-8: its bytes arrived as
+          // U+FFFD with no error anywhere, so a scene loader could not tell a broken
+          // download from a good one. The status rule is the same one: a non-2xx is a
+          // rejection carrying the status, through the same `on-promise-rejected`.
+          const reject = (message: string) => {
+            const handler = guest?.onPromiseRejected;
+            if (handler) handler(id, message);
+          };
+          if (!resp.ok) {
+            reject(resp.status + " " + resp.statusText);
+            return;
+          }
+          resp
+            .arrayBuffer()
+            .then((buffer) => {
+              const handler = guest?.onPromiseResolvedBytes;
+              if (handler) handler(id, new Uint8Array(buffer));
+            })
+            .catch((error) => reject(rejectionText(error)));
+        }
+      })
+      .catch((error) => {
+        if (
+          globalThis.__wasmExports &&
+          globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]
+        ) {
+          const guest =
+            globalThis.__wasmExports?.["tairitsu-browser:full/promise-callbacks@0.2.0"];
+          const handler = guest?.onPromiseRejected;
+          if (handler) handler(id, rejectionText(error));
+        }
+      });
+    return id;
+  },
+
   getGeolocationHandle() {
     return 0n;
   },

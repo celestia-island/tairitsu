@@ -108,6 +108,12 @@ interface video-frame-callbacks {
 
 interface promise-callbacks {
     on-promise-resolved: func(promise-id: u64, value: string);
+    /// The bytes sibling of `on-promise-resolved`: the body of a promise minted
+    /// by `platform-helpers.fetch-promise-bytes`, byte for byte. A binary asset
+    /// (a glb) cannot go through `on-promise-resolved` — its value is a `string`,
+    /// and bytes that are not UTF-8 arrive there replaced, with no error anywhere.
+    /// A failure still reports through `on-promise-rejected`, like every promise.
+    on-promise-resolved-bytes: func(promise-id: u64, value: list<u8>);
     on-promise-rejected: func(promise-id: u64, error: string);
 }
 
@@ -212,6 +218,17 @@ interface platform-helpers {
     /// Create a promise from fetch().
     /// Returns a promise-id that can be polled.
     fetch-promise: func(url: string, options: option<string>) -> u64;
+
+    /// Create a promise from fetch() and deliver the body as bytes.
+    ///
+    /// The same request as `fetch-promise` (same `options`; a non-2xx answer is
+    /// still a rejection through `on-promise-rejected`, carrying the status), but a
+    /// 2xx body is handed to `on-promise-resolved-bytes` as `list<u8>` instead of
+    /// being decoded as text. This is the path for a binary asset such as a glb:
+    /// through `fetch-promise` its bytes are not UTF-8 and arrive replaced with
+    /// U+FFFD, silently.
+    /// Returns a promise-id that can be polled.
+    fetch-promise-bytes: func(url: string, options: option<string>) -> u64;
 
     // -- Geolocation (callback-based, no promise needed) --
 

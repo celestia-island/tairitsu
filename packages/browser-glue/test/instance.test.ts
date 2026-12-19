@@ -581,11 +581,13 @@ test("the build-time glue modules are real ESM with named exports (W5)", async (
   // 377 -> 408 when its WebGL 2 half joined (tairitsu #268): 31 more ops on the
   // same interface, same count of interfaces. The pin was not moved with them
   // and the test read red on master until this.
+  // 408 -> 409 when `platform-helpers.fetch-promise-bytes` joined the promise
+  // bridge: one op on an interface that was already wired.
   const total = files.reduce(async (sumPromise, name) => {
     const source = await readFile(join(glueDir, name), "utf8");
     return (await sumPromise) + (source.match(/^export const /gm) || []).length;
   }, Promise.resolve(0));
-  assert.equal(await total, 408, "the emitted export surface changed");
+  assert.equal(await total, 409, "the emitted export surface changed");
 
   const manifest = JSON.parse(await readFile(join(glueDir, "manifest.json"), "utf8"));
   assert.ok(manifest.interfaces.length >= 20);

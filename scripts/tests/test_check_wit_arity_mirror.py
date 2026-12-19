@@ -36,13 +36,14 @@ MIRROR = REPO / "packages" / "npm" / "celestia-tairitsu-web-glue"
 
 # The runtime arm's summary, pinned by its own suite; the mirror arm's summary, pinned here.
 # 31/609/329 -> 32/644/364 when the handwritten WebGL subset was wired (#263),
-# -> 675/395 when its WebGL 2 half joined (#268):
+# -> 675/395 when its WebGL 2 half joined (#268), -> 676/396 when
+# `fetch-promise-bytes` joined (#271):
 # one interface, 35 ops, every one a call-through — the same delta the runtime's own
 # `test/wit-arity.test.ts` pins.
-RUNTIME_OK = re.compile(r"WIT arity OK: 32 wired interfaces, 675 declared ops \(395 compared\b")
+RUNTIME_OK = re.compile(r"WIT arity OK: 32 wired interfaces, 676 declared ops \(396 compared\b")
 MIRROR_OK = re.compile(
-    r"WIT arity OK \(mirror\): 30 table interfaces, 608 declared ops "
-    r"\(324 compared with the mirror tables, 284 not implemented\), "
+    r"WIT arity OK \(mirror\): 30 table interfaces, 609 declared ops "
+    r"\(325 compared with the mirror tables, 284 not implemented\), "
     r"3 mirror arity allowances \(3/3 in force\)"
 )
 
@@ -217,11 +218,11 @@ def test_mirror_compared_count_is_an_equality(tree: Path) -> None:
     # MUT: mirror-compared-count-is-a-floor -- turning the pin into `>=` (or deleting it)
     # leaves this red-free
     gate = tree / "scripts" / "check_wit_arity.py"
-    patch(gate, "EXPECTED_MIRROR_ARITY_COMPARED = 324", "EXPECTED_MIRROR_ARITY_COMPARED = 323")
+    patch(gate, "EXPECTED_MIRROR_ARITY_COMPARED = 325", "EXPECTED_MIRROR_ARITY_COMPARED = 324")
     completed = run_gate(tree, "--check", "--mirror")
     assert completed.returncode == 1, output(completed)
     assert re.search(
-        r"the mirror arity arm compared 324 implemented ops, expected 323", output(completed)
+        r"the mirror arity arm compared 325 implemented ops, expected 324", output(completed)
     ), output(completed)
 
 

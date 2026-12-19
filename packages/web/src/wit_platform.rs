@@ -871,6 +871,112 @@ pub(crate) enum LiveWrite {
     Selected(bool),
 }
 
+/// The bytes half of the promise bridge's bookkeeping — the part that touches
+/// no WIT import, so it compiles (and is testable) on a native host, for the
+/// reason `event_callbacks` gives.
+///
+/// [`fetch_bytes`](super::fetch_bytes) registers a completion in a table keyed
+/// by the promise id the host minted; the host settles it by calling the
+/// guest's `on-promise-resolved-bytes` with the body, or `on-promise-rejected`
+/// for a non-2xx answer, a refused connection or a malformed options string.
+/// That rejection op serves the text table too, so a rejection looks the id up
+/// here after the text table had no entry for it.
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) mod promise_bytes {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::thread::LocalKey;
+
+    /// What `fetch_bytes` wants back: the body as raw bytes, or the error text.
+    pub(crate) type BytesCallback = Box<dyn FnOnce(Result<Vec<u8>, String>)>;
+
+    /// The table `fetch_bytes` registers into: one entry per in-flight promise.
+    pub(crate) type BytesTable = RefCell<HashMap<u64, BytesCallback>>;
+
+    /// Take the callback registered for `promise_id` and settle it with `result`.
+    ///
+    /// The callback is taken out of the table BEFORE it runs: a `RefCell` guard
+    /// held across the call would make a callback that fetches again (a glb that
+    /// names a texture, fetched in turn) re-enter the same cell and panic with
+    /// "already borrowed" — the discipline `on_promise_resolved` documents, in
+    /// one place for both bytes arms. An unknown id (never registered, or
+    /// settled twice) is a no-op, as it is for the text table. Returns whether a
+    /// callback ran.
+    pub(crate) fn settle(
+        table: &'static LocalKey<BytesTable>,
+        promise_id: u64,
+        result: Result<Vec<u8>, String>,
+    ) -> bool {
+        let callback = table.with(|m| m.borrow_mut().remove(&promise_id));
+        match callback {
+            Some(callback) => {
+                callback(result);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The `options` argument to hand the bridge, or the reason there is none
+    /// to hand it.
+    ///
+    /// The glue parses the string with `JSON.parse` and, for one it cannot
+    /// read, rejects SYNCHRONOUSLY — before `fetch-promise` /
+    /// `fetch-promise-bytes` has returned the id the callback would be
+    /// registered under. A string the bridge would refuse must therefore never
+    /// reach the bridge: it is reported to the caller here instead.
+    ///
+    /// An EMPTY string becomes `None`, because the glue's own guard is
+    /// `if (options)` and an empty string means `no options` to it. Answering
+    /// `Err` here would turn a request that used to succeed into an error.
+    ///
+    /// A string that parses but is not an object (`"null"`, `"3"`) is passed
+    /// through, exactly as the glue passes it: whether it is a usable
+    /// `RequestInit` is `fetch`'s answer, not this function's.
+    ///
+    /// The error text is spelled the way the glue's `rejectionText` spells a
+    /// `SyntaxError` (prefix and all), so a caller branching on that prefix
+    /// sees one shape whichever side turned the string away. What follows the
+    /// prefix comes from a different JSON parser than the browser's and may
+    /// word the same mistake differently.
+    pub(crate) fn options_for_the_bridge(options: &str) -> Result<Option<&str>, String> {
+        if options.is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str::<serde_json::Value>(options)
+            .map(|_| Some(options))
+            .map_err(|error| format!("SyntaxError: {error}"))
+    }
+
+    /// Mint the bridge's promise id and register the callback for it — unless
+    /// the options string is one the bridge would refuse, in which case `fail`
+    /// is called with the reason and the bridge is not touched at all.
+    ///
+    /// One function for both wrappers (text and bytes): the ordering it holds
+    /// is the whole fix — check first, mint second, register third — and a
+    /// second copy of it is a second chance to get that order backwards. It is
+    /// generic over three closures so the ordering can be pinned on the host,
+    /// where the wasm-only wrappers are not compiled: a refused string must
+    /// answer `false` and must never call `call` or `register`.
+    pub(crate) fn start_with_options<F, R, E>(options: &str, call: F, register: R, fail: E) -> bool
+    where
+        F: FnOnce(Option<&str>) -> u64,
+        R: FnOnce(u64),
+        E: FnOnce(String),
+    {
+        match options_for_the_bridge(options) {
+            Ok(for_the_bridge) => {
+                register(call(for_the_bridge));
+                true
+            }
+            Err(problem) => {
+                fail(problem);
+                false
+            }
+        }
+    }
+}
+
 /// The live write that goes with `attribute` being written (`Some(text)`) or
 /// removed (`None`) on a `tag` element; `input_type` is an `input`'s type.
 #[cfg(any(target_family = "wasm", test))]
@@ -1108,6 +1214,7 @@ pub mod wasm_impl {
         static WINDOW_RESIZE_CALLBACKS: RefCell<HashMap<u64, WindowResizeCallback>> = RefCell::new(HashMap::new());
         static VIDEO_FRAME_CALLBACKS: RefCell<HashMap<u64, VideoFrameCallback>> = RefCell::new(HashMap::new());
         pub(super) static PROMISE_CALLBACKS: RefCell<HashMap<u64, Box<dyn FnOnce(Result<String, String>)>>> = RefCell::new(HashMap::new());
+        pub(super) static PROMISE_BYTES_CALLBACKS: super::promise_bytes::BytesTable = RefCell::new(HashMap::new());
         static GEO_CALLBACKS: RefCell<HashMap<u64, GeoCallback>> = RefCell::new(HashMap::new());
         static FILE_READER_CALLBACKS: RefCell<HashMap<u64, Box<dyn FnOnce(Result<String, String>)>>> = RefCell::new(HashMap::new());
         static FILE_READER_BIN_CALLBACKS: RefCell<HashMap<u64, Box<dyn FnOnce(Result<Vec<u8>, String>)>>> = RefCell::new(HashMap::new());
@@ -1618,11 +1725,25 @@ pub mod wasm_impl {
             }
         }
 
+        /// `on-promise-resolved-bytes(promise-id, value: list<u8>)`: the body of a
+        /// promise minted by `fetch-promise-bytes`, byte for byte — the guest-side
+        /// half of `fetch_bytes`. The bytes are handed over as they came: nothing
+        /// here decodes them, which is the whole point (the text arm's `String`
+        /// cannot carry a byte that is not UTF-8).
+        fn on_promise_resolved_bytes(promise_id: u64, value: Vec<u8>) {
+            super::promise_bytes::settle(&PROMISE_BYTES_CALLBACKS, promise_id, Ok(value));
+        }
+
         fn on_promise_rejected(promise_id: u64, error: String) {
             let callback = PROMISE_CALLBACKS.with(|m| m.borrow_mut().remove(&promise_id));
             if let Some(callback) = callback {
                 callback(Err(error));
+                return;
             }
+            // One rejection op serves both tables: a `fetch-promise-bytes` failure
+            // (a non-2xx, a refused connection, a malformed options string) lands
+            // here too, once the text table has no entry for the id.
+            super::promise_bytes::settle(&PROMISE_BYTES_CALLBACKS, promise_id, Err(error));
         }
     }
 
@@ -3018,7 +3139,9 @@ pub mod wasm_impl {
             transpose: bool,
             data: &[f32],
         ) {
-            bindings::tairitsu_browser::full::webgl::uniform_matrix_4fv(ctx, location, transpose, data);
+            bindings::tairitsu_browser::full::webgl::uniform_matrix_4fv(
+                ctx, location, transpose, data,
+            );
         }
 
         fn webgl_uniform_matrix_3fv(
@@ -3028,14 +3151,23 @@ pub mod wasm_impl {
             transpose: bool,
             data: &[f32],
         ) {
-            bindings::tairitsu_browser::full::webgl::uniform_matrix_3fv(ctx, location, transpose, data);
+            bindings::tairitsu_browser::full::webgl::uniform_matrix_3fv(
+                ctx, location, transpose, data,
+            );
         }
 
         fn webgl_uniform_2i(&self, ctx: WebGLContext, location: WebGLObject, x: i32, y: i32) {
             bindings::tairitsu_browser::full::webgl::uniform_2i(ctx, location, x, y);
         }
 
-        fn webgl_uniform_3i(&self, ctx: WebGLContext, location: WebGLObject, x: i32, y: i32, z: i32) {
+        fn webgl_uniform_3i(
+            &self,
+            ctx: WebGLContext,
+            location: WebGLObject,
+            x: i32,
+            y: i32,
+            z: i32,
+        ) {
             bindings::tairitsu_browser::full::webgl::uniform_3i(ctx, location, x, y, z);
         }
 
@@ -3081,12 +3213,7 @@ pub mod wasm_impl {
             level: i32,
         ) {
             bindings::tairitsu_browser::full::webgl::framebuffer_texture2_d(
-                ctx,
-                target,
-                attachment,
-                textarget,
-                texture,
-                level,
+                ctx, target, attachment, textarget, texture, level,
             );
         }
 
@@ -3108,12 +3235,7 @@ pub mod wasm_impl {
             instances: i32,
         ) {
             bindings::tairitsu_browser::full::webgl::draw_elements_instanced(
-                ctx,
-                mode,
-                count,
-                kind,
-                offset,
-                instances,
+                ctx, mode, count, kind, offset, instances,
             );
         }
 
@@ -3126,11 +3248,7 @@ pub mod wasm_impl {
             instances: i32,
         ) {
             bindings::tairitsu_browser::full::webgl::draw_arrays_instanced(
-                ctx,
-                mode,
-                first,
-                count,
-                instances,
+                ctx, mode, first, count, instances,
             );
         }
 
@@ -4342,7 +4460,7 @@ pub fn ws_close(conn: &WsConnection, code: Option<u16>, reason: Option<&str>) {
 /// A non-2xx answer is an `Err` whose message carries the status (the bridge
 /// used to resolve with the status line as the body, so a 404 arrived as a
 /// document reading "404 Not Found"). The body is text: a binary asset needs
-/// a bytes path, which this does not yet offer.
+/// [`fetch_bytes`], which delivers the same body undecoded.
 #[cfg(all(feature = "wit-bindings", target_family = "wasm"))]
 pub fn fetch_text(url: &str, on_complete: Box<dyn FnOnce(Result<String, String>)>) {
     let promise_id =
@@ -4358,19 +4476,373 @@ pub fn fetch_text_with_options(
     options: &str,
     on_complete: Box<dyn FnOnce(Result<String, String>)>,
 ) {
-    let promise_id = wasm_impl::bindings::tairitsu_browser::full::platform_helpers::fetch_promise(
-        url,
-        Some(options),
+    // Check first, mint second, register third. A string the bridge would
+    // refuse SYNCHRONOUSLY is handed to the caller here and no promise id is
+    // ever minted for it — through the same shared function the bytes wrapper
+    // below uses, so the two arms cannot drift apart.
+    let mut slot = Some(on_complete);
+    let mut failure = None;
+    let started = crate::wit_platform::promise_bytes::start_with_options(
+        options,
+        |for_the_bridge| {
+            wasm_impl::bindings::tairitsu_browser::full::platform_helpers::fetch_promise(
+                url,
+                for_the_bridge,
+            )
+        },
+        |promise_id| {
+            if let Some(callback) = slot.take() {
+                wasm_impl::PROMISE_CALLBACKS.with(|m| {
+                    m.borrow_mut().insert(promise_id, callback);
+                });
+            }
+        },
+        |problem| failure = Some(problem),
     );
-    wasm_impl::PROMISE_CALLBACKS.with(|m| {
+    if let (false, Some(problem), Some(callback)) = (started, failure, slot.take()) {
+        callback(Err(problem))
+    }
+}
+
+/// Fetches `url` and hands `on_complete` the body as raw bytes, or the error.
+///
+/// The bytes sibling of [`fetch_text`]: the body crosses the bridge as
+/// `list<u8>` (`on-promise-resolved-bytes`), so a glb or any other binary asset
+/// arrives byte for byte. Through `fetch_text` the same body is decoded as
+/// UTF-8 and every byte that is not UTF-8 is replaced with U+FFFD — silently,
+/// with no error on either side. The status rule is the same as `fetch_text`'s:
+/// a non-2xx answer is an `Err` whose message carries the status. An empty body
+/// is `Ok(Vec::new())`.
+#[cfg(all(feature = "wit-bindings", target_family = "wasm"))]
+pub fn fetch_bytes(url: &str, on_complete: Box<dyn FnOnce(Result<Vec<u8>, String>)>) {
+    let promise_id =
+        wasm_impl::bindings::tairitsu_browser::full::platform_helpers::fetch_promise_bytes(
+            url, None,
+        );
+    wasm_impl::PROMISE_BYTES_CALLBACKS.with(|m| {
         m.borrow_mut().insert(promise_id, on_complete);
     });
+}
+
+/// [`fetch_bytes`] with request options: a JSON `RequestInit` string the bridge
+/// parses (`{"method": "GET"}`). A string that does not parse is a rejection
+/// whose text names the `SyntaxError`, not a panic — the caller only receives a
+/// promise id.
+#[cfg(all(feature = "wit-bindings", target_family = "wasm"))]
+pub fn fetch_bytes_with_options(
+    url: &str,
+    options: &str,
+    on_complete: Box<dyn FnOnce(Result<Vec<u8>, String>)>,
+) {
+    // The same ordering as `fetch_text_with_options`, through the same shared
+    // function: check first, mint second, register third.
+    let mut slot = Some(on_complete);
+    let mut failure = None;
+    let started = crate::wit_platform::promise_bytes::start_with_options(
+        options,
+        |for_the_bridge| {
+            wasm_impl::bindings::tairitsu_browser::full::platform_helpers::fetch_promise_bytes(
+                url,
+                for_the_bridge,
+            )
+        },
+        |promise_id| {
+            if let Some(callback) = slot.take() {
+                wasm_impl::PROMISE_BYTES_CALLBACKS.with(|m| {
+                    m.borrow_mut().insert(promise_id, callback);
+                });
+            }
+        },
+        |problem| failure = Some(problem),
+    );
+    if let (false, Some(problem), Some(callback)) = (started, failure, slot.take()) {
+        callback(Err(problem))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use tairitsu_vdom::{Classes, Patch, Style, VElement, VNode, VText};
 
+    // -- Promise bytes dispatch (the host-testable half) ---------------------
+    //
+    // `fetch_bytes` and the `Guest` arms that settle it are wasm-only (they call
+    // the generated bindings), but the bookkeeping they share is a pure function
+    // over the table, so it is pinned here on the native host: the bytes pass
+    // through undecoded, a rejection arrives as `Err`, the callback is taken
+    // before it runs, and an unknown id is a no-op.
+
+    mod promise_bytes {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+
+        use super::super::promise_bytes::{settle, BytesCallback, BytesTable};
+
+        /// What each callback recorded: the id it settled and what it got.
+        type Received = Vec<(u64, Result<Vec<u8>, String>)>;
+
+        thread_local! {
+            static TABLE: BytesTable = RefCell::new(HashMap::new());
+            static RECEIVED: RefCell<Received> = const { RefCell::new(Vec::new()) };
+        }
+
+        fn clear() {
+            TABLE.with(|m| m.borrow_mut().clear());
+            RECEIVED.with(|r| r.borrow_mut().clear());
+        }
+
+        /// Register, under `promise_id`, a callback that records what it got.
+        fn register(promise_id: u64) {
+            TABLE.with(|m| {
+                m.borrow_mut().insert(
+                    promise_id,
+                    Box::new(move |result| {
+                        RECEIVED.with(|r| r.borrow_mut().push((promise_id, result)));
+                    }) as BytesCallback,
+                )
+            });
+        }
+
+        fn received() -> Vec<(u64, Result<Vec<u8>, String>)> {
+            RECEIVED.with(|r| r.borrow().clone())
+        }
+
+        #[test]
+        fn settle_hands_over_the_exact_bytes() {
+            // A glb's first bytes, the non-UTF-8 ones included: nothing on this
+            // path decodes them, which a `String` could not say.
+            // MUT: bytes-settle-decodes-as-text (settle the entry with
+            // `String::from_utf8_lossy(value).into_owned().into_bytes()` and the
+            // non-UTF-8 bytes come back as EF BF BD, the U+FFFD replacement)
+            clear();
+            register(7);
+            let bytes: Vec<u8> = vec![
+                0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00, 0xff, 0xfe, 0x80, 0xc0, 0x00, 0x0d,
+                0x1a, 0x0a,
+            ];
+            assert!(settle(&TABLE, 7, Ok(bytes.clone())));
+            assert_eq!(received(), vec![(7, Ok(bytes))]);
+        }
+
+        #[test]
+        fn settle_an_empty_body_is_ok_and_empty() {
+            // Zero bytes is a valid answer: `Ok(Vec::new())`, not an `Err` and not
+            // a missing callback.
+            // MUT: bytes-settle-empty-is-err (settle an empty `Ok` as
+            // `Err("empty body".into())` and this reds on the `Ok`)
+            clear();
+            register(1);
+            assert!(settle(&TABLE, 1, Ok(Vec::new())));
+            assert_eq!(received(), vec![(1, Ok(Vec::new()))]);
+        }
+
+        #[test]
+        fn settle_a_rejection_as_the_error_text() {
+            // The shared `on-promise-rejected` lands here for a bytes promise —
+            // a non-2xx, a refused connection, a malformed options string — with
+            // the text the bridge spelled.
+            clear();
+            register(2);
+            assert!(settle(&TABLE, 2, Err("404 Not Found".to_string())));
+            assert_eq!(received(), vec![(2, Err("404 Not Found".to_string()))]);
+        }
+
+        #[test]
+        fn settle_takes_the_callback_so_a_second_settle_is_a_no_op() {
+            // The entry is removed when it settles, so a host that reports the
+            // same promise twice reaches the guest once.
+            clear();
+            register(3);
+            assert!(settle(&TABLE, 3, Ok(vec![1])));
+            assert!(
+                !settle(&TABLE, 3, Ok(vec![2])),
+                "the second report finds no callback"
+            );
+            assert_eq!(received(), vec![(3, Ok(vec![1]))]);
+            assert!(
+                TABLE.with(|m| m.borrow().is_empty()),
+                "empty after settling"
+            );
+        }
+
+        #[test]
+        fn settle_an_unknown_id_is_a_no_op() {
+            // Never registered, or already settled: nothing runs and nothing
+            // panics — the host may report an id this instance did not mint.
+            // MUT: bytes-settle-panics-on-unknown-id (make the `None` arm panic
+            // and this reds on the panic)
+            clear();
+            assert!(!settle(&TABLE, 42, Ok(Vec::new())));
+            assert!(received().is_empty());
+        }
+
+        #[test]
+        fn settle_runs_the_callback_without_holding_the_table() {
+            // A callback that fetches again (a glb naming a texture) registers
+            // into the SAME table while it runs; the borrow must be gone by then
+            // or the RefCell panics with "already borrowed" — the re-entry the
+            // text arm documents from a real incident.
+            // MUT: bytes-settle-holds-the-borrow (run the callback inside
+            // `table.with(|m| …)` with `if let Some(c) = m.borrow_mut().remove(..)`
+            // — the `if let` keeps the guard for the block — and this reds on
+            // "already borrowed")
+            clear();
+            TABLE.with(|m| {
+                m.borrow_mut()
+                    .insert(5, Box::new(|_result| register(6)) as BytesCallback);
+            });
+            assert!(settle(&TABLE, 5, Ok(Vec::new())));
+            assert!(
+                TABLE.with(|m| m.borrow().contains_key(&6)),
+                "the nested registration landed"
+            );
+            // The nested entry is a live promise: it settles normally afterwards.
+            assert!(settle(&TABLE, 6, Ok(vec![9])));
+            assert_eq!(received(), vec![(6, Ok(vec![9]))]);
+        }
+
+        // Both `_with_options` wrappers must go through `start_with_options` —
+        // that is where the check-before-mint order lives, and a wrapper that
+        // mints and registers on its own would re-create the stranded-callback
+        // bug the shared function exists to prevent (the seat measured the
+        // bypass staying green on every host gate, because the wrappers are
+        // wasm-only). This pin is source-level, the weakest kind: it catches
+        // the accidental rewrite, not a deliberate one.
+        // MUT: wrapper-drops-start-with-options — rewriting either wrapper to
+        // mint+register directly reds this.
+        #[test]
+        fn both_with_options_wrappers_go_through_the_shared_order() {
+            let source = include_str!("wit_platform.rs");
+            for wrapper in [
+                "fn fetch_text_with_options(",
+                "fn fetch_bytes_with_options(",
+            ] {
+                let at = source
+                    .find(wrapper)
+                    .unwrap_or_else(|| panic!("{wrapper} is in this file"));
+                let body = &source[at..];
+                let end = body
+                    .find(
+                        "
+}",
+                    )
+                    .expect("the wrapper ends");
+                assert!(
+                    body[..end].contains("start_with_options"),
+                    "{wrapper} goes through the shared ordering",
+                );
+            }
+        }
+
+        // The bridge rejects a string JSON.parse cannot read BEFORE returning
+        // the promise id, so a wrapper must recognise that string first. These
+        // cases are the bridge's own rule: a JSON document passes, an EMPTY
+        // string means `no options` (the glue's `if (options)` guard skips it),
+        // and a string that is not JSON is refused with a SyntaxError-shaped
+        // text so a caller branching on that prefix sees one shape.
+        // MUT: options-always-pass — answering Ok for everything reds the
+        // refusals; MUT: empty-string-refused — refusing `""` reds the empty
+        // case; MUT: options-reject-non-object — refusing `"null"` reds an
+        // acceptance arm.
+        #[test]
+        fn options_for_the_bridge_answers_the_bridge_s_own_question() {
+            use super::super::promise_bytes::options_for_the_bridge;
+            for good in [
+                r#"{"method":"GET"}"#,
+                "null",
+                "3",
+                r#"[]"#,
+                "  {\"headers\":{}}  ",
+            ] {
+                assert_eq!(
+                    options_for_the_bridge(good).unwrap(),
+                    Some(good),
+                    "the bridge accepts {good:?}, so must this check"
+                );
+            }
+            // An empty string is `no options` to the bridge, not a parse error:
+            // it is handed on as `None` rather than refused.
+            assert_eq!(options_for_the_bridge("").unwrap(), None);
+            for bad in ["{", "not json", r#"{"method":}"#] {
+                let problem = options_for_the_bridge(bad).unwrap_err();
+                assert!(
+                    problem.starts_with("SyntaxError:"),
+                    "the refusal is spelled like the bridge's: {problem}"
+                );
+            }
+        }
+
+        // The ordering the two wrappers hold, pinned where it can be tested:
+        // check first, mint the id second, register the callback third. A
+        // refused string must never reach `call` or `register` (minting an id
+        // for it would then be left in the table with nothing able to settle
+        // it), and an accepted one must register the id `call` returned.
+        // MUT: order-mint-before-check — minting first and refusing after reds
+        // the `called` assertion; MUT: refuse-without-calling-fail — dropping
+        // the `fail` call reds the `refusal` assertion.
+        #[test]
+        fn start_with_options_checks_before_it_mints_and_registers() {
+            use super::super::promise_bytes::start_with_options;
+
+            let mut called = Vec::new();
+            let mut registered = Vec::new();
+            let mut refusal = None;
+            let started = start_with_options(
+                r#"{"method":"POST"}"#,
+                |for_the_bridge| {
+                    called.push(for_the_bridge.map(str::to_string));
+                    41
+                },
+                |id| registered.push(id),
+                |problem| refusal = Some(problem),
+            );
+            assert!(started, "a JSON options string starts the request");
+            assert_eq!(called, vec![Some(r#"{"method":"POST"}"#.to_string())]);
+            assert_eq!(registered, vec![41], "the id `call` returned is registered");
+            assert_eq!(refusal, None);
+
+            let mut called = Vec::new();
+            let mut registered = Vec::new();
+            let mut refusal = None;
+            let started = start_with_options(
+                "{bad}",
+                |for_the_bridge| {
+                    called.push(for_the_bridge.map(str::to_string));
+                    42
+                },
+                |id| registered.push(id),
+                |problem| refusal = Some(problem),
+            );
+            assert!(!started, "a string the bridge refuses never starts");
+            assert!(
+                called.is_empty(),
+                "and never mints a promise id: {called:?}"
+            );
+            assert!(
+                registered.is_empty(),
+                "and registers nothing: {registered:?}"
+            );
+            let refusal = refusal.expect("the caller is told why");
+            assert!(refusal.starts_with("SyntaxError:"), "{refusal}");
+
+            // An empty string is `no options`: the bridge is called with
+            // `None` and the callback is registered.
+            let mut called = Vec::new();
+            let mut registered = Vec::new();
+            let started = start_with_options(
+                "",
+                |for_the_bridge| {
+                    called.push(for_the_bridge.map(str::to_string));
+                    43
+                },
+                |id| registered.push(id),
+                |_problem| panic!("an empty string is not a refusal"),
+            );
+            assert!(started);
+            assert_eq!(called, vec![None]);
+            assert_eq!(registered, vec![43]);
+        }
+    }
     /// Run a sibling batch against a list of labels, in the order the applier
     /// would use. Only the two structural ops move nodes; every other patch is
     /// count-neutral, so it is a no-op on the model.
