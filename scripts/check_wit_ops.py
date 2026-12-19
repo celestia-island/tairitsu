@@ -682,8 +682,8 @@ def callback_sites() -> tuple[list[tuple[str, int, str, str, str]], int]:
       BASE, so a rewrite that shrinks what the scan sees is red even when the
       remaining sites are all clean.
 
-    In the tree as it stands there are no inline lookups and 88 lookups in total
-    (47 of them bound), so
+    In the tree as it stands there are no inline lookups and 94 lookups in total
+    (50 of them bound), so
     the inline branch of `callback_problems` is a guard for the shape the original
     defect was written in rather than a live producer of findings — kept, and
     pinned by `media-query.test.ts`'s "WRAPPED inline shape" control.

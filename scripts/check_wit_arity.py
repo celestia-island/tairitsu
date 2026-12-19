@@ -112,9 +112,9 @@ Usage:
     python3 scripts/check_wit_arity.py --check     # the gate (runs --selftest first)
     python3 scripts/check_wit_arity.py --selftest  # the WIT parameter counter, on shapes
     python3 scripts/check_wit_arity.py --check --mirror   # both implementations
-    python3 scripts/check_wit_arity.py --list            # every DECLARED op (675 today)
-    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 395)
-    python3 scripts/check_wit_arity.py --list-compared --mirror   # the mirror's pin: 324
+    python3 scripts/check_wit_arity.py --list            # every DECLARED op (676 today)
+    python3 scripts/check_wit_arity.py --list-compared   # only the compared ops (the pin: 396)
+    python3 scripts/check_wit_arity.py --list-compared --mirror   # the mirror's pin: 325
     python3 scripts/check_wit_arity.py --audit           # every file read, and its phase
 """
 
@@ -164,7 +164,7 @@ NODE_TIMEOUT_SECONDS = 180
 #
 # HOW TO UPDATE (a deliberate edit, never a blind bump):
 #   1. EXPECTED_ARITY_COMPARED = `python3 scripts/check_wit_arity.py --list-compared | wc -l`
-#      (395 today). NOT `--list`: that prints every declared op including the ~280 nobody
+#      (396 today). NOT `--list`: that prints every declared op including the ~280 nobody
 #      implements, and its count is not the number this pin holds.
 #      EXPECTED_ARITY_ALLOWED  = `grep -cv '^#' packages/browser-glue/wit-arity-allow.tsv`.
 #      The failing finding prints both numbers too, so a mismatch is self-describing;
