@@ -4701,6 +4701,39 @@ mod tests {
             assert_eq!(received(), vec![(6, Ok(vec![9]))]);
         }
 
+        // Both `_with_options` wrappers must go through `start_with_options` —
+        // that is where the check-before-mint order lives, and a wrapper that
+        // mints and registers on its own would re-create the stranded-callback
+        // bug the shared function exists to prevent (the seat measured the
+        // bypass staying green on every host gate, because the wrappers are
+        // wasm-only). This pin is source-level, the weakest kind: it catches
+        // the accidental rewrite, not a deliberate one.
+        // MUT: wrapper-drops-start-with-options — rewriting either wrapper to
+        // mint+register directly reds this.
+        #[test]
+        fn both_with_options_wrappers_go_through_the_shared_order() {
+            let source = include_str!("wit_platform.rs");
+            for wrapper in [
+                "fn fetch_text_with_options(",
+                "fn fetch_bytes_with_options(",
+            ] {
+                let at = source
+                    .find(wrapper)
+                    .unwrap_or_else(|| panic!("{wrapper} is in this file"));
+                let body = &source[at..];
+                let end = body
+                    .find(
+                        "
+}",
+                    )
+                    .expect("the wrapper ends");
+                assert!(
+                    body[..end].contains("start_with_options"),
+                    "{wrapper} goes through the shared ordering",
+                );
+            }
+        }
+
         // The bridge rejects a string JSON.parse cannot read BEFORE returning
         // the promise id, so a wrapper must recognise that string first. These
         // cases are the bridge's own rule: a JSON document passes, an EMPTY
