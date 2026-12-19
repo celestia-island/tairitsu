@@ -42,10 +42,11 @@ function nextPromiseId(): bigint {
 /**
  * A rejection value as the required `string` the promise callbacks declare.
  *
- * Shared by the three promise producers: the runtime's own `platformHelpers`
- * spells `Err.name + ": " + Err.message`, and `String(err || "promise
- * rejected")` turned a refused fetch into `"TypeError: fetch failed"` that
- * the guest read as a RESOLVED value.
+ * Shared by the three promise producers here (fetch and the two clipboard
+ * arms), matching the runtime bridge's own `rejectionText` spelling:
+ * `Err.name + ": " + Err.message`. The mirror's older `String(err ||
+ * "promise rejected")` was equivalent for an `Error` and lost the `??
+ * "rejected"` fallback for anything else.
  */
 function rejectionText(error: unknown): string {
   if (error instanceof Error) return error.name + ": " + error.message;
@@ -268,7 +269,7 @@ export const platformHelpers_exports = {
       if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]) {
         globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]?.onPromiseRejected?.(
           id,
-          String(err || "promise rejected"),
+          rejectionText(err),
         );
       }
       });
@@ -286,7 +287,7 @@ export const platformHelpers_exports = {
       if (globalThis.__wasmExports && globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]) {
         globalThis.__wasmExports["tairitsu-browser:full/promise-callbacks@0.2.0"]?.onPromiseRejected?.(
           id,
-          String(err || "promise rejected"),
+          rejectionText(err),
         );
       }
       });

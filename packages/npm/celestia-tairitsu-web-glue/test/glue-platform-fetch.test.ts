@@ -144,3 +144,24 @@ test("fetch: a malformed options string rejects instead of throwing", async () =
     delete globalThis.__wasmExports;
   }
 });
+test("fetch: a non-Error rejection still reaches the guest as a string", async () => {
+  // `rejectionText` is the mirror's one spelling for the three promise
+  // producers now: `Err.name + ": " + Err.message` for an `Error`, and
+  // `String(value ?? "rejected")` otherwise. `String(err || "promise
+  // rejected")` agreed on the first and lost the second (undefined -> its
+  // own default, but a bare value went through `||`).
+  const calls = installStrictGuest();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = () => Promise.reject(undefined);
+    const id = platformHelpers.fetchPromise("http://127.0.0.1:1/scene.toml", null);
+    await settle();
+    assert.equal(calls.length, 1, `one callback, saw ${calls.map((c) => c[0]).join(",") || "none"}`);
+    assert.equal(calls[0][0], "rejected");
+    assert.equal(calls[0][1], id);
+    assert.equal(calls[0][2], "rejected", "an undefined rejection says so, not an empty string");
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.__wasmExports;
+  }
+});
