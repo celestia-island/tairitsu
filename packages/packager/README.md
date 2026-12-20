@@ -151,7 +151,10 @@ post-build = ["npm run optimize"]
 export TAIRITSU_WIT_REGISTRY="https://my-registry.com"
 export TAIRITSU_WIT_OFFLINE="1"
 # Cargo target directory: the packager reads the compiled wasm from here;
-# unset it falls back to <workspace>/target. `output-dir` is unaffected.
+# unset, it asks `cargo metadata` for the project's target directory (so
+# `[build] target-dir` in `.cargo/config.toml` counts, relative values too)
+# and only falls back to <workspace>/target when that probe is unavailable.
+# `output-dir` is unaffected.
 export CARGO_TARGET_DIR="/path/to/target"
 tairitsu build
 ```

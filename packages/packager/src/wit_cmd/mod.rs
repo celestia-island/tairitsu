@@ -15,13 +15,22 @@ use tairitsu_browser_wit_resolver::{
 };
 use tracing::error;
 
-/// Determine the workspace target directory.
-fn resolve_target_dir(workspace_root: &Path) -> PathBuf {
-    // Prefer $CARGO_TARGET_DIR, then fall back to <workspace_root>/target.
-    if let Ok(dir) = std::env::var("CARGO_TARGET_DIR") {
-        return PathBuf::from(dir);
-    }
-    workspace_root.join("target")
+/// Determine the workspace target directory for the `wit` cache.
+///
+/// Shared with the wasm component lookup ([`crate::utils::target_dir`]): a
+/// non-empty `$CARGO_TARGET_DIR`, else cargo's own `target_directory` (which
+/// covers `[build] target-dir` in `.cargo/config.toml`, relative values
+/// included), else `<workspace>/target`. An empty `$CARGO_TARGET_DIR` is
+/// treated exactly like an unset one — the cache never lands in an empty path.
+///
+/// `manifest_path` may be the project directory or its `Cargo.toml`.
+fn resolve_target_dir(manifest_path: &Path) -> PathBuf {
+    let project_root = if manifest_path.is_file() {
+        manifest_path.parent().unwrap_or(manifest_path)
+    } else {
+        manifest_path
+    };
+    crate::utils::target_dir::resolve_target_dir(project_root)
 }
 
 /// Fetch one or more WIT packages and store them in the local cache.
@@ -340,5 +349,38 @@ mod tests {
     fn real_embedded_registry_is_consistent() {
         verify_registry_consistency(tairitsu_browser_worlds::EMBEDDED_PACKAGES)
             .expect("embedded registry must match embedded files");
+    }
+
+    #[test]
+    fn target_dir_honours_a_non_empty_cargo_target_dir() {
+        crate::utils::target_dir::with_cargo_target_dir_env(Some("/tdm/env-target"), || {
+            assert_eq!(
+                resolve_target_dir(std::path::Path::new("/tdm/project")),
+                std::path::PathBuf::from("/tdm/env-target")
+            );
+        });
+    }
+
+    #[test]
+    fn target_dir_treats_an_empty_cargo_target_dir_as_unset() {
+        // An empty override must not become an empty cache root.
+        let temp = tempfile::tempdir().expect("temp dir");
+        let resolved = crate::utils::target_dir::with_cargo_target_dir_env(Some(""), || {
+            resolve_target_dir(temp.path())
+        });
+        assert_eq!(resolved, temp.path().join("target"));
+    }
+
+    #[test]
+    fn target_dir_resolves_a_manifest_file_against_its_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let manifest = temp.path().join("Cargo.toml");
+        // Deliberately not a manifest: the probe must fail and the fallback
+        // must be the manifest's directory, not `<...>/Cargo.toml/target`.
+        std::fs::write(&manifest, "not a manifest").expect("manifest placeholder");
+        let resolved = crate::utils::target_dir::with_cargo_target_dir_env(None, || {
+            resolve_target_dir(&manifest)
+        });
+        assert_eq!(resolved, temp.path().join("target"));
     }
 }
