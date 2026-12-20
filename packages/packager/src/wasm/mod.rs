@@ -41,6 +41,67 @@ fn find_workspace_root(manifest_dir: &std::path::Path) -> crate::Result<std::pat
     Ok(workspace_root)
 }
 
+/// The Cargo target directory the build products of `workspace_root` live in.
+///
+/// `cargo build` honours `$CARGO_TARGET_DIR`, so when that variable is set the
+/// artifact the build just produced lives under it — reading only
+/// `<workspace_root>/target` (the historical behavior) reports "component not
+/// found" even though the build succeeded. This only decides where build
+/// products are *read* from; `output-dir` (where the dist is written) is
+/// untouched.
+fn resolve_target_dir(
+    workspace_root: &std::path::Path,
+    cargo_target_dir: Option<&std::path::Path>,
+) -> std::path::PathBuf {
+    match cargo_target_dir {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => workspace_root.join("target"),
+    }
+}
+
+/// [`resolve_target_dir`] fed from the process environment.
+fn cargo_target_dir(workspace_root: &std::path::Path) -> std::path::PathBuf {
+    let from_env = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from);
+    resolve_target_dir(workspace_root, from_env.as_deref())
+}
+
+/// The cargo profile directory the packager builds the component with: the
+/// workspace's `[profile.dev-wasm]` for a debug dist and `release` otherwise.
+/// A named function so the choice is pinned: hardcoding `debug` or `dev-wasm`
+/// in the caller would otherwise pass every path test.
+///
+/// MUT:wasm-profile-hardcoded — swapping either arm reds the profile test.
+fn wasm_profile(release: bool) -> &'static str {
+    if release {
+        "release"
+    } else {
+        "dev-wasm"
+    }
+}
+
+/// `<target_dir>/wasm32-wasip2/<profile>/<crate>.wasm` — where
+/// `cargo build --target wasm32-wasip2 --lib` puts the component.
+fn wasm_artifact_path(
+    target_dir: &std::path::Path,
+    profile: &str,
+    pkg_name: &str,
+) -> std::path::PathBuf {
+    target_dir
+        .join("wasm32-wasip2")
+        .join(profile)
+        .join(format!("{}.wasm", pkg_name.replace('-', "_")))
+}
+
+/// Where the packager reads the compiled component of `workspace_root` from:
+/// the artifact path under the Cargo target directory (env-aware).
+fn wasm_component_path(
+    workspace_root: &std::path::Path,
+    profile: &str,
+    pkg_name: &str,
+) -> std::path::PathBuf {
+    wasm_artifact_path(&cargo_target_dir(workspace_root), profile, pkg_name)
+}
+
 pub fn resolve_hikari_icons(
     manifest_dir: &std::path::Path,
     offline: bool,
@@ -550,12 +611,8 @@ fn build_wasm_component(
     }
 
     let workspace_root = find_workspace_root(&config.manifest_dir)?;
-    let profile = if release { "release" } else { "dev-wasm" };
-    let wasm_path = workspace_root
-        .join("target")
-        .join("wasm32-wasip2")
-        .join(profile)
-        .join(format!("{}.wasm", pkg_name.replace('-', "_")));
+    let profile = wasm_profile(release);
+    let wasm_path = wasm_component_path(&workspace_root, profile, pkg_name);
 
     if !wasm_path.exists() {
         return Err(crate::TairitsuPackagerError::BuildError(
@@ -3238,5 +3295,141 @@ mod w1_reproducible_tests {
             !source.contains("\"dist\", \"glue\")"),
             "the emitter writes swc's npm output directory"
         );
+    }
+}
+
+#[cfg(test)]
+mod target_dir_tests {
+    use super::*;
+
+    // CARGO_TARGET_DIR is process-global; the tests that mutate it hold this
+    // lock so a sibling env test cannot interleave.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn the_build_profile_is_dev_wasm_or_release() {
+        assert_eq!(wasm_profile(false), "dev-wasm");
+        assert_eq!(wasm_profile(true), "release");
+    }
+
+    #[test]
+    fn env_override_wins_over_workspace_target() {
+        assert_eq!(
+            resolve_target_dir(
+                std::path::Path::new("/workspace"),
+                Some(std::path::Path::new("/elsewhere/target")),
+            ),
+            std::path::PathBuf::from("/elsewhere/target")
+        );
+    }
+
+    // The pure path table: what the artifact path is for an env target dir.
+    // The hardcoded-lookup mutation is pinned by
+    // `wasm_component_path_honors_env_target_dir` below (this function takes
+    // the directory as a value, so reverting the caller does not move it).
+    #[test]
+    fn env_target_dir_relocates_the_wasm_lookup() {
+        let root = std::path::Path::new("/workspace");
+        let artifact = wasm_artifact_path(
+            &resolve_target_dir(root, Some(std::path::Path::new("/elsewhere"))),
+            "dev-wasm",
+            "midori-web",
+        );
+        assert_eq!(
+            artifact,
+            std::path::PathBuf::from("/elsewhere/wasm32-wasip2/dev-wasm/midori_web.wasm")
+        );
+        assert!(
+            !artifact.starts_with(root),
+            "artifact lookup must not fall back to the workspace target: {}",
+            artifact.display()
+        );
+    }
+
+    #[test]
+    fn absent_env_falls_back_to_workspace_target() {
+        assert_eq!(
+            resolve_target_dir(std::path::Path::new("/workspace"), None),
+            std::path::PathBuf::from("/workspace/target")
+        );
+    }
+
+    #[test]
+    fn empty_env_falls_back_to_workspace_target() {
+        assert_eq!(
+            resolve_target_dir(
+                std::path::Path::new("/workspace"),
+                Some(std::path::Path::new(""))
+            ),
+            std::path::PathBuf::from("/workspace/target")
+        );
+    }
+
+    #[test]
+    fn wasm_artifact_path_shape_matches_cargo_layout() {
+        let dev = wasm_artifact_path(std::path::Path::new("/t"), "dev-wasm", "my-app");
+        assert_eq!(
+            dev,
+            std::path::PathBuf::from("/t/wasm32-wasip2/dev-wasm/my_app.wasm")
+        );
+        let release = wasm_artifact_path(std::path::Path::new("/t"), "release", "my-app");
+        assert_eq!(
+            release,
+            std::path::PathBuf::from("/t/wasm32-wasip2/release/my_app.wasm")
+        );
+    }
+
+    #[test]
+    fn cargo_target_dir_reads_the_environment() {
+        // MUT:wasm-target-dir-ignores-env — with the env var consulted this
+        // resolves to the override; a hardcoded `<workspace>/target` fails here.
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let workspace = std::path::Path::new("/workspace");
+        let saved = std::env::var_os("CARGO_TARGET_DIR");
+
+        std::env::set_var("CARGO_TARGET_DIR", "/elsewhere/target");
+        assert_eq!(
+            cargo_target_dir(workspace),
+            std::path::PathBuf::from("/elsewhere/target")
+        );
+
+        std::env::remove_var("CARGO_TARGET_DIR");
+        assert_eq!(cargo_target_dir(workspace), workspace.join("target"));
+
+        match saved {
+            Some(value) => std::env::set_var("CARGO_TARGET_DIR", value),
+            None => std::env::remove_var("CARGO_TARGET_DIR"),
+        }
+    }
+
+    // MUT:wasm-target-dir-hardcoded — this is the call the build actually makes
+    // (`build_wasm_component` → here → artifact path). Hardcoding
+    // `<workspace>/target` anywhere on this chain makes it red.
+    #[test]
+    fn wasm_component_path_honors_env_target_dir() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let workspace = std::path::Path::new("/workspace");
+        let saved = std::env::var_os("CARGO_TARGET_DIR");
+
+        std::env::set_var("CARGO_TARGET_DIR", "/elsewhere/target");
+        assert_eq!(
+            wasm_component_path(workspace, "dev-wasm", "midori-web"),
+            std::path::PathBuf::from("/elsewhere/target/wasm32-wasip2/dev-wasm/midori_web.wasm")
+        );
+
+        std::env::remove_var("CARGO_TARGET_DIR");
+        assert_eq!(
+            wasm_component_path(workspace, "dev-wasm", "midori-web"),
+            workspace.join("target/wasm32-wasip2/dev-wasm/midori_web.wasm")
+        );
+
+        match saved {
+            Some(value) => std::env::set_var("CARGO_TARGET_DIR", value),
+            None => std::env::remove_var("CARGO_TARGET_DIR"),
+        }
     }
 }

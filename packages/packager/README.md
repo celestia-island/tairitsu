@@ -150,6 +150,9 @@ post-build = ["npm run optimize"]
 ```bash
 export TAIRITSU_WIT_REGISTRY="https://my-registry.com"
 export TAIRITSU_WIT_OFFLINE="1"
+# Cargo target directory: the packager reads the compiled wasm from here;
+# unset it falls back to <workspace>/target. `output-dir` is unaffected.
+export CARGO_TARGET_DIR="/path/to/target"
 tairitsu build
 ```
 
