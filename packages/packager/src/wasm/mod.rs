@@ -65,6 +65,20 @@ fn cargo_target_dir(workspace_root: &std::path::Path) -> std::path::PathBuf {
     resolve_target_dir(workspace_root, from_env.as_deref())
 }
 
+/// The cargo profile directory the packager builds the component with: the
+/// workspace's `[profile.dev-wasm]` for a debug dist and `release` otherwise.
+/// A named function so the choice is pinned: hardcoding `debug` or `dev-wasm`
+/// in the caller would otherwise pass every path test.
+///
+/// MUT:wasm-profile-hardcoded — swapping either arm reds the profile test.
+fn wasm_profile(release: bool) -> &'static str {
+    if release {
+        "release"
+    } else {
+        "dev-wasm"
+    }
+}
+
 /// `<target_dir>/wasm32-wasip2/<profile>/<crate>.wasm` — where
 /// `cargo build --target wasm32-wasip2 --lib` puts the component.
 fn wasm_artifact_path(
@@ -597,7 +611,7 @@ fn build_wasm_component(
     }
 
     let workspace_root = find_workspace_root(&config.manifest_dir)?;
-    let profile = if release { "release" } else { "dev-wasm" };
+    let profile = wasm_profile(release);
     let wasm_path = wasm_component_path(&workspace_root, profile, pkg_name);
 
     if !wasm_path.exists() {
@@ -3293,6 +3307,12 @@ mod target_dir_tests {
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn the_build_profile_is_dev_wasm_or_release() {
+        assert_eq!(wasm_profile(false), "dev-wasm");
+        assert_eq!(wasm_profile(true), "release");
+    }
+
+    #[test]
     fn env_override_wins_over_workspace_target() {
         assert_eq!(
             resolve_target_dir(
@@ -3303,9 +3323,10 @@ mod target_dir_tests {
         );
     }
 
-    // MUT:wasm-target-dir-hardcoded — reverting the lookup to
-    // `workspace_root.join("target")` makes this red: the build just wrote the
-    // artifact under the env dir, so the hardcoded path reports not-found.
+    // The pure path table: what the artifact path is for an env target dir.
+    // The hardcoded-lookup mutation is pinned by
+    // `wasm_component_path_honors_env_target_dir` below (this function takes
+    // the directory as a value, so reverting the caller does not move it).
     #[test]
     fn env_target_dir_relocates_the_wasm_lookup() {
         let root = std::path::Path::new("/workspace");
