@@ -27,7 +27,7 @@ pub fn render_desktop() -> VNode {
             div { style: "padding:0 36px;line-height:1.65;color:#89b4fa", "network" },
             div { style: "padding:0 36px;line-height:1.65;color:#89b4fa", "-------" },
             div { style: "padding:0 36px;line-height:1.65", "webui    kei.celestia.world:8423/ws" },
-            div { style: "padding:0 36px;line-height:1.65", "local    10.0.2.15:8423" },
+            div { style: "padding:0 36px;line-height:1.65", "local    192.0.2.15:8423" },
             div { style: "padding:0 36px;line-height:1.65", "proto    ws jsonrpc (arona/_sync)" },
             div { style: "padding:0 36px;line-height:1.65", "" },
             div { style: "padding:0 36px;line-height:1.65;color:#89b4fa", "status   awaiting ws connection" },
