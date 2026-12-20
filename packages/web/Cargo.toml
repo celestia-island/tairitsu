@@ -62,6 +62,13 @@ browser-full = [
 server = ["ssr", "packager"]
 full = ["browser-full", "server"]
 wit-bindings = ["dep:wit-bindgen"]
+# Forward the exported `resource-hooks` interface (`resource-rewrite`,
+# `resource-provide`, `resource-clear`) to three C symbols a consuming
+# component defines beside its `tairitsu_component_bootstrap`:
+# `tairitsu_component_resource_rewrite`, `..._provide`, `..._clear`. Off by
+# default, so tairitsu's own components keep the no-op implementation; a
+# component that enables it must define all three or the wasm link fails.
+consumer-resource-hooks = ["wit-bindings"]
 runtime = ["dep:tairitsu"]
 
 [dev-dependencies]

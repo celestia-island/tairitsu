@@ -1131,6 +1131,46 @@ pub mod wasm_impl {
         fn tairitsu_component_bootstrap();
     }
 
+    // The consumer seam for the exported `resource-hooks` interface (feature
+    // `consumer-resource-hooks`). A consuming component defines these three C
+    // symbols beside its `tairitsu_component_bootstrap`, and the linker
+    // resolves this crate's references against the consumer's definitions —
+    // the same seam as the bootstrap entry, one interface down. The resource
+    // loader's state and its order stay on the consumer side; this crate only
+    // forwards, and `tairitsu-web`'s own `BrowserComponent` consumes none of
+    // the hooks.
+    //
+    // The canonical ABI is already lowered by the time these are called: the
+    // `Guest` impl below hands over the buffers of the `String` / `Vec<u8>` it
+    // received from `wit-bindgen` as `(ptr, len)` pairs, so a consumer reads
+    // UTF-8 bytes and copies what it keeps without laying out a canonical-ABI
+    // string or list itself. Every pointer is valid only for the call and must
+    // not be retained; `len == 0` is an empty payload whose pointer need not be
+    // dereferenced. `resource_clear` answers `0` for "not removed" and non-zero
+    // for "removed", which the forwarder maps to the WIT `bool`.
+    #[cfg(feature = "consumer-resource-hooks")]
+    unsafe extern "C" {
+        /// Install one URL mirror rule: `from` -> `to`.
+        fn tairitsu_component_resource_rewrite(
+            from_ptr: *const u8,
+            from_len: usize,
+            to_ptr: *const u8,
+            to_len: usize,
+        );
+
+        /// Provide `url`'s bytes locally.
+        fn tairitsu_component_resource_provide(
+            url_ptr: *const u8,
+            url_len: usize,
+            bytes_ptr: *const u8,
+            bytes_len: usize,
+        );
+
+        /// Drop whatever is stored for `url`; non-zero means something was
+        /// removed.
+        fn tairitsu_component_resource_clear(url_ptr: *const u8, url_len: usize) -> i32;
+    }
+
     type TimeoutCallback = Option<Box<dyn FnOnce()>>;
     type AnimationCallback = Option<Box<dyn FnOnce(f64)>>;
     type ResizeObserverCallback = Option<Box<dyn FnMut(Vec<tairitsu_vdom::ResizeObserverEntry>)>>;
@@ -1885,10 +1925,12 @@ pub mod wasm_impl {
     /// them. tairitsu's own `BrowserComponent` consumes none of them, so the
     /// default is a no-op: rewrite and provide do nothing, and clear answers
     /// `false` ("nothing was removed"). The interface is the export surface for
-    /// a consuming component (midori is the first): it overrides these three
-    /// functions with the implementation that drives its own resource context,
-    /// whose order and semantics are the ones written on the WIT functions
-    /// (midori-web's `ResourceContext` is that context).
+    /// a consuming component (midori is the first): its loader owns the state
+    /// and the semantics written on the WIT functions (midori-web's
+    /// `ResourceContext` is that loader), and the `consumer-resource-hooks`
+    /// arm below hands the three calls over to the C symbols that component
+    /// defines. The world's export surface is the same in both arms.
+    #[cfg(not(feature = "consumer-resource-hooks"))]
     impl bindings::exports::tairitsu_browser::full::resource_hooks::Guest for BrowserComponent {
         fn resource_rewrite(_from: String, _to: String) {}
 
@@ -1896,6 +1938,67 @@ pub mod wasm_impl {
 
         fn resource_clear(_url: String) -> bool {
             false
+        }
+    }
+
+    /// The forwarding arm of the `resource-hooks` export interface.
+    ///
+    /// This is the same seam as `tairitsu_component_bootstrap` (see the
+    /// `lifecycle` impl above): a consuming component defines the three
+    /// `tairitsu_component_resource_*` symbols, so enabling the feature makes
+    /// them required at the wasm link — exactly as a component that exports
+    /// `lifecycle.start` defines `tairitsu_component_bootstrap`. Each call keeps
+    /// its `String` / `Vec<u8>` alive for the whole forward, so the `(ptr, len)`
+    /// pair a consumer receives is valid only during its call.
+    ///
+    /// `wit-bindgen` has already decoded the canonical ABI into `String` and
+    /// `Vec<u8>`, so a conforming host can never hand a consumer invalid
+    /// UTF-8. A consumer that nevertheless re-validates with `str::from_utf8`
+    /// must drop the call silently on failure — return without installing, and
+    /// answer `0` from `resource_clear` — rather than panic across the
+    /// component boundary; the e2e fixture's consumer half is the worked
+    /// example.
+    #[cfg(feature = "consumer-resource-hooks")]
+    impl bindings::exports::tairitsu_browser::full::resource_hooks::Guest for BrowserComponent {
+        fn resource_rewrite(from: String, to: String) {
+            // SAFETY: `from` and `to` are live for this whole call and their
+            // buffers are neither moved nor mutated before it returns; the
+            // consumer contract forbids retaining a pointer past the call. An
+            // empty `String` hands over a dangling, aligned pointer with
+            // `len == 0`, which the contract says not to dereference.
+            unsafe {
+                tairitsu_component_resource_rewrite(
+                    from.as_ptr(),
+                    from.len(),
+                    to.as_ptr(),
+                    to.len(),
+                );
+            }
+        }
+
+        fn resource_provide(url: String, bytes: Vec<u8>) {
+            // SAFETY: `url` and `bytes` are live for this whole call and neither
+            // buffer is moved or mutated before it returns; the consumer copies
+            // what it keeps and never retains the pointers. Empty payloads hand
+            // over aligned dangling pointers with `len == 0`, which are not
+            // dereferenced.
+            unsafe {
+                tairitsu_component_resource_provide(
+                    url.as_ptr(),
+                    url.len(),
+                    bytes.as_ptr(),
+                    bytes.len(),
+                );
+            }
+        }
+
+        fn resource_clear(url: String) -> bool {
+            // SAFETY: `url` is live for the call and its buffer is neither moved
+            // nor mutated before it returns; the consumer must not retain the
+            // pointer. The C answer is `0` for "nothing removed" and non-zero for
+            // "removed", mapped to the WIT `bool`.
+            let removed = unsafe { tairitsu_component_resource_clear(url.as_ptr(), url.len()) };
+            removed != 0
         }
     }
 
