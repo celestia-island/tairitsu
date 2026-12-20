@@ -23,6 +23,13 @@ tairitsu-hooks = { path = "../../packages/hooks" }
 tairitsu-vdom = { path = "../../packages/vdom" }
 tairitsu-macros = { path = "../../packages/macros" }
 
+[features]
+# The consumer half of tairitsu-web's resource-hooks seam: enable the
+# forwarding arm there and compile the three `tairitsu_component_resource_*`
+# symbols in `src/lib.rs`. Off by default, so the real-component browser
+# scenario keeps exercising tairitsu-web's no-op arm.
+consumer-resource-hooks = ["tairitsu-web/consumer-resource-hooks"]
+
 [package.metadata.tairitsu]
 app-name = "Tairitsu e2e real component"
 

@@ -76,3 +76,20 @@ click updates state nothing re-renders. This fixture used that shape first; the
 scenario measured `#real-count` staying at `0` after a click, and the order above
 is what fixed it. Since issue #234 is still open, the doc is the thing that needs
 the fix, not this fixture.
+
+## Resource-hooks consumer seam
+
+`tairitsu-web`'s `consumer-resource-hooks` feature forwards the world's exported
+`resource-hooks` interface to three C symbols the consuming component defines
+(`tairitsu_component_resource_rewrite`, `..._provide`, `..._clear`), the same
+way `lifecycle.start` calls `tairitsu_component_bootstrap`. This fixture carries
+a minimal consumer behind its own opt-in feature of the same name; it stays off
+by default so the real-component scenario still exercises `tairitsu-web`'s
+no-op arm, and the symbols copy each payload into a small in-memory table
+instead of loading resources.
+
+```bash
+# Consumer half: compiles the three C symbols and their forwarding seam.
+cargo build -p tairitsu-e2e-real-component --target wasm32-wasip2 --features consumer-resource-hooks
+cargo test -p tairitsu-e2e-real-component --features consumer-resource-hooks --lib
+```
