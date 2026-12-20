@@ -66,6 +66,42 @@ Both instantiate ABI shapes are accepted (the wrapper's own
 `instantiate(imports)` and the jco-style `instantiate(resolveCoreModule,
 imports)`), because both ship in the wild.
 
+## Resource hooks
+
+A component built from the `browser-full` world exports the `resource-hooks`
+interface — the page-callable half of a resource context (midori-web's
+`ResourceContext` is the first implementation). The surface exposes it as
+`resourceHooks`:
+
+```ts
+const component = await loadComponent({ /* … */ });
+
+// A mirror: a request for a URL starting with the first prefix answers under the second.
+component.resourceHooks.resourceRewrite("https://cdn.example/", "https://mirror.example/");
+
+// Answer a URL from a local copy instead of the network.
+component.resourceHooks.resourceProvide("https://mirror.example/cube.glb", bytes);
+
+// Drop a URL from the provided copies and the fetched cache; true when something went.
+const removed = component.resourceHooks.resourceClear("https://mirror.example/cube.glb");
+```
+
+The calls write state into the guest's resource loader; they do not fetch, and
+their answer is not the bytes. A request resolves in the guest's own order:
+rewrite first (first matching rule, in installed order), then the fetched cache,
+then the provided copies, then the network — the WIT doc comments carry the
+detail. The cache is consulted before the provided copies, so a copy provided
+for an already-fetched URL only wins after `resourceClear`.
+
+The three calls map onto the guest's
+`tairitsu-browser:full/resource-hooks@0.2.0` export (`resourceRewrite` /
+`resourceProvide` / `resourceClear`, jco's camelCase of the WIT names).
+`tairitsu-web`'s own `BrowserComponent` implements the interface as a no-op
+(rewrite/provide do nothing, clear answers `false`); a consuming component —
+midori first — overrides it with the resource context it owns. Calling the
+hooks on a holder that exports no such interface is a `no-export` error, not a
+silent no-op.
+
 ## What it does not do
 
 It does not mount anything into the DOM and it does not run a lifecycle entry:

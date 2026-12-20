@@ -356,3 +356,166 @@ test("createSurface's surface is gated by stop() like the async door", async () 
   await component.stop();
   assert.throws(() => component.call("encode"), (error) => error.kind === "stopped");
 });
+
+// ---------------------------------------------------------------------------
+// resource-hooks — the declarative resource-loading export interface
+// ---------------------------------------------------------------------------
+
+test("resourceHooks calls the namespaced jco export with the WIT signature", async () => {
+  const calls = [];
+  const component = await loadComponent({
+    wrapper: "memory:resource-hooks",
+    loaders: {
+      importModule: async () => ({
+        "tairitsu-browser:full/resource-hooks@0.2.0": {
+          resourceRewrite: (from, to) => calls.push(["rewrite", from, to]),
+          resourceProvide: (url, bytes) => calls.push(["provide", url, Array.from(bytes)]),
+          resourceClear: (url) => {
+            calls.push(["clear", url]);
+            return true;
+          },
+        },
+      }),
+    },
+  });
+  component.resourceHooks.resourceRewrite("https://a/", "https://b/");
+  const bytes = new Uint8Array([1, 2, 3]);
+  component.resourceHooks.resourceProvide("https://b/cube.glb", bytes);
+  assert.equal(component.resourceHooks.resourceClear("https://b/cube.glb"), true);
+  assert.deepEqual(calls, [
+    ["rewrite", "https://a/", "https://b/"],
+    ["provide", "https://b/cube.glb", [1, 2, 3]],
+    ["clear", "https://b/cube.glb"],
+  ]);
+});
+
+test("resourceHooks forwards the caller's bytes without copying or reshaping them", () => {
+  let received;
+  const component = createSurface({
+    resourceHooks: {
+      resourceRewrite: () => {},
+      resourceProvide: (_url, bytes) => {
+        received = bytes;
+      },
+      resourceClear: () => false,
+    },
+  });
+  const bytes = new Uint8Array([9, 8, 7]);
+  component.resourceHooks.resourceProvide("u", bytes);
+  assert.equal(received, bytes, "the same view must reach the guest");
+  assert.equal(component.resourceHooks.resourceClear("u"), false);
+});
+
+test("resourceHooks also resolves an instance-nested holder", () => {
+  // The candidate table walks the instance's exports too: a surface whose
+  // exports hang under `instance` reaches the same lock without a top-level
+  // namespaced key. Dropping the instance candidates from `pickInterface`
+  // reds this test (MUT:pick-interface-drops-instance).
+  const nested = createSurface({
+    instance: {
+      exports: {
+        "tairitsu-browser:full/resource-hooks@0.2.0": {
+          resourceRewrite: () => {},
+          resourceProvide: () => {},
+          resourceClear: () => true,
+        },
+      },
+    },
+  });
+  assert.equal(nested.resourceHooks.resourceClear("u"), true);
+});
+
+test("resourceHooks also resolves a nested exports holder", () => {
+  const component = createSurface({
+    exports: {
+      "tairitsu-browser:full/resource-hooks@0.2.0": {
+        resourceRewrite: () => {},
+        resourceProvide: () => {},
+        resourceClear: () => true,
+      },
+    },
+  });
+  assert.equal(component.resourceHooks.resourceClear("u"), true);
+  // A top-level namespaced holder is reachable through the guarded exports
+  // view too, behind the same stop() gate.
+  const topLevel = createSurface({
+    "tairitsu-browser:full/resource-hooks@0.2.0": {
+      resourceRewrite: () => {},
+      resourceProvide: () => {},
+      resourceClear: () => true,
+    },
+  });
+  assert.equal(
+    topLevel.exports["tairitsu-browser:full/resource-hooks@0.2.0"].resourceClear("u"),
+    true,
+  );
+});
+
+test("a component with no resource-hooks export says so by name", () => {
+  const component = createSurface({ encode: () => 1 });
+  assert.throws(
+    () => component.resourceHooks.resourceRewrite("a", "b"),
+    (error) =>
+      error instanceof HostClientError &&
+      error.kind === "no-export" &&
+      /resource-hooks@0\.2\.0/.test(error.message),
+  );
+});
+
+test("a resource-hooks holder missing one function names the missing export", () => {
+  const component = createSurface({
+    "tairitsu-browser:full/resource-hooks@0.2.0": {
+      resourceRewrite: () => {},
+    },
+  });
+  assert.throws(
+    () => component.resourceHooks.resourceProvide("u", new Uint8Array()),
+    (error) =>
+      error instanceof HostClientError &&
+      error.kind === "no-export" &&
+      /exports no "resourceProvide"/.test(error.message),
+  );
+  assert.throws(
+    () => component.resourceHooks.resourceClear("u"),
+    (error) =>
+      error instanceof HostClientError &&
+      error.kind === "no-export" &&
+      /exports no "resourceClear"/.test(error.message),
+  );
+});
+
+test("the resource-hooks surface stays behind stop() and refuses an async clear", async () => {
+  let ran = 0;
+  const component = createSurface({
+    "tairitsu-browser:full/resource-hooks@0.2.0": {
+      resourceRewrite: () => {
+        ran += 1;
+      },
+      resourceProvide: () => {
+        ran += 1;
+      },
+      resourceClear: () => true,
+    },
+  });
+  await component.stop();
+  for (const invoke of [
+    () => component.resourceHooks.resourceRewrite("a", "b"),
+    () => component.resourceHooks.resourceProvide("u", new Uint8Array()),
+    () => component.resourceHooks.resourceClear("u"),
+  ]) {
+    assert.throws(invoke, (error) => error instanceof HostClientError && error.kind === "stopped");
+  }
+  assert.equal(ran, 0, "nothing reaches the guest after stop()");
+
+  const asyncClear = createSurface({
+    "tairitsu-browser:full/resource-hooks@0.2.0": {
+      resourceRewrite: () => {},
+      resourceProvide: () => {},
+      resourceClear: async () => true,
+    },
+  });
+  assert.throws(
+    () => asyncClear.resourceHooks.resourceClear("u"),
+    (error) => error instanceof HostClientError && error.kind === "async-export",
+  );
+});

@@ -66,6 +66,16 @@ export interface LoadComponentOptions {
 export interface HostComponent {
   /** The component's exports, exactly as the wrapper produced them. */
   readonly exports: Record<string, unknown>;
+  /**
+   * The component's declarative resource hooks, through its
+   * `tairitsu-browser:full/resource-hooks@0.2.0` export.
+   *
+   * These are the page-callable functions the guest implements (the WIT
+   * interface of the same name): a URL mirror rule, a local copy, and a clear.
+   * They write state into the component's resource loader; they do not fetch
+   * and their answer is not the bytes.
+   */
+  readonly resourceHooks: ResourceHooks;
   /** Call one export synchronously. Throws once the component is stopped. */
   call<T = unknown>(name: string, ...args: unknown[]): T;
   /** Cooperative stop (W4 semantics): resolves once in-flight work has drained. */
@@ -74,6 +84,35 @@ export interface HostComponent {
   whenIdle(): Promise<void>;
   /** True once `stop()` ran. */
   readonly stopped: boolean;
+}
+
+/**
+ * The page-callable half of a component's resource context — the
+ * `tairitsu-browser:full/resource-hooks@0.2.0` export interface.
+ *
+ * The order a request resolves in lives on the guest side: rewrite first (the
+ * first matching rule, in installed order), then the fetched cache, then the
+ * provided copies, then the network. Those semantics are documented on the WIT
+ * functions (midori-web's `ResourceContext` is the first implementation).
+ */
+export interface ResourceHooks {
+  /**
+   * Install a URL prefix rule: a request for a URL starting with `from`
+   * becomes `to` followed by the rest of the URL. Rules are tried in the
+   * order installed; the first match wins. One pass only — the rewritten URL is
+   * not rewritten again.
+   */
+  resourceRewrite(from: string, to: string): void;
+  /**
+   * Provide the bytes for `url` locally; a matching request is answered
+   * without touching the network. Keyed by the final (rewritten) URL.
+   */
+  resourceProvide(url: string, bytes: Uint8Array): void;
+  /**
+   * Drop a URL from both the provided copies and the fetched cache. Answers
+   * whether anything was removed.
+   */
+  resourceClear(url: string): boolean;
 }
 
 /**
@@ -193,6 +232,13 @@ const WASI_IMPORT_KEYS: Record<string, string[]> = {
 const hasOwn = (target: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(target, key);
 
+/**
+ * The interface key jco emits for a guest-exported interface. The page lane
+ * reaches the same holder through
+ * `globalThis.__wasmExports["tairitsu-browser:full/<iface>@0.2.0"]`.
+ */
+const RESOURCE_HOOKS_INTERFACE = "tairitsu-browser:full/resource-hooks@0.2.0";
+
 /** The shapes a wrapper may carry its exports in (page lane parity). */
 const pickExport = (instance: Record<string, unknown>, name: string): unknown => {
   const candidates = [
@@ -207,6 +253,36 @@ const pickExport = (instance: Record<string, unknown>, name: string): unknown =>
     if (holder && typeof holder === "object" && hasOwn(holder, name)) {
       return (holder as Record<string, unknown>)[name];
     }
+  }
+  return undefined;
+};
+
+/**
+ * An exported INTERFACE holder (not a bare function) — the shapes a wrapper
+ * may carry it in. The namespaced key is what jco emits; the alias is the
+ * convenience spelling the lifecycle door already accepts.
+ */
+const pickInterface = (
+  instance: Record<string, unknown>,
+  specifier: string,
+  alias: string,
+): Record<string, unknown> | undefined => {
+  const asHolder = (value: unknown): Record<string, unknown> | undefined =>
+    value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+  const exports = asHolder(instance.exports);
+  const inner = asHolder(instance.instance);
+  const innerExports = asHolder(inner?.exports);
+  for (const holder of [
+    asHolder(instance[specifier]),
+    asHolder(instance[alias]),
+    asHolder(exports?.[specifier]),
+    asHolder(exports?.[alias]),
+    asHolder(inner?.[specifier]),
+    asHolder(inner?.[alias]),
+    asHolder(innerExports?.[specifier]),
+    asHolder(innerExports?.[alias]),
+  ]) {
+    if (holder !== undefined) return holder;
   }
   return undefined;
 };
@@ -413,10 +489,44 @@ function makeSurface(instance: Record<string, unknown>): HostComponent {
     }
   };
 
+  const callResourceHook = <T = unknown>(name: string, args: unknown[]): T => {
+    if (stopped) {
+      throw new HostClientError("stopped", `this component was stopped; "${name}" is not callable`);
+    }
+    const holder = pickInterface(instance, RESOURCE_HOOKS_INTERFACE, "resourceHooks");
+    if (holder === undefined) {
+      throw new HostClientError(
+        "no-export",
+        `the component exports no "${RESOURCE_HOOKS_INTERFACE}" interface`,
+      );
+    }
+    const resolved = hasOwn(holder, name) ? holder[name] : undefined;
+    if (typeof resolved !== "function") {
+      throw new HostClientError(
+        "no-export",
+        `"${RESOURCE_HOOKS_INTERFACE}" exports no "${name}"`,
+      );
+    }
+    return invoke<T>(name, resolved as (...callArgs: unknown[]) => unknown, args);
+  };
+
+  const resourceHooks: ResourceHooks = {
+    resourceRewrite(from: string, to: string): void {
+      callResourceHook("resourceRewrite", [from, to]);
+    },
+    resourceProvide(url: string, bytes: Uint8Array): void {
+      callResourceHook("resourceProvide", [url, bytes]);
+    },
+    resourceClear(url: string): boolean {
+      return callResourceHook<boolean>("resourceClear", [url]);
+    },
+  };
+
   const surface: HostComponent & {
     invoke: (name: string, resolved: (...a: unknown[]) => unknown, args: unknown[]) => unknown;
   } = {
     exports: exportsView,
+    resourceHooks,
     invoke,
     get stopped() {
       return stopped;

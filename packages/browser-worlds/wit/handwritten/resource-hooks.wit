@@ -1,0 +1,57 @@
+/// Declarative resource-loading hooks a host may install on a component.
+///
+/// The three functions are the page-callable half of the resource context a
+/// consuming component owns (midori-web's `ResourceContext` is the first one):
+/// the page selects a mirror, hands over a local copy, or drops a copy it had
+/// provided, and the component's own loader answers every dynamic resource
+/// request through the rules written here. They write state; they never fetch
+/// and their answer is not the bytes.
+///
+/// A request resolves in one fixed order, on the component side, and these
+/// functions feed the first, third and clear steps of it:
+///
+/// 1. rewrite the URL (first matching rule) — the result is the *final URL*;
+/// 2. look in the fetched cache (keyed by final URL) — a hit answers and stops;
+/// 3. look in the provided copies (keyed by final URL) — a hit answers and stops;
+/// 4. fetch the final URL from the network;
+/// 5. deliver the bytes.
+///
+/// The cache is checked **before** the provided copies, so a copy provided
+/// after that URL was fetched does not override the cached one until
+/// `resource-clear` drops it.
+///
+/// This interface is an EXPORT: the guest implements it and the host calls
+/// into it. tairitsu-web ships a no-op default on its own `BrowserComponent`
+/// (tairitsu's component consumes no resource hooks); the interface exists so
+/// a consuming component — midori is the first — can override it with the
+/// implementation that drives its resource context.
+interface resource-hooks {
+    /// Install a URL prefix rule: a request for a URL starting with `from`
+    /// becomes `to` followed by the rest of the URL. Rules are tried in the
+    /// order installed; the first match wins. One pass only: the rewritten URL
+    /// is not rewritten again. No rule matching leaves the URL as the caller
+    /// wrote it.
+    ///
+    /// An empty `from` is a prefix of every URL, so a rule installed with
+    /// one (first) is a catch-all that shadows every rule after it.
+    ///
+    /// The first parameter is spelled `%from` because `from` is a WIT
+    /// keyword (the `import … from "…"` form); the percent escape is the WIT
+    /// way to keep the name the callers know. jco and wit-bindgen strip it.
+    resource-rewrite: func(%from: string, to: string);
+
+    /// Provide the bytes for `url` locally; a matching request is answered
+    /// without touching the network. Keyed by the **final** (rewritten) URL;
+    /// providing an existing URL replaces the bytes. Provided bytes are
+    /// delivered as they are (they do not pass through a transform — the page
+    /// decrypts before it provides) and are not copied into the fetched cache.
+    resource-provide: func(url: string, bytes: list<u8>);
+
+    /// Drop a URL from both the provided copies and the fetched cache.
+    /// Answers whether anything was removed.
+    ///
+    /// Needed because the cache is consulted before the provided copies: a
+    /// copy provided for a URL that was already fetched only wins after this
+    /// call drops the cached copy.
+    resource-clear: func(url: string) -> bool;
+}
