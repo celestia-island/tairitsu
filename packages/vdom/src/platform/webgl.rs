@@ -134,7 +134,8 @@ pub mod gl {
     // getParameter(pname) — the numeric limits
     pub const MAX_TEXTURE_SIZE: u32 = 0x0D33;
     pub const MAX_VERTEX_UNIFORM_VECTORS: u32 = 0x8DFB;
-    pub const VIEWPORT: u32 = 0x0BA2;}
+    pub const VIEWPORT: u32 = 0x0BA2;
+}
 
 /// WebGL operations, one method per WIT op of the 'webgl' interface.
 ///
@@ -338,14 +339,7 @@ pub trait WebGLOps: DomOps {
     /// uniform2i(location, x, y).
     fn webgl_uniform_2i(&self, ctx: WebGLContext, location: WebGLObject, x: i32, y: i32);
     /// uniform3i(location, x, y, z).
-    fn webgl_uniform_3i(
-        &self,
-        ctx: WebGLContext,
-        location: WebGLObject,
-        x: i32,
-        y: i32,
-        z: i32,
-    );
+    fn webgl_uniform_3i(&self, ctx: WebGLContext, location: WebGLObject, x: i32, y: i32, z: i32);
     /// enable(cap).
     fn webgl_enable(&self, ctx: WebGLContext, cap: u32);
     /// disable(cap).
