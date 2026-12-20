@@ -73,12 +73,24 @@ fn wasm_artifact_path(
 /// the artifact path under the Cargo target directory cargo itself would use —
 /// `$CARGO_TARGET_DIR`, else `[build] target-dir` (via `cargo metadata`), else
 /// `<workspace>/target`.
-fn wasm_component_path(
+pub(crate) fn wasm_component_path(
     workspace_root: &std::path::Path,
     profile: &str,
     pkg_name: &str,
 ) -> std::path::PathBuf {
-    wasm_artifact_path(&resolve_target_dir(workspace_root), profile, pkg_name)
+    wasm_component_path_in(workspace_root, profile, pkg_name, None)
+}
+
+/// [`wasm_component_path`] with the metadata probe's directory explicit;
+/// production passes `None` (the process cwd, as `cargo build` does).
+pub(crate) fn wasm_component_path_in(
+    workspace_root: &std::path::Path,
+    profile: &str,
+    pkg_name: &str,
+    working_dir: Option<&std::path::Path>,
+) -> std::path::PathBuf {
+    let target_dir = crate::utils::target_dir::resolve_target_dir_in(workspace_root, working_dir);
+    wasm_artifact_path(&target_dir, profile, pkg_name)
 }
 
 pub fn resolve_hikari_icons(

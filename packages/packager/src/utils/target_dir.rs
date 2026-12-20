@@ -98,12 +98,43 @@ fn resolve_target_dir_with_probe(
     pick_target_dir(project_root, env_override, from_metadata)
 }
 
+/// [`resolve_target_dir`] with the directory the metadata probe runs in made
+/// explicit. Production passes `None` so the probe inherits the process cwd —
+/// the same cwd `cargo build` runs in, which is where cargo discovers
+/// `.cargo/config.toml` from (config files are read from the cwd upwards, not
+/// from the manifest's directory). Tests pass `Some` to pin the config route
+/// without moving the whole test process.
+pub(crate) fn resolve_target_dir_in(project_root: &Path, working_dir: Option<&Path>) -> PathBuf {
+    let env_override = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    resolve_target_dir_with_probe(project_root, env_override, |manifest_path| {
+        cargo_metadata_target_directory(manifest_path, working_dir)
+    })
+}
+
 /// The Cargo target directory of the project rooted at `project_root` (the
-/// directory holding `Cargo.toml`).
+/// directory holding `Cargo.toml`), probing from the process working directory
+/// — the same cwd the adjacent `cargo build` runs in, so a `[build] target-dir`
+/// in a config above that cwd applies to both.
 pub(crate) fn resolve_target_dir(project_root: &Path) -> PathBuf {
     let env_override = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     resolve_target_dir_with_probe(project_root, env_override, |manifest_path| {
         cargo_metadata_target_directory(manifest_path, None)
+    })
+}
+
+/// The Cargo target directory for a per-project side cache (the `wit` cache):
+/// the same table as [`resolve_target_dir`], but the probe runs INSIDE
+/// `project_root` so the cache stays a property of the project rather than of
+/// whoever invoked the CLI. Without this, running `tairitsu wit` from another
+/// Cargo project whose `.cargo/config.toml` sets `[build] target-dir` would put
+/// this project's WIT cache in the caller's target directory.
+///
+/// MUT:wit-probe-not-anchored — probing with `None` here reds
+/// `a_wit_cache_does_not_follow_the_callers_config`.
+pub(crate) fn resolve_project_target_dir(project_root: &Path) -> PathBuf {
+    let env_override = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    resolve_target_dir_with_probe(project_root, env_override, |manifest_path| {
+        cargo_metadata_target_directory(manifest_path, Some(project_root))
     })
 }
 
@@ -115,7 +146,10 @@ pub(crate) fn resolve_target_dir(project_root: &Path) -> PathBuf {
 fn parse_metadata_target_directory(stdout: &[u8]) -> Option<PathBuf> {
     let metadata: serde_json::Value = serde_json::from_slice(stdout).ok()?;
     let dir = metadata.get("target_directory")?.as_str()?;
-    if dir.is_empty() {
+    // A whitespace-only answer is as good as none (an empty one already is):
+    // a real path never is. Anything non-blank is taken verbatim — trimming a
+    // path with a trailing space would point somewhere else.
+    if dir.trim().is_empty() {
         return None;
     }
     Some(PathBuf::from(dir))
@@ -433,6 +467,138 @@ mod tests {
         });
 
         assert_eq!(resolved, Some(configured));
+    }
+
+    /// The production call site, not only the helper: `wasm_component_path`
+    /// must land under a `[build] target-dir` when the environment is unset.
+    /// Until this test, reverting `wasm_component_path` to
+    /// `<project>/target` left every target-dir test green.
+    ///
+    /// MUT:wasm-component-path-skips-config — resolving to
+    /// `<project>/target` here reds this test.
+    #[test]
+    fn the_wasm_component_path_follows_a_configured_build_target_dir() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (project, configured) = configured_probe_project(&temp);
+
+        // Both calls run with the environment override unset: the process
+        // environment is the caller's, and this test is about the config route.
+        // Cargo discovers `.cargo/config.toml` from the cwd upwards, so the
+        // probe directory is part of the contract: production passes the
+        // process cwd (`None`); here the project plays that role.
+        let (resolved, component) = with_cargo_target_dir_env(None, || {
+            (
+                resolve_target_dir_in(&project, Some(&project)),
+                crate::wasm::wasm_component_path_in(
+                    &project,
+                    "dev-wasm",
+                    "midori-web",
+                    Some(&project),
+                ),
+            )
+        });
+
+        assert_eq!(resolved, configured);
+        assert_eq!(
+            component,
+            configured
+                .join("wasm32-wasip2")
+                .join("dev-wasm")
+                .join("midori_web.wasm"),
+            "the component lookup must follow the configured target dir"
+        );
+    }
+
+    /// A relative `[build] target-dir` resolves against the directory that
+    /// holds the config, which is what cargo does.
+    ///
+    /// MUT:relative-config-dir-unresolved — joining the relative value onto the
+    /// process cwd (or leaving it relative) reds this test.
+    #[test]
+    fn a_relative_configured_target_dir_resolves_against_the_config() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (project, _) = configured_probe_project(&temp);
+        std::fs::write(
+            project.join(".cargo/config.toml"),
+            "[build]\ntarget-dir = \"rel-target\"\n",
+        )
+        .expect("config.toml");
+
+        let resolved = with_cargo_target_dir_env(None, || {
+            cargo_metadata_target_directory(&project.join("Cargo.toml"), Some(&project))
+        });
+
+        assert_eq!(resolved, Some(project.join("rel-target")));
+    }
+
+    /// The production resolver inherits the process cwd for the probe: cargo
+    /// discovers `.cargo/config.toml` from the cwd upwards, so a project whose
+    /// config sits in its own directory is only seen when the build (and the
+    /// probe) run from in there. This test runs with the cwd at the crate root
+    /// (no config above it), so a probe pinned to the project directory would
+    /// answer `cfg-target` here while the adjacent `cargo build` writes
+    /// `target` — the silent split this pins.
+    ///
+    /// MUT:probe-not-inheriting-cwd — passing `Some(project_root)` as the probe
+    /// directory reds this test.
+    #[test]
+    fn the_wasm_lookup_probes_from_the_callers_working_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (project, configured) = configured_probe_project(&temp);
+
+        // This goes through the production wrapper, which must probe with the
+        // process working directory (what the adjacent `cargo build` runs in):
+        // the throwaway project's config sits below its root, so it is not
+        // above this crate and must not move the lookup.
+
+        assert_eq!(
+            resolved,
+            project.join("target"),
+            "a config that is not above the cwd must not move the lookup"
+        );
+        assert_ne!(resolved, configured);
+
+        // And the mutation-proof direction: a probe anchored inside the
+        // project does answer `cfg-target`, which is exactly what the
+        // production resolver must NOT do from a foreign cwd.
+        let anchored = resolve_target_dir_in(&project, Some(&project));
+        assert_eq!(anchored, configured);
+    }
+
+    /// A `target_directory` that is only whitespace is not an answer; a path
+    /// with a trailing space is (cargo reports it verbatim, and trimming it
+    /// would point at a different directory).
+    ///
+    /// MUT:metadata-answer-trimmed — `.trim()` on the answer reds the second
+    /// case; accepting whitespace-only reds the first.
+    #[test]
+    fn a_metadata_answer_is_taken_verbatim_unless_it_is_blank() {
+        let blank = br#"{"target_directory":"   "}"#;
+        assert_eq!(parse_metadata_target_directory(&blank.clone()), None);
+        let spaced = br#"{"target_directory":"/tmp/with space/target "}"#;
+        assert_eq!(
+            parse_metadata_target_directory(&spaced.clone()),
+            Some(std::path::PathBuf::from("/tmp/with space/target "))
+        );
+    }
+
+    /// The `wit` cache is a property of the project: probing from inside it
+    /// means another project's config cannot move it.
+    ///
+    /// MUT:wit-probe-not-anchored — probing with the process cwd (`None`) here
+    /// reds this test whenever the test process runs inside a project with a
+    /// `[build] target-dir` config; the anchored resolver never does.
+    #[test]
+    fn a_wit_cache_does_not_follow_the_callers_config() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (project, configured) = configured_probe_project(&temp);
+
+        let resolved = with_cargo_target_dir_env(None, || resolve_project_target_dir(&project));
+
+        assert_eq!(
+            resolved, configured,
+            "the wit cache root is the project's configured target dir"
+        );
     }
 
     #[test]

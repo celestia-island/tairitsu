@@ -23,14 +23,19 @@ use tracing::error;
 /// included), else `<workspace>/target`. An empty `$CARGO_TARGET_DIR` is
 /// treated exactly like an unset one — the cache never lands in an empty path.
 ///
-/// `manifest_path` may be the project directory or its `Cargo.toml`.
+/// `manifest_path` may be the project directory or its `Cargo.toml`. The
+/// probe runs inside the project, so the cache does not move when the CLI is
+/// invoked from another Cargo project with a `[build] target-dir` config. Up
+/// grading note: a cache written by an older build under a workspace member's
+/// own `target/tairitsu-wit`, or under a `[build] target-dir` that was not
+/// read before, is not found here; `tairitsu wit fetch` rebuilds it.
 fn resolve_target_dir(manifest_path: &Path) -> PathBuf {
     let project_root = if manifest_path.is_file() {
         manifest_path.parent().unwrap_or(manifest_path)
     } else {
         manifest_path
     };
-    crate::utils::target_dir::resolve_target_dir(project_root)
+    crate::utils::target_dir::resolve_project_target_dir(project_root)
 }
 
 /// Fetch one or more WIT packages and store them in the local cache.
