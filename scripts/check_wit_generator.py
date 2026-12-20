@@ -42,7 +42,7 @@ MONOLITHIC_WORLD = REPO_ROOT / "packages" / "browser-worlds" / "wit" / "browser-
 # Changing this set is a contract change: regenerate the WIT, update this pin in
 # the same commit, and say why in the PR. That is the point — it must not be a
 # silent side effect of editing the generator.
-EXPECTED_EXPORT_ONLY = {"web-socket-callbacks"}
+EXPECTED_EXPORT_ONLY = {"web-socket-callbacks", "resource-hooks"}
 
 LIST_RE = re.compile(r"^(EXPORT[A-Z_]+) = \[(.*?)\]", re.MULTILINE | re.DOTALL)
 NAME_RE = re.compile(r'"([a-z0-9-]+)"')

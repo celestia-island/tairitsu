@@ -316,6 +316,37 @@ interface platform-helpers {
     idb-clear: func(db: u64, store-name: string, callback-id: u64);
 }
 
+interface resource-hooks {
+    /// Install a URL prefix rule: a request for a URL starting with `from`
+    /// becomes `to` followed by the rest of the URL. Rules are tried in the
+    /// order installed; the first match wins. One pass only: the rewritten URL
+    /// is not rewritten again. No rule matching leaves the URL as the caller
+    /// wrote it.
+    ///
+    /// An empty `from` is a prefix of every URL, so a rule installed with
+    /// one (first) is a catch-all that shadows every rule after it.
+    ///
+    /// The first parameter is spelled `%from` because `from` is a WIT
+    /// keyword (the `import … from "…"` form); the percent escape is the WIT
+    /// way to keep the name the callers know. jco and wit-bindgen strip it.
+    resource-rewrite: func(%from: string, to: string);
+
+    /// Provide the bytes for `url` locally; a matching request is answered
+    /// without touching the network. Keyed by the **final** (rewritten) URL;
+    /// providing an existing URL replaces the bytes. Provided bytes are
+    /// delivered as they are (they do not pass through a transform — the page
+    /// decrypts before it provides) and are not copied into the fetched cache.
+    resource-provide: func(url: string, bytes: list<u8>);
+
+    /// Drop a URL from both the provided copies and the fetched cache.
+    /// Answers whether anything was removed.
+    ///
+    /// Needed because the cache is consulted before the provided copies: a
+    /// copy provided for a URL that was already fetched only wins after this
+    /// call drops the cached copy.
+    resource-clear: func(url: string) -> bool;
+}
+
 interface component-types {
     record content-editable-state {
         editable: bool,

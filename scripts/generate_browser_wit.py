@@ -1288,7 +1288,12 @@ def _extract_all_interfaces(
 # Export-only interfaces: the guest implements them and the host calls back
 # into them, so the world must NOT import them (an import would oblige the host
 # to provide an implementation of a callback the guest owns).
-EXPORT_ONLY = ["web-socket-callbacks"]
+#
+# `resource-hooks` is export-only for the same reason: the page calls it on
+# the component, and the guest owns the handler. `tairitsu-web`'s own
+# `BrowserComponent` implements it as a no-op; a consuming component (midori
+# first) overrides it with the resource context it owns.
+EXPORT_ONLY = ["web-socket-callbacks", "resource-hooks"]
 
 EXPORTED_CALLBACKS = [
     "event-callbacks", "lifecycle", "timer-callbacks",
@@ -1300,6 +1305,10 @@ EXPORTED_CALLBACKS = [
     # Export-only: the guest implements it and the host calls back into it
     # (tairitsu-web has `export!(BrowserComponent)` and an explicit Guest impl).
     "web-socket-callbacks",
+    # Export-only: the page installs resource hooks on the component and the
+    # guest calls into its own resource context. tairitsu-web implements the
+    # no-op default; a consuming component (midori) overrides it.
+    "resource-hooks",
 ]
 
 

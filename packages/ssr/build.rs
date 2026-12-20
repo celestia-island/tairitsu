@@ -79,6 +79,10 @@ fn main() {
         // Export-only in the single-source world: the guest owns it, so the host
         // must not register an instance for it (it would be dead weight).
         "web-socket-callbacks",
+        // Export-only too: the page installs resource hooks on the component,
+        // and the guest owns the three functions. tairitsu-web implements the
+        // no-op default; the host must not register an import stub.
+        "resource-hooks",
     ]
     .into_iter()
     .collect();

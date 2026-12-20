@@ -1877,6 +1877,28 @@ pub mod wasm_impl {
         }
     }
 
+    /// Implements the `resource-hooks` WIT export interface.
+    ///
+    /// The page installs resource hooks on the component — a URL mirror rule
+    /// (`resource-rewrite`), a local copy (`resource-provide`), a clear
+    /// (`resource-clear`) — and a consuming component's resource loader reads
+    /// them. tairitsu's own `BrowserComponent` consumes none of them, so the
+    /// default is a no-op: rewrite and provide do nothing, and clear answers
+    /// `false` ("nothing was removed"). The interface is the export surface for
+    /// a consuming component (midori is the first): it overrides these three
+    /// functions with the implementation that drives its own resource context,
+    /// whose order and semantics are the ones written on the WIT functions
+    /// (midori-web's `ResourceContext` is that context).
+    impl bindings::exports::tairitsu_browser::full::resource_hooks::Guest for BrowserComponent {
+        fn resource_rewrite(_from: String, _to: String) {}
+
+        fn resource_provide(_url: String, _bytes: Vec<u8>) {}
+
+        fn resource_clear(_url: String) -> bool {
+            false
+        }
+    }
+
     /// Register WIT functions for use in event handlers.
     #[cfg(target_family = "wasm")]
     fn register_dom_ops_functions() {

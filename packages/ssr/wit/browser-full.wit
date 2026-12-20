@@ -320,6 +320,37 @@ interface platform-helpers {
     idb-clear: func(db: u64, store-name: string, callback-id: u64);
 }
 
+interface resource-hooks {
+    /// Install a URL prefix rule: a request for a URL starting with `from`
+    /// becomes `to` followed by the rest of the URL. Rules are tried in the
+    /// order installed; the first match wins. One pass only: the rewritten URL
+    /// is not rewritten again. No rule matching leaves the URL as the caller
+    /// wrote it.
+    ///
+    /// An empty `from` is a prefix of every URL, so a rule installed with
+    /// one (first) is a catch-all that shadows every rule after it.
+    ///
+    /// The first parameter is spelled `%from` because `from` is a WIT
+    /// keyword (the `import … from "…"` form); the percent escape is the WIT
+    /// way to keep the name the callers know. jco and wit-bindgen strip it.
+    resource-rewrite: func(%from: string, to: string);
+
+    /// Provide the bytes for `url` locally; a matching request is answered
+    /// without touching the network. Keyed by the **final** (rewritten) URL;
+    /// providing an existing URL replaces the bytes. Provided bytes are
+    /// delivered as they are (they do not pass through a transform — the page
+    /// decrypts before it provides) and are not copied into the fetched cache.
+    resource-provide: func(url: string, bytes: list<u8>);
+
+    /// Drop a URL from both the provided copies and the fetched cache.
+    /// Answers whether anything was removed.
+    ///
+    /// Needed because the cache is consulted before the provided copies: a
+    /// copy provided for a URL that was already fetched only wins after this
+    /// call drops the cached copy.
+    resource-clear: func(url: string) -> bool;
+}
+
 interface component-types {
     record content-editable-state {
         editable: bool,
@@ -13566,14 +13597,6 @@ interface permission-status {
     set-onchange: func(self: permission-status-handle, value: u64);
 }
 
-interface service-worker {
-/// Opaque handle to a ServiceWorker instance.
-    type sw-handle = u64;
-
-    script-url: func(handle: sw-handle) -> string;
-    post-message: func(handle: sw-handle, message: string, transfer: list<list<u8>>);
-}
-
 interface idb-open-db-request {
     /// Opaque handle to a host-side `IDBOpenDBRequest` instance.
     type idb-open-db-request-handle = u64;
@@ -15929,6 +15952,25 @@ interface close-event {
     get-reason: func(self: close-event-handle) -> string;
 }
 
+interface service-worker {
+    /// Opaque handle to a host-side `ServiceWorker` instance.
+    type service-worker-handle = u64;
+
+    /// `scriptURL` attribute — getter.
+    get-script-url: func(self: service-worker-handle) -> string;
+
+    /// `state` attribute — getter.
+    get-state: func(self: service-worker-handle) -> u64;
+
+    /// `postMessage()` operation.
+    post-message: func(self: service-worker-handle, message: string, transfer: list<u64>);
+
+    /// `onstatechange` attribute — getter.
+    get-onstatechange: func(self: service-worker-handle) -> u64;
+    /// `onstatechange` attribute — setter.
+    set-onstatechange: func(self: service-worker-handle, value: u64);
+}
+
 interface service-worker-container {
     /// Opaque handle to a host-side `ServiceWorkerContainer` instance.
     type service-worker-container-handle = u64;
@@ -16136,8 +16178,8 @@ interface cache-storage {
     /// `keys()` operation.
     keys: func(self: cache-storage-handle) -> u64;
 }
-/// Full browser world — 578 interfaces total
-/// (21 handwritten + 557 W3C auto-generated).
+/// Full browser world — 579 interfaces total
+/// (22 handwritten + 557 W3C auto-generated).
 world browser-full {
     import event-callbacks;
     import timer-callbacks;
@@ -16609,7 +16651,6 @@ world browser-full {
     import performance-measure;
     import permissions;
     import permission-status;
-    import service-worker;
     import idb-open-db-request;
     import idb-version-change-event;
     import window-or-worker-global-scope;
@@ -16705,6 +16746,7 @@ world browser-full {
     import rtc-error-event;
     import web-socket;
     import close-event;
+    import service-worker;
     import service-worker-container;
     import navigation-preload-manager;
     import client;
@@ -16731,5 +16773,6 @@ world browser-full {
     export idb-callbacks;
     export file-reader-callbacks;
     export web-socket-callbacks;
+    export resource-hooks;
 }
 

@@ -13003,14 +13003,6 @@ interface permission-status {
     set-onchange: func(self: permission-status-handle, value: u64);
 }
 
-interface service-worker {
-/// Opaque handle to a ServiceWorker instance.
-    type sw-handle = u64;
-
-    script-url: func(handle: sw-handle) -> string;
-    post-message: func(handle: sw-handle, message: string, transfer: list<list<u8>>);
-}
-
 interface idb-open-db-request {
     /// Opaque handle to a host-side `IDBOpenDBRequest` instance.
     type idb-open-db-request-handle = u64;
@@ -15366,6 +15358,25 @@ interface close-event {
     get-reason: func(self: close-event-handle) -> string;
 }
 
+interface service-worker {
+    /// Opaque handle to a host-side `ServiceWorker` instance.
+    type service-worker-handle = u64;
+
+    /// `scriptURL` attribute — getter.
+    get-script-url: func(self: service-worker-handle) -> string;
+
+    /// `state` attribute — getter.
+    get-state: func(self: service-worker-handle) -> u64;
+
+    /// `postMessage()` operation.
+    post-message: func(self: service-worker-handle, message: string, transfer: list<u64>);
+
+    /// `onstatechange` attribute — getter.
+    get-onstatechange: func(self: service-worker-handle) -> u64;
+    /// `onstatechange` attribute — setter.
+    set-onstatechange: func(self: service-worker-handle, value: u64);
+}
+
 interface service-worker-container {
     /// Opaque handle to a host-side `ServiceWorkerContainer` instance.
     type service-worker-container-handle = u64;
@@ -15595,7 +15606,6 @@ world w3c-idl-full {
     import platform-helpers;
     import component-types;
     import webgl;
-    import web-socket-callbacks;
     import credential;
     import credential-user-data;
     import credentials-container;
@@ -16046,7 +16056,6 @@ world w3c-idl-full {
     import performance-measure;
     import permissions;
     import permission-status;
-    import service-worker;
     import idb-open-db-request;
     import idb-version-change-event;
     import window-or-worker-global-scope;
@@ -16142,6 +16151,7 @@ world w3c-idl-full {
     import rtc-error-event;
     import web-socket;
     import close-event;
+    import service-worker;
     import service-worker-container;
     import navigation-preload-manager;
     import client;
