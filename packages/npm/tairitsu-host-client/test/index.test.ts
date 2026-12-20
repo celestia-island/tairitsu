@@ -406,6 +406,25 @@ test("resourceHooks forwards the caller's bytes without copying or reshaping the
   assert.equal(component.resourceHooks.resourceClear("u"), false);
 });
 
+test("resourceHooks also resolves an instance-nested holder", () => {
+  // The candidate table walks the instance's exports too: a surface whose
+  // exports hang under `instance` reaches the same lock without a top-level
+  // namespaced key. Dropping the instance candidates from `pickInterface`
+  // reds this test (MUT:pick-interface-drops-instance).
+  const nested = createSurface({
+    instance: {
+      exports: {
+        "tairitsu-browser:full/resource-hooks@0.2.0": {
+          resourceRewrite: () => {},
+          resourceProvide: () => {},
+          resourceClear: () => true,
+        },
+      },
+    },
+  });
+  assert.equal(nested.resourceHooks.resourceClear("u"), true);
+});
+
 test("resourceHooks also resolves a nested exports holder", () => {
   const component = createSurface({
     exports: {
@@ -458,7 +477,10 @@ test("a resource-hooks holder missing one function names the missing export", ()
   );
   assert.throws(
     () => component.resourceHooks.resourceClear("u"),
-    (error) => error instanceof HostClientError && error.kind === "no-export",
+    (error) =>
+      error instanceof HostClientError &&
+      error.kind === "no-export" &&
+      /exports no "resourceClear"/.test(error.message),
   );
 });
 

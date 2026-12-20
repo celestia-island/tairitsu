@@ -278,6 +278,7 @@ const pickInterface = (
     asHolder(exports?.[specifier]),
     asHolder(exports?.[alias]),
     asHolder(inner?.[specifier]),
+    asHolder(inner?.[alias]),
     asHolder(innerExports?.[specifier]),
     asHolder(innerExports?.[alias]),
   ]) {
