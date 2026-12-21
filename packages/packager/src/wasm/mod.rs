@@ -84,28 +84,17 @@ fn cargo_metadata_document(
     manifest_dir: &std::path::Path,
     working_dir: Option<&std::path::Path>,
 ) -> crate::Result<serde_json::Value> {
-    let manifest_path = manifest_dir
-        .join("Cargo.toml")
-        .to_str()
+    let manifest_path = manifest_dir.join("Cargo.toml");
+    // Bounded like every other metadata probe: a wedged cargo must not hang
+    // the build, and the same ceiling covers the target-directory probes.
+    let document = crate::utils::target_dir::cargo_metadata_document(&manifest_path, working_dir)
         .ok_or_else(|| {
-            crate::TairitsuPackagerError::BuildError("manifest path is not valid UTF-8".to_string())
-        })?
-        .to_string();
-    let mut command = std::process::Command::new("cargo");
-    command.args([
-        "metadata",
-        "--no-deps",
-        "--locked",
-        "--format-version",
-        "1",
-        "--manifest-path",
-        &manifest_path,
-    ]);
-    if let Some(dir) = working_dir {
-        command.current_dir(dir);
-    }
-    let output = command.output()?;
-    Ok(serde_json::from_slice(&output.stdout)?)
+        crate::TairitsuPackagerError::BuildError(format!(
+            "cargo metadata did not answer for {} within the time limit",
+            manifest_path.display(),
+        ))
+    })?;
+    Ok(document)
 }
 
 /// The cargo profile directory the packager builds the component with: the

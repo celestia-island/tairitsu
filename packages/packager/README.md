@@ -110,7 +110,16 @@ graph TD
 ```
 
 `tairitsu-wit/` and `tairitsu-cache/` live under the resolved Cargo target
-directory (`$CARGO_TARGET_DIR`, else `[build] target-dir`, else `target/`).
+directory. Two anchoring rules decide what "resolved" means, matching what
+cargo itself would do for the command in question:
+
+- **the compiled wasm** is read from wherever the adjacent `cargo build`
+  writes it, so the probe runs in the caller's working directory and picks
+  up `.cargo/config.toml` from there upwards (as `cargo build` does);
+- **the WIT and icon caches** are a property of the project, so their probe
+  runs inside the project directory you name — a `[build] target-dir` there
+  wins over another project's config in the caller's cwd.
+
 `tairitsu/generated/hikari_icons.rs` deliberately stays under
 `<project>/target/`: it is compiled into the consumer through
 `TAIRITSU_ICONS_RS`, so it is build input rather than cache.
@@ -169,6 +178,10 @@ export TAIRITSU_WIT_OFFLINE="1"
 # <project>/target/tairitsu/generated (it is compiled into the consumer, not a
 # rebuildable cache). `output-dir` is unaffected.
 export CARGO_TARGET_DIR="/path/to/target"
+# Explicit icon-cache root (non-empty only; unset otherwise). Use it to
+# share one downloaded icon set across projects instead of keeping the
+# per-project cache under the resolved target directory.
+export HIKARI_ICONS_CACHE="/mnt/cache/tairitsu-icons"
 tairitsu build
 ```
 
