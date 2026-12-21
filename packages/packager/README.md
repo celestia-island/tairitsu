@@ -173,8 +173,10 @@ export TAIRITSU_WIT_OFFLINE="1"
 # counts, relative values too), falling back to <workspace>/target only when
 # that probe is unavailable. An EMPTY value is not a valid setting: cargo
 # refuses it outright, so the build fails before any of this runs — unset the
-# variable rather than exporting "". The WIT and hikari icon caches follow the
-# same resolution; the generated `hikari_icons.rs` deliberately stays under
+# variable rather than exporting "". The WIT and hikari icon caches anchor
+# inside the project directory instead (see the two anchoring rules above),
+# and `HIKARI_ICONS_CACHE` can move the icon cache out of it entirely; the
+# generated `hikari_icons.rs` deliberately stays under
 # <project>/target/tairitsu/generated (it is compiled into the consumer, not a
 # rebuildable cache). `output-dir` is unaffected.
 export CARGO_TARGET_DIR="/path/to/target"

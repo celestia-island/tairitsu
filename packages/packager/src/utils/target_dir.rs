@@ -43,7 +43,9 @@ use std::time::{Duration, Instant};
 /// Cargo answers in a few hundred milliseconds and none of these runs per
 /// frame or per asset, so the ceiling is generous; it exists only so a
 /// wedged cargo cannot hang the build. A build with icon configuration
-/// makes two probes (workspace, then icons) and each one is bounded.
+/// makes two probes (icons first, then the workspace) and each one is bounded;
+/// an explicit `HIKARI_ICONS_CACHE` or a non-empty `CARGO_TARGET_DIR` can
+/// bring that down to one.
 const METADATA_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The pre-config default: `<project_root>/target`.
@@ -194,8 +196,8 @@ pub(crate) fn target_directory_from_metadata(metadata: &serde_json::Value) -> Op
 /// directory come from one call), and it must not be able to hang either:
 /// this reuses the same bounded runner the target-directory probes use.
 ///
-/// MUT:document-probe-unbounded — calling `Command::output()` directly here
-/// reds `a_metadata_document_past_its_timeout_is_an_error`.
+/// The ceiling is passed through from [`METADATA_TIMEOUT`]; the testable body
+/// is [`cargo_metadata_document_with`].
 pub(crate) fn cargo_metadata_document(
     manifest_path: &Path,
     working_dir: Option<&Path>,
@@ -210,6 +212,11 @@ pub(crate) fn cargo_metadata_document(
 
 /// [`cargo_metadata_document`] with the executable and ceiling made explicit,
 /// so a test can prove the ceiling fires without waiting for it.
+///
+/// MUT:document-probe-unbounded — calling `Command::output()` in this body
+/// instead of the bounded runner reds
+/// `a_metadata_document_past_its_timeout_is_refused` (it waits the fake
+/// cargo out and the elapsed assertion fails).
 fn cargo_metadata_document_with(
     program: &Path,
     manifest_path: &Path,
@@ -305,7 +312,7 @@ fn cargo_metadata_target_directory_with(
 ///
 /// MUT:metadata-runner-unbounded — waiting without the deadline reds
 /// `a_metadata_probe_past_its_timeout_reports_none` and
-/// `a_metadata_document_past_its_timeout_is_an_error`.
+/// `a_metadata_document_past_its_timeout_is_refused`.
 fn run_bounded_metadata(mut command: Command, timeout: Duration) -> Option<Vec<u8>> {
     let mut child = command.spawn().ok()?;
     let stdout = child.stdout.take()?;
@@ -726,7 +733,12 @@ mod tests {
     fn a_metadata_document_past_its_timeout_is_refused() {
         let temp = tempfile::tempdir().expect("temp dir");
         let fake = temp.path().join("cargo");
-        std::fs::write(&fake, "#!/bin/sh\nsleep 5\n").expect("fake cargo");
+        let started_marker = temp.path().join("ran");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\ntouch {}\nsleep 5\n", started_marker.display()),
+        )
+        .expect("fake cargo");
         let mut permissions = std::fs::metadata(&fake).expect("meta").permissions();
         use std::os::unix::fs::PermissionsExt;
         permissions.set_mode(0o755);
@@ -737,6 +749,10 @@ mod tests {
             &temp.path().join("Cargo.toml"),
             Some(temp.path()),
             Duration::from_millis(200),
+        );
+        assert!(
+            started_marker.exists(),
+            "the fake cargo must actually run: a spawn failure would also answer None",
         );
         assert!(answered.is_none(), "the sleeper must not be waited for");
         assert!(
