@@ -36,11 +36,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Ceiling for the one metadata probe per component build / `wit` command.
+/// Ceiling for every `cargo metadata` probe this crate makes: the component
+/// build's workspace/target lookup, the `wit` cache root and the icon cache
+/// root.
 ///
-/// Cargo answers in a few hundred milliseconds; the probe runs once per build —
-/// right after the multi-second `cargo build` — never per frame or per asset.
-/// The ceiling is only so a wedged cargo cannot hang the build.
+/// Cargo answers in a few hundred milliseconds and none of these runs per
+/// frame or per asset, so the ceiling is generous; it exists only so a
+/// wedged cargo cannot hang the build. A build with icon configuration
+/// makes two probes (icons first, then the workspace) and each one is bounded;
+/// an explicit `HIKARI_ICONS_CACHE` or a non-empty `CARGO_TARGET_DIR` can
+/// bring that down to one.
 const METADATA_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The pre-config default: `<project_root>/target`.
@@ -184,6 +189,61 @@ pub(crate) fn target_directory_from_metadata(metadata: &serde_json::Value) -> Op
     Some(PathBuf::from(dir))
 }
 
+/// The full `cargo metadata --no-deps --locked --format-version 1` document,
+/// bounded by [`METADATA_TIMEOUT`].
+///
+/// The build path needs the whole document (workspace root and target
+/// directory come from one call), and it must not be able to hang either:
+/// this reuses the same bounded runner the target-directory probes use.
+///
+/// The ceiling is passed through from [`METADATA_TIMEOUT`]; the testable body
+/// is [`cargo_metadata_document_with`].
+pub(crate) fn cargo_metadata_document(
+    manifest_path: &Path,
+    working_dir: Option<&Path>,
+) -> Option<serde_json::Value> {
+    cargo_metadata_document_with(
+        Path::new("cargo"),
+        manifest_path,
+        working_dir,
+        METADATA_TIMEOUT,
+    )
+}
+
+/// [`cargo_metadata_document`] with the executable and ceiling made explicit,
+/// so a test can prove the ceiling fires without waiting for it.
+///
+/// MUT:document-probe-unbounded — calling `Command::output()` in this body
+/// instead of the bounded runner reds
+/// `a_metadata_document_past_its_timeout_is_refused` (it waits the fake
+/// cargo out and the elapsed assertion fails).
+fn cargo_metadata_document_with(
+    program: &Path,
+    manifest_path: &Path,
+    working_dir: Option<&Path>,
+    timeout: Duration,
+) -> Option<serde_json::Value> {
+    let mut command = Command::new(program);
+    command
+        .args([
+            "metadata",
+            "--no-deps",
+            "--locked",
+            "--format-version",
+            "1",
+            "--manifest-path",
+        ])
+        .arg(manifest_path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped());
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    let stdout = run_bounded_metadata(command, timeout)?;
+    serde_json::from_slice(&stdout).ok()
+}
+
 /// Ask `cargo metadata --no-deps --format-version 1` for `manifest_path`'s
 /// `target_directory`, allowing `timeout` for the answer.
 ///
@@ -228,7 +288,7 @@ fn cargo_metadata_target_directory_with(
         // The environment override is resolved before this probe, and cargo
         // refuses an empty `$CARGO_TARGET_DIR` outright — keeping it out of the
         // child lets an empty value behave like an unset one, so the config
-        // route stays reachable. MUT:target-dir-empty-env-poisons-probe —
+        // route stays reachable. MUT:target-dir-empty-env-poison-probe —
         // dropping this line reds
         // `an_empty_environment_override_still_reads_the_configured_route`.
         .env_remove("CARGO_TARGET_DIR")
@@ -238,7 +298,22 @@ fn cargo_metadata_target_directory_with(
     if let Some(dir) = working_dir {
         command.current_dir(dir);
     }
+    let stdout = run_bounded_metadata(command, timeout)?;
+    parse_metadata_target_directory(&stdout)
+}
 
+/// Run a prepared `cargo metadata` command, draining stdout while waiting, and
+/// give up after `timeout`.
+///
+/// Returns the captured stdout, or `None` when cargo could not be started, did
+/// not answer in time, or exited non-zero. Every metadata probe in this crate
+/// goes through here, so the [`METADATA_TIMEOUT`] ceiling covers the build
+/// path as well as the cache probes.
+///
+/// MUT:metadata-runner-unbounded — waiting without the deadline reds
+/// `a_metadata_probe_past_its_timeout_reports_none` and
+/// `a_metadata_document_past_its_timeout_is_refused`.
+fn run_bounded_metadata(mut command: Command, timeout: Duration) -> Option<Vec<u8>> {
     let mut child = command.spawn().ok()?;
     let stdout = child.stdout.take()?;
     // Drain concurrently: the metadata document can exceed the pipe buffer, and
@@ -269,9 +344,7 @@ fn cargo_metadata_target_directory_with(
         let _ = child.wait();
         // Do not join the reader: a descendant of a wedged `cargo` can keep the
         // stdout pipe open, which would turn the ceiling into that descendant's
-        // lifetime. MUT:target-dir-timeout-unbounded — joining here reds
-        // `a_metadata_probe_past_its_timeout_reports_none` (the fake cargo's
-        // `sleep 5` outlives the injected 200 ms ceiling).
+        // lifetime (a bounded, small leak rather than an unbounded wait).
         drop(reader);
         return None;
     };
@@ -280,7 +353,7 @@ fn cargo_metadata_target_directory_with(
     if !status.success() {
         return None;
     }
-    parse_metadata_target_directory(&stdout)
+    Some(stdout)
 }
 
 /// Test-only environment switches shared by every test that spawns cargo or
@@ -644,6 +717,48 @@ mod tests {
         assert_eq!(
             resolved, configured,
             "the wit cache root is the project's configured target dir"
+        );
+    }
+
+    /// The build path's document probe is bounded too: the same fake-cargo
+    /// `PATH` trick with a tiny ceiling must answer `None` instead of waiting
+    /// for the sleeper. Before this, the document probe called
+    /// `Command::output()` directly and a wedged cargo could hang a build while
+    /// the ceiling's own doc claimed it could not.
+    ///
+    /// MUT:document-probe-unbounded — dropping the bounded runner here reds
+    /// this test (it waits the fake cargo out, then parses nothing).
+    #[cfg(unix)]
+    #[test]
+    fn a_metadata_document_past_its_timeout_is_refused() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let fake = temp.path().join("cargo");
+        let started_marker = temp.path().join("ran");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\ntouch {}\nsleep 5\n", started_marker.display()),
+        )
+        .expect("fake cargo");
+        let mut permissions = std::fs::metadata(&fake).expect("meta").permissions();
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&fake, permissions).expect("chmod");
+        let started = Instant::now();
+        let answered = cargo_metadata_document_with(
+            &fake,
+            &temp.path().join("Cargo.toml"),
+            Some(temp.path()),
+            Duration::from_millis(200),
+        );
+        assert!(
+            started_marker.exists(),
+            "the fake cargo must actually run: a spawn failure would also answer None",
+        );
+        assert!(answered.is_none(), "the sleeper must not be waited for");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the ceiling must fire long before the fake cargo finishes: {:?}",
+            started.elapsed()
         );
     }
 
