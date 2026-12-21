@@ -1,6 +1,7 @@
 //! `tairitsu wit` subcommand implementation.
 //!
-//! Provides commands for managing the `target/tairitsu-wit` cache:
+//! Provides commands for managing the WIT package cache under the resolved
+//! Cargo target directory (`<target dir>/tairitsu-wit`):
 //! - `fetch`  — download WIT packages from the registry
 //! - `verify` — check cache integrity
 //! - `list`   — list cached packages
@@ -29,6 +30,10 @@ use tracing::error;
 /// grading note: a cache written by an older build under a workspace member's
 /// own `target/tairitsu-wit`, or under a `[build] target-dir` that was not
 /// read before, is not found here; `tairitsu wit fetch` rebuilds it.
+///
+/// MUT:wit-manifest-file-not-normalised — treating a `Cargo.toml` file as the
+/// project root reds `target_dir_resolves_a_manifest_file_against_its_directory`:
+/// the fallback would be `<...>/Cargo.toml/target`.
 fn resolve_target_dir(manifest_path: &Path) -> PathBuf {
     let project_root = if manifest_path.is_file() {
         manifest_path.parent().unwrap_or(manifest_path)

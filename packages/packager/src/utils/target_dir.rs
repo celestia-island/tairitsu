@@ -17,6 +17,11 @@
 //!    for the project (the config route and relative paths already resolved);
 //! 3. otherwise `<project_root>/target`, with one explanatory line.
 //!
+//! The component build (`crate::wasm::find_workspace_root`) asks this same
+//! `cargo metadata` question once and reads both the workspace root and the
+//! `target_directory` out of that one answer; the probe below serves the
+//! per-project side caches (`wit`, icons).
+//!
 //! The metadata probe inherits the working directory and environment instead of
 //! forcing its own: cargo discovers config files from the working directory
 //! upwards, and the adjacent `cargo build` runs the same way — forcing a
@@ -48,13 +53,17 @@ fn default_target_dir(project_root: &Path) -> PathBuf {
 /// over config), then the directory the metadata probe reported, then the
 /// default.
 ///
+/// Shared with the component build's single metadata call
+/// (`crate::wasm::find_workspace_root`), which carries both the workspace root
+/// and `target_directory` out of that answer.
+///
 /// MUT:target-dir-ignores-env — taking the probe's answer over the environment
 /// reds `the_env_override_wins_without_a_probe`.
 /// MUT:target-dir-ignores-metadata — dropping the reported directory reds
 /// `the_metadata_answer_wins_over_the_default`.
 /// MUT:target-dir-empty-env-wins — returning the empty environment value reds
 /// `an_empty_env_override_is_treated_as_unset`.
-fn pick_target_dir(
+pub(crate) fn pick_target_dir(
     project_root: &Path,
     env_override: Option<&Path>,
     from_metadata: Option<PathBuf>,
@@ -99,15 +108,19 @@ fn resolve_target_dir_with_probe(
 }
 
 /// [`resolve_target_dir`] with the directory the metadata probe runs in made
-/// explicit. Production passes `None` so the probe inherits the process cwd —
-/// the same cwd `cargo build` runs in, which is where cargo discovers
-/// `.cargo/config.toml` from (config files are read from the cwd upwards, not
-/// from the manifest's directory). Tests pass `Some` to pin the config route
-/// without moving the whole test process.
+/// explicit. `resolve_target_dir` passes `None` so the probe inherits the
+/// process cwd — the same cwd `cargo build` runs in, which is where cargo
+/// discovers `.cargo/config.toml` from (config files are read from the cwd
+/// upwards, not from the manifest's directory). Tests pass `Some` to pin the
+/// config route without moving the whole test process.
+///
+/// Test-only since the component build reads the target directory out of its
+/// single metadata call (`crate::wasm::find_workspace_root`).
+#[cfg(test)]
 pub(crate) fn resolve_target_dir_in(project_root: &Path, working_dir: Option<&Path>) -> PathBuf {
     let env_override = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     resolve_target_dir_with_probe(project_root, env_override, |manifest_path| {
-        cargo_metadata_target_directory(manifest_path, working_dir)
+        cargo_metadata_target_directory(manifest_path, working_dir, METADATA_TIMEOUT)
     })
 }
 
@@ -115,10 +128,15 @@ pub(crate) fn resolve_target_dir_in(project_root: &Path, working_dir: Option<&Pa
 /// directory holding `Cargo.toml`), probing from the process working directory
 /// — the same cwd the adjacent `cargo build` runs in, so a `[build] target-dir`
 /// in a config above that cwd applies to both.
+///
+/// Test-only for the same reason as [`resolve_target_dir_in`]: the build path
+/// now carries the answer out of `crate::wasm::find_workspace_root`'s single
+/// call, and the production side caches use [`resolve_project_target_dir`].
+#[cfg(test)]
 pub(crate) fn resolve_target_dir(project_root: &Path) -> PathBuf {
     let env_override = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     resolve_target_dir_with_probe(project_root, env_override, |manifest_path| {
-        cargo_metadata_target_directory(manifest_path, None)
+        cargo_metadata_target_directory(manifest_path, None, METADATA_TIMEOUT)
     })
 }
 
@@ -134,7 +152,7 @@ pub(crate) fn resolve_target_dir(project_root: &Path) -> PathBuf {
 pub(crate) fn resolve_project_target_dir(project_root: &Path) -> PathBuf {
     let env_override = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     resolve_target_dir_with_probe(project_root, env_override, |manifest_path| {
-        cargo_metadata_target_directory(manifest_path, Some(project_root))
+        cargo_metadata_target_directory(manifest_path, Some(project_root), METADATA_TIMEOUT)
     })
 }
 
@@ -145,6 +163,17 @@ pub(crate) fn resolve_project_target_dir(project_root: &Path) -> PathBuf {
 /// then falls back deterministically.
 fn parse_metadata_target_directory(stdout: &[u8]) -> Option<PathBuf> {
     let metadata: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    target_directory_from_metadata(&metadata)
+}
+
+/// `target_directory` of an already-parsed `cargo metadata` document.
+///
+/// Shared with the component build's single metadata call
+/// (`crate::wasm::find_workspace_root`), which reads this field out of the same
+/// answer that reports the workspace root. Anything cargo could not answer with
+/// a non-empty path counts as "no answer": the caller then falls back
+/// deterministically.
+pub(crate) fn target_directory_from_metadata(metadata: &serde_json::Value) -> Option<PathBuf> {
     let dir = metadata.get("target_directory")?.as_str()?;
     // A whitespace-only answer is as good as none (an empty one already is):
     // a real path never is. Anything non-blank is taken verbatim — trimming a
@@ -156,11 +185,11 @@ fn parse_metadata_target_directory(stdout: &[u8]) -> Option<PathBuf> {
 }
 
 /// Ask `cargo metadata --no-deps --format-version 1` for `manifest_path`'s
-/// `target_directory`.
+/// `target_directory`, allowing `timeout` for the answer.
 ///
 /// Returns `None` on every way the answer can be missing — `cargo` not on
 /// `PATH`, a non-zero exit (unreadable manifest, offline resolution, ...), no
-/// answer within [`METADATA_TIMEOUT`], or a response without a non-empty
+/// answer within `timeout`, or a response without a non-empty
 /// `target_directory`. `working_dir` is the directory cargo runs in (it
 /// discovers config files from there upwards); production passes `None` to
 /// inherit the process working directory, exactly like the adjacent
@@ -169,8 +198,24 @@ fn parse_metadata_target_directory(stdout: &[u8]) -> Option<PathBuf> {
 fn cargo_metadata_target_directory(
     manifest_path: &Path,
     working_dir: Option<&Path>,
+    timeout: Duration,
 ) -> Option<PathBuf> {
-    let mut command = Command::new("cargo");
+    cargo_metadata_target_directory_with(Path::new("cargo"), manifest_path, working_dir, timeout)
+}
+
+/// [`cargo_metadata_target_directory`] with the executable made explicit.
+///
+/// Production passes `cargo` (resolved through `PATH`). The timeout test puts a
+/// sleeping fake `cargo` first on `PATH` and then calls this with the real
+/// cargo's absolute path under that same `PATH`, so "the ceiling fired" and
+/// "cargo is missing" are distinguishable.
+fn cargo_metadata_target_directory_with(
+    program: &Path,
+    manifest_path: &Path,
+    working_dir: Option<&Path>,
+    timeout: Duration,
+) -> Option<PathBuf> {
+    let mut command = Command::new(program);
     command
         .args([
             "metadata",
@@ -205,7 +250,7 @@ fn cargo_metadata_target_directory(
         buf
     });
 
-    let deadline = Instant::now() + METADATA_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -222,7 +267,12 @@ fn cargo_metadata_target_directory(
     let Some(status) = status else {
         let _ = child.kill();
         let _ = child.wait();
-        let _ = reader.join();
+        // Do not join the reader: a descendant of a wedged `cargo` can keep the
+        // stdout pipe open, which would turn the ceiling into that descendant's
+        // lifetime. MUT:target-dir-timeout-unbounded — joining here reds
+        // `a_metadata_probe_past_its_timeout_reports_none` (the fake cargo's
+        // `sleep 5` outlives the injected 200 ms ceiling).
+        drop(reader);
         return None;
     };
     let _ = child.wait();
@@ -233,26 +283,78 @@ fn cargo_metadata_target_directory(
     parse_metadata_target_directory(&stdout)
 }
 
-/// Test-only environment switches shared by every module that mutates
-/// `CARGO_TARGET_DIR` (the variable is process-global and the harness runs test
-/// modules in parallel threads).
+/// Test-only environment switches shared by every test that spawns cargo or
+/// mutates a process-global variable (`CARGO_TARGET_DIR`, `PATH`,
+/// `HIKARI_ICONS_CACHE`): the harness runs test modules in parallel threads.
 #[cfg(test)]
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Test-only: set (or unset) each `(key, value)` for the duration of `f` under
+/// [`ENV_LOCK`]. Keeping the lock around the whole call also serializes every
+/// cargo-spawning test against the fake-`cargo` `PATH` test.
+#[cfg(test)]
+pub(crate) fn with_env_vars<R>(vars: &[(&'static str, Option<&str>)], f: impl FnOnce() -> R) -> R {
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _restores: Vec<EnvRestore> = vars
+        .iter()
+        .map(|(key, value)| match value {
+            Some(value) => EnvRestore::set(key, value),
+            None => EnvRestore::unset(key),
+        })
+        .collect();
+    f()
+}
 
 /// Test-only: set (or unset) `CARGO_TARGET_DIR` for the duration of `f` under
 /// [`ENV_LOCK`], and also hide the config-shaped `CARGO_BUILD_TARGET_DIR` so a
 /// stray host variable cannot override a throwaway project's config file.
 #[cfg(test)]
 pub(crate) fn with_cargo_target_dir_env<R>(value: Option<&str>, f: impl FnOnce() -> R) -> R {
-    let _guard = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _target = match value {
-        Some(value) => EnvRestore::set("CARGO_TARGET_DIR", value),
-        None => EnvRestore::unset("CARGO_TARGET_DIR"),
-    };
-    let _build_config = EnvRestore::unset("CARGO_BUILD_TARGET_DIR");
-    f()
+    with_env_vars(
+        &[
+            ("CARGO_TARGET_DIR", value),
+            ("CARGO_BUILD_TARGET_DIR", None),
+        ],
+        f,
+    )
+}
+
+/// Test-only: a throwaway project whose `.cargo/config.toml` sets
+/// `[build] target-dir` (`<project>/cfg-target`). It has no dependencies, so
+/// `cargo metadata --offline` needs neither network nor registry. Shared by
+/// the target-dir, icon-cache and wasm metadata tests.
+///
+/// `cargo metadata --locked --no-deps` accepts it without a pre-existing
+/// `Cargo.lock`.
+#[cfg(test)]
+pub(crate) fn configured_test_project(temp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(project.join("src")).expect("src dir");
+    std::fs::create_dir_all(project.join(".cargo")).expect(".cargo dir");
+    std::fs::write(
+        project.join("Cargo.toml"),
+        concat!(
+            "[package]\n",
+            "name = \"target-dir-probe\"\n",
+            "version = \"0.1.0\"\n",
+            "edition = \"2021\"\n\n",
+            "[lib]\n",
+            "path = \"src/lib.rs\"\n",
+        ),
+    )
+    .expect("Cargo.toml");
+    std::fs::write(project.join("src/lib.rs"), "pub fn probe() {}\n").expect("lib.rs");
+    let configured = project.join("cfg-target");
+    // Forward slashes keep the TOML string valid on Windows too.
+    let configured_toml = configured.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        project.join(".cargo/config.toml"),
+        format!("[build]\ntarget-dir = \"{configured_toml}\"\n"),
+    )
+    .expect("config.toml");
+    (project, configured)
 }
 
 #[cfg(test)]
@@ -289,7 +391,6 @@ impl Drop for EnvRestore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     const PROJECT: &str = "/tdm/project";
 
@@ -405,46 +506,19 @@ mod tests {
         }
     }
 
-    /// A throwaway project whose `.cargo/config.toml` sets
-    /// `[build] target-dir`. It has no dependencies, so the probe needs no
-    /// network or registry.
-    fn configured_probe_project(temp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
-        let project = temp.path().join("project");
-        fs::create_dir_all(project.join("src")).expect("src dir");
-        fs::create_dir_all(project.join(".cargo")).expect(".cargo dir");
-        fs::write(
-            project.join("Cargo.toml"),
-            concat!(
-                "[package]\n",
-                "name = \"target-dir-probe\"\n",
-                "version = \"0.1.0\"\n",
-                "edition = \"2021\"\n\n",
-                "[lib]\n",
-                "path = \"src/lib.rs\"\n",
-            ),
-        )
-        .expect("Cargo.toml");
-        fs::write(project.join("src/lib.rs"), "pub fn probe() {}\n").expect("lib.rs");
-        let configured = project.join("cfg-target");
-        // Forward slashes keep the TOML string valid on Windows too.
-        let configured_toml = configured.to_string_lossy().replace('\\', "/");
-        fs::write(
-            project.join(".cargo/config.toml"),
-            format!("[build]\ntarget-dir = \"{configured_toml}\"\n"),
-        )
-        .expect("config.toml");
-        (project, configured)
-    }
-
     /// The real `cargo metadata` path: the probe must report the
     /// `[build] target-dir` of the project it runs in.
     #[test]
     fn cargo_metadata_reports_a_configured_build_target_dir() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let (project, configured) = configured_probe_project(&temp);
+        let (project, configured) = configured_test_project(&temp);
 
         let resolved = with_cargo_target_dir_env(None, || {
-            cargo_metadata_target_directory(&project.join("Cargo.toml"), Some(&project))
+            cargo_metadata_target_directory(
+                &project.join("Cargo.toml"),
+                Some(&project),
+                METADATA_TIMEOUT,
+            )
         });
 
         assert_eq!(
@@ -460,53 +534,17 @@ mod tests {
     #[test]
     fn an_empty_environment_override_still_reads_the_configured_route() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let (project, configured) = configured_probe_project(&temp);
+        let (project, configured) = configured_test_project(&temp);
 
         let resolved = with_cargo_target_dir_env(Some(""), || {
-            cargo_metadata_target_directory(&project.join("Cargo.toml"), Some(&project))
-        });
-
-        assert_eq!(resolved, Some(configured));
-    }
-
-    /// The production call site, not only the helper: `wasm_component_path`
-    /// must land under a `[build] target-dir` when the environment is unset.
-    /// Until this test, reverting `wasm_component_path` to
-    /// `<project>/target` left every target-dir test green.
-    ///
-    /// MUT:wasm-component-path-skips-config — resolving to
-    /// `<project>/target` here reds this test.
-    #[test]
-    fn the_wasm_component_path_follows_a_configured_build_target_dir() {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let (project, configured) = configured_probe_project(&temp);
-
-        // Both calls run with the environment override unset: the process
-        // environment is the caller's, and this test is about the config route.
-        // Cargo discovers `.cargo/config.toml` from the cwd upwards, so the
-        // probe directory is part of the contract: production passes the
-        // process cwd (`None`); here the project plays that role.
-        let (resolved, component) = with_cargo_target_dir_env(None, || {
-            (
-                resolve_target_dir_in(&project, Some(&project)),
-                crate::wasm::wasm_component_path_in(
-                    &project,
-                    "dev-wasm",
-                    "midori-web",
-                    Some(&project),
-                ),
+            cargo_metadata_target_directory(
+                &project.join("Cargo.toml"),
+                Some(&project),
+                METADATA_TIMEOUT,
             )
         });
 
-        assert_eq!(resolved, configured);
-        assert_eq!(
-            component,
-            configured
-                .join("wasm32-wasip2")
-                .join("dev-wasm")
-                .join("midori_web.wasm"),
-            "the component lookup must follow the configured target dir"
-        );
+        assert_eq!(resolved, Some(configured));
     }
 
     /// A relative `[build] target-dir` resolves against the directory that
@@ -517,7 +555,7 @@ mod tests {
     #[test]
     fn a_relative_configured_target_dir_resolves_against_the_config() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let (project, _) = configured_probe_project(&temp);
+        let (project, _) = configured_test_project(&temp);
         std::fs::write(
             project.join(".cargo/config.toml"),
             "[build]\ntarget-dir = \"rel-target\"\n",
@@ -525,7 +563,11 @@ mod tests {
         .expect("config.toml");
 
         let resolved = with_cargo_target_dir_env(None, || {
-            cargo_metadata_target_directory(&project.join("Cargo.toml"), Some(&project))
+            cargo_metadata_target_directory(
+                &project.join("Cargo.toml"),
+                Some(&project),
+                METADATA_TIMEOUT,
+            )
         });
 
         assert_eq!(resolved, Some(project.join("rel-target")));
@@ -544,12 +586,21 @@ mod tests {
     #[test]
     fn the_wasm_lookup_probes_from_the_callers_working_directory() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let (project, configured) = configured_probe_project(&temp);
+        let (project, configured) = configured_test_project(&temp);
 
         // This goes through the production wrapper, which must probe with the
         // process working directory (what the adjacent `cargo build` runs in):
         // the throwaway project's config sits below its root, so it is not
         // above this crate and must not move the lookup.
+        let (resolved, anchored) = with_cargo_target_dir_env(None, || {
+            (
+                resolve_target_dir(&project),
+                // And the mutation-proof direction: a probe anchored inside
+                // the project does answer `cfg-target`, which is exactly what
+                // the production resolver must NOT do from a foreign cwd.
+                resolve_target_dir_in(&project, Some(&project)),
+            )
+        });
 
         assert_eq!(
             resolved,
@@ -557,11 +608,6 @@ mod tests {
             "a config that is not above the cwd must not move the lookup"
         );
         assert_ne!(resolved, configured);
-
-        // And the mutation-proof direction: a probe anchored inside the
-        // project does answer `cfg-target`, which is exactly what the
-        // production resolver must NOT do from a foreign cwd.
-        let anchored = resolve_target_dir_in(&project, Some(&project));
         assert_eq!(anchored, configured);
     }
 
@@ -591,7 +637,7 @@ mod tests {
     #[test]
     fn a_wit_cache_does_not_follow_the_callers_config() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let (project, configured) = configured_probe_project(&temp);
+        let (project, configured) = configured_test_project(&temp);
 
         let resolved = with_cargo_target_dir_env(None, || resolve_project_target_dir(&project));
 
@@ -606,7 +652,9 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let missing = temp.path().join("missing").join("Cargo.toml");
         assert_eq!(
-            cargo_metadata_target_directory(&missing, None),
+            with_cargo_target_dir_env(None, || {
+                cargo_metadata_target_directory(&missing, None, METADATA_TIMEOUT)
+            }),
             None,
             "an unreadable manifest must fall back deterministically"
         );
@@ -629,5 +677,143 @@ mod tests {
         // this also pins the fallback the empty environment value must reach.
         let resolved = with_cargo_target_dir_env(Some(""), || resolve_target_dir(temp.path()));
         assert_eq!(resolved, temp.path().join("target"));
+    }
+
+    /// A real executable on the current `PATH`; captured before a test prepends
+    /// a fake directory, so the real cargo stays reachable by absolute path.
+    #[cfg(unix)]
+    fn find_executable_on_path(name: &str) -> Option<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|candidate| {
+                std::fs::metadata(candidate)
+                    .map(|metadata| {
+                        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                    })
+                    .unwrap_or(false)
+            })
+    }
+
+    /// Restores `PATH` on drop, so a panic cannot leave the fake `cargo` in
+    /// place for the remaining tests.
+    #[cfg(unix)]
+    struct PathRestore {
+        saved: Option<std::ffi::OsString>,
+    }
+
+    #[cfg(unix)]
+    impl PathRestore {
+        fn prepend(dir: &Path) -> Self {
+            let saved = std::env::var_os("PATH");
+            let mut entries = vec![dir.to_path_buf()];
+            if let Some(current) = &saved {
+                entries.extend(std::env::split_paths(current));
+            }
+            std::env::set_var(
+                "PATH",
+                std::env::join_paths(entries).expect("PATH entries stay joinable"),
+            );
+            Self { saved }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for PathRestore {
+        fn drop(&mut self) {
+            match self.saved.take() {
+                Some(value) => std::env::set_var("PATH", value),
+                None => std::env::remove_var("PATH"),
+            }
+        }
+    }
+
+    /// Run `f` with `fake_bin` first on `PATH` and
+    /// `$TAIRITSU_TEST_FAKE_CARGO_MARKER` pointing at `marker`, under
+    /// [`ENV_LOCK`] so the process-global `PATH` cannot race another
+    /// cargo-spawning test.
+    #[cfg(unix)]
+    fn with_fake_cargo_on_path<R>(fake_bin: &Path, marker: &Path, f: impl FnOnce() -> R) -> R {
+        with_env_vars(
+            &[
+                ("CARGO_TARGET_DIR", None),
+                ("CARGO_BUILD_TARGET_DIR", None),
+                (
+                    "TAIRITSU_TEST_FAKE_CARGO_MARKER",
+                    Some(marker.to_str().expect("marker path is UTF-8")),
+                ),
+            ],
+            || {
+                let _path = PathRestore::prepend(fake_bin);
+                f()
+            },
+        )
+    }
+
+    /// A probe past its ceiling reports no answer instead of waiting for the
+    /// child. The fake `cargo` records that it ran and then sleeps 5 s, far past
+    /// the injected 200 ms ceiling (deterministic: 5 s ≫ 0.2 s).
+    ///
+    /// MUT:target-dir-timeout-unbounded — ignoring `timeout` (the old
+    /// `METADATA_TIMEOUT`) makes this take ~5 s and reds the elapsed assertion;
+    /// joining the stdout drainer on the timeout path does the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_metadata_probe_past_its_timeout_reports_none() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (project, configured) = configured_test_project(&temp);
+        let real_cargo =
+            find_executable_on_path("cargo").expect("the test process must start with a cargo");
+
+        let fake_bin = temp.path().join("fake-cargo-bin");
+        std::fs::create_dir_all(&fake_bin).expect("fake cargo dir");
+        let fake_cargo = fake_bin.join("cargo");
+        // `sleep` stays a child of `sh`, so its stdout pipe outlives the kill:
+        // the ceiling must not wait for the drainer.
+        std::fs::write(
+            &fake_cargo,
+            "#!/bin/sh\n: > \"$TAIRITSU_TEST_FAKE_CARGO_MARKER\"\nsleep 5\n",
+        )
+        .expect("fake cargo script");
+        std::fs::set_permissions(&fake_cargo, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake cargo");
+        let marker = temp.path().join("fake-cargo-ran");
+
+        with_fake_cargo_on_path(&fake_bin, &marker, || {
+            let started = Instant::now();
+            let timed_out = cargo_metadata_target_directory(
+                &project.join("Cargo.toml"),
+                Some(&project),
+                Duration::from_millis(200),
+            );
+            let elapsed = started.elapsed();
+
+            assert_eq!(timed_out, None, "a probe past its ceiling is no answer");
+            assert!(
+                marker.exists(),
+                "the fake cargo on PATH must have been executed"
+            );
+            assert!(
+                elapsed < Duration::from_secs(2),
+                "the 200 ms ceiling must return well before the fake's 5 s sleep: {elapsed:?}"
+            );
+
+            // Same fake-first PATH: the real cargo is still reachable by
+            // absolute path, so the `None` above is the ceiling, not a missing
+            // toolchain.
+            assert_eq!(
+                cargo_metadata_target_directory_with(
+                    &real_cargo,
+                    &project.join("Cargo.toml"),
+                    Some(&project),
+                    METADATA_TIMEOUT,
+                ),
+                Some(configured),
+                "the real cargo must still answer the configured [build] target-dir"
+            );
+        });
     }
 }
