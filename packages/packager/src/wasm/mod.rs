@@ -3,14 +3,87 @@ use std::time::{Duration, Instant};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use sha2::{Digest, Sha256};
 
-use crate::utils::target_dir::resolve_target_dir;
 use crate::{config::Config, daemon};
 
 fn locale() -> &'static crate::i18n::Translations {
     crate::i18n::translations()
 }
 
-fn find_workspace_root(manifest_dir: &std::path::Path) -> crate::Result<std::path::PathBuf> {
+/// Run one `cargo metadata` for `manifest_dir` and return both answers the
+/// build needs: the workspace root and the Cargo target directory.
+///
+/// Before this, the build ran `cargo metadata` here and then
+/// `utils::target_dir::resolve_target_dir` ran it again to find the component;
+/// now the `target_directory` field of the same answer is carried back, so the
+/// component lookup costs exactly one metadata call.
+///
+/// The target directory follows the shared table: a non-empty
+/// `$CARGO_TARGET_DIR` wins (cargo gives the environment precedence over
+/// config), then this document's `target_directory` (which covers
+/// `[build] target-dir`, relative values included), then `<workspace>/target`.
+/// The probe inherits the process working directory, like the adjacent
+/// `cargo build`, so config discovery is identical; `find_workspace_root_in`
+/// only exists so tests can pin the config route without moving the test
+/// process. The mutation anchor lives on [`workspace_metadata`].
+fn find_workspace_root(
+    manifest_dir: &std::path::Path,
+) -> crate::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    find_workspace_root_in(manifest_dir, None)
+}
+
+/// [`find_workspace_root`] with the metadata probe's working directory made
+/// explicit; production passes `None` (the process cwd, as `cargo build` does).
+fn find_workspace_root_in(
+    manifest_dir: &std::path::Path,
+    working_dir: Option<&std::path::Path>,
+) -> crate::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    find_workspace_root_with(manifest_dir, |manifest_dir| {
+        cargo_metadata_document(manifest_dir, working_dir)
+    })
+}
+
+/// The shared composition of [`find_workspace_root_in`]: one metadata document
+/// (from cargo in production) yields both the workspace root and the target
+/// directory the caller reads the component from.
+fn find_workspace_root_with(
+    manifest_dir: &std::path::Path,
+    metadata: impl FnOnce(&std::path::Path) -> crate::Result<serde_json::Value>,
+) -> crate::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let document = metadata(manifest_dir)?;
+    let env_override = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from);
+    workspace_metadata(&document, env_override.as_deref())
+}
+
+/// Parse the workspace root and the target directory out of one
+/// `cargo metadata --no-deps --locked --format-version 1` document.
+///
+/// MUT:workspace-probe-drops-target-dir — returning the default target
+/// directory here reds the two carry tests.
+fn workspace_metadata(
+    document: &serde_json::Value,
+    env_override: Option<&std::path::Path>,
+) -> crate::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let workspace_root = document
+        .get("workspace_root")
+        .and_then(|value| value.as_str())
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| {
+            crate::TairitsuPackagerError::BuildError("Failed to find workspace root".to_string())
+        })?;
+    let target_dir = crate::utils::target_dir::pick_target_dir(
+        &workspace_root,
+        env_override,
+        crate::utils::target_dir::target_directory_from_metadata(document),
+    );
+    Ok((workspace_root, target_dir))
+}
+
+/// The `cargo metadata --no-deps --locked --format-version 1` document for
+/// `manifest_dir`, run from `working_dir` when one is given.
+fn cargo_metadata_document(
+    manifest_dir: &std::path::Path,
+    working_dir: Option<&std::path::Path>,
+) -> crate::Result<serde_json::Value> {
     let manifest_path = manifest_dir
         .join("Cargo.toml")
         .to_str()
@@ -18,28 +91,21 @@ fn find_workspace_root(manifest_dir: &std::path::Path) -> crate::Result<std::pat
             crate::TairitsuPackagerError::BuildError("manifest path is not valid UTF-8".to_string())
         })?
         .to_string();
-    let output = std::process::Command::new("cargo")
-        .args([
-            "metadata",
-            "--no-deps",
-            "--locked",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            &manifest_path,
-        ])
-        .output()?;
-
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let workspace_root = metadata
-        .get("workspace_root")
-        .and_then(|v| v.as_str())
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| {
-            crate::TairitsuPackagerError::BuildError("Failed to find workspace root".to_string())
-        })?;
-
-    Ok(workspace_root)
+    let mut command = std::process::Command::new("cargo");
+    command.args([
+        "metadata",
+        "--no-deps",
+        "--locked",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        &manifest_path,
+    ]);
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    let output = command.output()?;
+    Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 /// The cargo profile directory the packager builds the component with: the
@@ -69,28 +135,57 @@ fn wasm_artifact_path(
         .join(format!("{}.wasm", pkg_name.replace('-', "_")))
 }
 
-/// Where the packager reads the compiled component of `workspace_root` from:
-/// the artifact path under the Cargo target directory cargo itself would use —
-/// `$CARGO_TARGET_DIR`, else `[build] target-dir` (via `cargo metadata`), else
-/// `<workspace>/target`.
-pub(crate) fn wasm_component_path(
-    workspace_root: &std::path::Path,
-    profile: &str,
+/// The component path [`build_wasm_component`] reads back from one metadata
+/// call: [`find_workspace_root`] carries the Cargo target directory out of the
+/// same answer that reports the workspace root, and cargo lays the artifact out
+/// under it.
+///
+/// MUT:component-lookup-reprobes — replacing the carried directory with a
+/// second probe (`utils::target_dir`) reds
+/// `the_component_lookup_uses_the_metadata_calls_target_dir`.
+fn component_path_for_build(
+    manifest_dir: &std::path::Path,
+    release: bool,
     pkg_name: &str,
-) -> std::path::PathBuf {
-    wasm_component_path_in(workspace_root, profile, pkg_name, None)
+) -> crate::Result<std::path::PathBuf> {
+    component_path_with_metadata(manifest_dir, release, pkg_name, find_workspace_root)
 }
 
-/// [`wasm_component_path`] with the metadata probe's directory explicit;
-/// production passes `None` (the process cwd, as `cargo build` does).
-pub(crate) fn wasm_component_path_in(
-    workspace_root: &std::path::Path,
-    profile: &str,
+/// [`component_path_for_build`] with the metadata probe injected, so the
+/// carry/no-second-probe contract is testable without a toolchain.
+fn component_path_with_metadata(
+    manifest_dir: &std::path::Path,
+    release: bool,
     pkg_name: &str,
-    working_dir: Option<&std::path::Path>,
-) -> std::path::PathBuf {
-    let target_dir = crate::utils::target_dir::resolve_target_dir_in(workspace_root, working_dir);
-    wasm_artifact_path(&target_dir, profile, pkg_name)
+    workspace: impl FnOnce(&std::path::Path) -> crate::Result<(std::path::PathBuf, std::path::PathBuf)>,
+) -> crate::Result<std::path::PathBuf> {
+    let (_workspace_root, target_dir) = workspace(manifest_dir)?;
+    Ok(wasm_artifact_path(
+        &target_dir,
+        wasm_profile(release),
+        pkg_name,
+    ))
+}
+
+/// Where the generated `impl_icons!` source for a consumer project lands.
+///
+/// Deliberately NOT under the resolved Cargo target directory (unlike the
+/// per-set cache in [`crate::icons::resolve_cache_root`]): this file is compiled
+/// into the consumer (handed to `cargo build` through `TAIRITSU_ICONS_RS`), and
+/// its contents are that project's selected icons. A shared `$CARGO_TARGET_DIR`
+/// would let two projects overwrite the same generated source, and `cargo
+/// clean` would delete a build input; the cache is disposable acceleration
+/// keyed by set and version, so it is safe to relocate and share.
+///
+/// MUT:generated-icons-follow-target-dir — resolving this under the relocated
+/// target directory reds
+/// `generated_icons_stay_project_local_when_the_target_dir_moves`.
+fn generated_icons_path(manifest_dir: &std::path::Path) -> std::path::PathBuf {
+    manifest_dir
+        .join("target")
+        .join("tairitsu")
+        .join("generated")
+        .join("hikari_icons.rs")
 }
 
 pub fn resolve_hikari_icons(
@@ -101,6 +196,7 @@ pub fn resolve_hikari_icons(
     let meta = crate::icons::read_consumer_metadata(manifest_dir)?;
 
     if meta.sets.is_empty() {
+        // Same project-local path as `generated_icons_path` below.
         let target_dir = manifest_dir.join("target");
         return crate::icons::hikari_resolver::resolve_stub(&target_dir);
     }
@@ -115,11 +211,7 @@ pub fn resolve_hikari_icons(
         return crate::icons::hikari_resolver::resolve_stub(&target_dir);
     }
 
-    let output = manifest_dir
-        .join("target")
-        .join("tairitsu")
-        .join("generated")
-        .join("hikari_icons.rs");
+    let output = generated_icons_path(manifest_dir);
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -601,9 +693,7 @@ fn build_wasm_component(
         }
     }
 
-    let workspace_root = find_workspace_root(&config.manifest_dir)?;
-    let profile = wasm_profile(release);
-    let wasm_path = wasm_component_path(&workspace_root, profile, pkg_name);
+    let wasm_path = component_path_for_build(&config.manifest_dir, release, pkg_name)?;
 
     if !wasm_path.exists() {
         return Err(crate::TairitsuPackagerError::BuildError(
@@ -3313,30 +3403,161 @@ mod target_dir_tests {
         );
     }
 
-    // MUT:wasm-target-dir-hardcoded — this is the call the build actually makes
-    // (`build_wasm_component` → here → artifact path). Hardcoding
-    // `<workspace>/target` anywhere on this chain reds the first arm; the
-    // resolution itself is shared with the `wit` cache path
-    // (`utils::target_dir`) and pinned there.
+    /// The build's one metadata call answers both questions: the workspace root
+    /// and the target directory carried in the same document.
+    ///
+    /// MUT:workspace-probe-drops-target-dir — returning only the root (and
+    /// falling back to `<workspace>/target`) reds this test.
     #[test]
-    fn wasm_component_path_honors_env_target_dir() {
+    fn workspace_metadata_carries_the_target_directory_from_the_same_answer() {
+        let document: serde_json::Value = serde_json::from_str(
+            r#"{"workspace_root":"/tdm/ws","target_directory":"/tdm/cfg-target"}"#,
+        )
+        .expect("fixture");
+
+        let (root, target_dir) = workspace_metadata(&document, None).expect("workspace metadata");
+        assert_eq!(root, std::path::PathBuf::from("/tdm/ws"));
+        assert_eq!(target_dir, std::path::PathBuf::from("/tdm/cfg-target"));
+
+        // The environment still wins over the document (cargo's precedence),
+        // even though cargo metadata itself would already have applied it.
+        let (_, target_dir) =
+            workspace_metadata(&document, Some(std::path::Path::new("/tdm/env-target")))
+                .expect("workspace metadata");
+        assert_eq!(target_dir, std::path::PathBuf::from("/tdm/env-target"));
+
+        // No usable target_directory: the documented fallback, not an error.
+        let no_target: serde_json::Value =
+            serde_json::from_str(r#"{"workspace_root":"/tdm/ws","target_directory":""}"#)
+                .expect("fixture");
+        let (_, target_dir) = workspace_metadata(&no_target, None).expect("workspace metadata");
+        assert_eq!(target_dir, std::path::PathBuf::from("/tdm/ws/target"));
+
+        // A document without a workspace root is the one hard error.
+        let no_root: serde_json::Value =
+            serde_json::from_str(r#"{"target_directory":"/tdm/cfg-target"}"#).expect("fixture");
+        assert!(workspace_metadata(&no_root, None).is_err());
+    }
+
+    /// `build_wasm_component` reads the component out of the directory carried
+    /// by its one metadata call. A second probe here would answer
+    /// `<temp>/target` (there is no Cargo.toml), so this pins "no re-probe".
+    ///
+    /// MUT:component-lookup-reprobes — replacing the carried directory with a
+    /// fresh `utils::target_dir` probe reds this test.
+    #[test]
+    fn the_component_lookup_uses_the_metadata_calls_target_dir() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let workspace = temp.path();
+        let carried = temp.path().join("cfg-target");
 
-        crate::utils::target_dir::with_cargo_target_dir_env(Some("/elsewhere/target"), || {
-            assert_eq!(
-                wasm_component_path(workspace, "dev-wasm", "midori-web"),
-                std::path::PathBuf::from(
-                    "/elsewhere/target/wasm32-wasip2/dev-wasm/midori_web.wasm"
+        let component = crate::utils::target_dir::with_cargo_target_dir_env(None, || {
+            component_path_with_metadata(temp.path(), true, "midori-web", |_| {
+                Ok((temp.path().to_path_buf(), carried.clone()))
+            })
+            .expect("component path")
+        });
+
+        assert_eq!(
+            component,
+            carried
+                .join("wasm32-wasip2")
+                .join("release")
+                .join("midori_web.wasm")
+        );
+        assert_ne!(
+            component,
+            temp.path()
+                .join("target/wasm32-wasip2/release/midori_web.wasm"),
+            "a fresh probe would answer <temp>/target; the metadata answer must win"
+        );
+    }
+
+    /// The real one-call contract: `cargo metadata --locked` run from inside
+    /// the project returns the workspace root AND the `[build] target-dir` from
+    /// the same answer.
+    ///
+    /// MUT:workspace-probe-drops-target-dir — dropping the carried
+    /// `target_directory` reds this test too (`<project>/target` instead of
+    /// `cfg-target`).
+    #[test]
+    fn one_metadata_call_reports_the_configured_target_dir() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (project, configured) = crate::utils::target_dir::configured_test_project(&temp);
+
+        let (root, target_dir) = crate::utils::target_dir::with_cargo_target_dir_env(None, || {
+            find_workspace_root_in(&project, Some(&project))
+        })
+        .expect("cargo metadata must answer the throwaway project");
+
+        assert_eq!(root, project);
+        assert_eq!(target_dir, configured);
+    }
+
+    /// Production [`find_workspace_root`] inherits the process working
+    /// directory (the cwd `cargo build` runs in), not the project directory:
+    /// a `.cargo/config.toml` below this crate's cwd must not move the lookup.
+    ///
+    /// MUT:workspace-probe-anchored-at-project — passing `Some(manifest_dir)`
+    /// to the probe reds this test (`cfg-target` instead of
+    /// `<project>/target`).
+    #[test]
+    fn find_workspace_root_probes_from_the_callers_working_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (project, configured) = crate::utils::target_dir::configured_test_project(&temp);
+
+        let (root, target_dir) = crate::utils::target_dir::with_cargo_target_dir_env(None, || {
+            find_workspace_root(&project)
+        })
+        .expect("cargo metadata must answer the throwaway project");
+
+        assert_eq!(root, project);
+        assert_eq!(
+            target_dir,
+            project.join("target"),
+            "a config that is not above the cwd must not move the build lookup"
+        );
+        assert_ne!(target_dir, configured);
+    }
+
+    /// The generated `hikari_icons.rs` is project-local source, not a cache
+    /// entry: relocating Cargo's target directory must not move it.
+    ///
+    /// MUT:generated-icons-follow-target-dir — resolving the generated file
+    /// under the relocated target directory reds this test.
+    #[test]
+    fn generated_icons_stay_project_local_when_the_target_dir_moves() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).expect("project dir");
+        std::fs::write(
+            project.join("Cargo.toml"),
+            "[package]\nname = \"icons-consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("Cargo.toml");
+
+        // Both reads happen inside the guard, so the expectation cannot drift
+        // with whatever `CARGO_TARGET_DIR` this test process was started with.
+        let expected = project
+            .join("target")
+            .join("tairitsu")
+            .join("generated")
+            .join("hikari_icons.rs");
+        let (generated, helper_path) =
+            crate::utils::target_dir::with_cargo_target_dir_env(Some("/tdm/env-target"), || {
+                (
+                    resolve_hikari_icons(&project, true, false).expect("stub icons source"),
+                    generated_icons_path(&project),
                 )
-            );
-        });
+            });
 
-        crate::utils::target_dir::with_cargo_target_dir_env(None, || {
-            assert_eq!(
-                wasm_component_path(workspace, "dev-wasm", "midori-web"),
-                workspace.join("target/wasm32-wasip2/dev-wasm/midori_web.wasm")
-            );
-        });
+        assert_eq!(
+            generated, expected,
+            "the generated source stays under <project>/target, not the relocated target dir"
+        );
+        assert_eq!(
+            helper_path, expected,
+            "the generated-source helper must not follow the relocated target dir"
+        );
+        assert!(generated.exists());
     }
 }

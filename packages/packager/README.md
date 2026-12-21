@@ -95,7 +95,9 @@ scripts = ["scripts/**/*.js"]
 
 ```mermaid
 graph TD
-    ROOT["target/"] --> WIT["tairitsu-wit/ — WIT package cache"]
+    ROOT["target/ — resolved Cargo target dir (default)"] --> WIT["tairitsu-wit/ — WIT package cache"]
+    ROOT --> ICON["tairitsu-cache/icons/ — resolved icon set cache"]
+    PROJECT["<project>/target/ — project-local build input"] --> GEN["tairitsu/generated/hikari_icons.rs — compiled into the consumer, never relocated"]
     ROOT --> REL["release/ — Compiled WASM"]
     ROOT --> DIST["dist/ — Production bundle"]
     REL --> RW["app.wasm"]
@@ -106,6 +108,12 @@ graph TD
     DA --> DC["styles.css"]
     DA --> DS["scripts.js"]
 ```
+
+`tairitsu-wit/` and `tairitsu-cache/` live under the resolved Cargo target
+directory (`$CARGO_TARGET_DIR`, else `[build] target-dir`, else `target/`).
+`tairitsu/generated/hikari_icons.rs` deliberately stays under
+`<project>/target/`: it is compiled into the consumer through
+`TAIRITSU_ICONS_RS`, so it is build input rather than cache.
 
 ## Features
 
@@ -150,11 +158,16 @@ post-build = ["npm run optimize"]
 ```bash
 export TAIRITSU_WIT_REGISTRY="https://my-registry.com"
 export TAIRITSU_WIT_OFFLINE="1"
-# Cargo target directory: the packager reads the compiled wasm from here;
-# unset, it asks `cargo metadata` for the project's target directory (so
-# `[build] target-dir` in `.cargo/config.toml` counts, relative values too)
-# and only falls back to <workspace>/target when that probe is unavailable.
-# `output-dir` is unaffected.
+# Cargo target directory: the packager reads the compiled wasm from here.
+# Leave it unset and the packager asks `cargo metadata` for the project's
+# target directory instead (so `[build] target-dir` in `.cargo/config.toml`
+# counts, relative values too), falling back to <workspace>/target only when
+# that probe is unavailable. An EMPTY value is not a valid setting: cargo
+# refuses it outright, so the build fails before any of this runs — unset the
+# variable rather than exporting "". The WIT and hikari icon caches follow the
+# same resolution; the generated `hikari_icons.rs` deliberately stays under
+# <project>/target/tairitsu/generated (it is compiled into the consumer, not a
+# rebuildable cache). `output-dir` is unaffected.
 export CARGO_TARGET_DIR="/path/to/target"
 tairitsu build
 ```
@@ -173,7 +186,8 @@ tairitsu build
 
 ### WIT Resolution Issues
 
-Clear the WIT cache:
+Clear the WIT cache (under the resolved Cargo target directory; `target/` when
+that is the default):
 
 ```bash
 rm -rf target/tairitsu-wit

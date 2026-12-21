@@ -330,7 +330,8 @@ enum CheckCommands {
 
 #[derive(Subcommand)]
 enum WitCommands {
-    /// Fetch WIT packages from the registry and store in target/tairitsu-wit
+    /// Fetch WIT packages from the registry into the `tairitsu-wit` cache under
+    /// the resolved Cargo target directory
     Fetch {
         /// Package specs to fetch, e.g. `tairitsu-browser:dom@0.2.0`.
         /// Omit to fetch all default browser-world packages.
@@ -954,7 +955,7 @@ async fn run_with_cli(cli: Cli) -> crate::Result<()> {
                     .map(|p| p.to_path_buf())
                     .unwrap_or(manifest_path)
             };
-            let cache_root = crate::icons::resolve_cache_root(Some(&manifest_path));
+            let cache_root = crate::icons::resolve_cache_root(Some(manifest_path.as_path()));
             match action {
                 IconsCommands::Fetch {
                     sets,
