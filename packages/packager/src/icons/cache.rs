@@ -149,9 +149,11 @@ impl IconCache {
 /// `.cargo/config.toml`, relative values included), else
 /// `<manifest_dir>/target`; the cache then lives under
 /// `<resolved>/tairitsu-cache/icons`. The probe is anchored INSIDE
-/// `manifest_dir` (not the caller's working directory), so `tairitsu icons`
-/// and `tairitsu build --manifest-path …` reach the same cache regardless of
-/// where they are invoked from.
+/// `manifest_dir` (not the caller's working directory), so every command
+/// given an explicit project directory or `--manifest-path` reaches the same
+/// cache no matter where it is invoked from. (A command run with no path at
+/// all defaults to `.`, so the cache follows the directory it was run in —
+/// that is the caller naming a project, not a relocation.)
 ///
 /// The generated `hikari_icons.rs` deliberately does not follow this root: it
 /// is compiled into the consumer (via `TAIRITSU_ICONS_RS`) and is therefore
@@ -167,10 +169,27 @@ impl IconCache {
 /// MUT:icons-cache-root-follows-callers-config — probing from the process cwd
 /// (`resolve_target_dir`) instead of inside `manifest_dir` reds
 /// `the_icon_cache_root_follows_a_configured_target_dir`.
-pub fn resolve_cache_root(manifest_dir: &Path) -> PathBuf {
+pub fn resolve_cache_root(manifest_dir: Option<&Path>) -> PathBuf {
     if let Some(root) = std::env::var_os("HIKARI_ICONS_CACHE").filter(|value| !value.is_empty()) {
         return PathBuf::from(root);
     }
+    let Some(manifest_dir) = manifest_dir else {
+        // The historical `None` shape: an explicit target dir from the
+        // environment, or the caller's own `<cwd>/target`. Kept for source
+        // compatibility with published consumers (v0.6.x).
+        if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("tairitsu-cache").join("icons");
+        }
+        return std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join("target")
+            .join("tairitsu-cache")
+            .join("icons");
+    };
+    // `Some(manifest_dir)` — the production shape — is a project property: it
+    // follows the project's `[build] target-dir` rather than the caller's cwd
+    // or config, so the cache does not move when the CLI is invoked from
+    // another Cargo project.
     crate::utils::target_dir::resolve_project_target_dir(manifest_dir)
         .join("tairitsu-cache")
         .join("icons")
@@ -194,7 +213,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let (project, configured) = crate::utils::target_dir::configured_test_project(&temp);
         let resolved = crate::utils::target_dir::with_cargo_target_dir_env(None, || {
-            resolve_cache_root(&project)
+            resolve_cache_root(Some(project.as_path()))
         });
         assert_eq!(
             resolved,
@@ -209,13 +228,46 @@ mod tests {
     fn the_icon_cache_root_follows_cargo_target_dir() {
         let resolved =
             crate::utils::target_dir::with_cargo_target_dir_env(Some("/tdm/env-target"), || {
-                resolve_cache_root(Path::new("/tdm/project"))
+                resolve_cache_root(Some(Path::new("/tdm/project")))
             });
         assert_eq!(
             resolved,
             PathBuf::from("/tdm/env-target")
                 .join("tairitsu-cache")
                 .join("icons")
+        );
+    }
+
+    /// The published `None` shape (v0.6.x API) still answers: the cache root
+    /// comes from an explicit `$CARGO_TARGET_DIR`, or from the caller's own
+    /// `<cwd>/target`. Keeping it source-compatible is why the parameter is
+    /// still an `Option`.
+    ///
+    /// MUT:icons-cache-none-shape-dropped — taking `&Path` again (no `None`
+    /// arm) reds this test at compile time.
+    #[test]
+    fn the_published_none_shape_still_resolves() {
+        let with_env = crate::utils::target_dir::with_env_vars(
+            &[
+                ("CARGO_TARGET_DIR", Some("/tdm/env-target")),
+                ("HIKARI_ICONS_CACHE", None),
+            ],
+            || resolve_cache_root(None),
+        );
+        assert_eq!(
+            with_env,
+            PathBuf::from("/tdm/env-target")
+                .join("tairitsu-cache")
+                .join("icons")
+        );
+        let without_env = crate::utils::target_dir::with_env_vars(
+            &[("CARGO_TARGET_DIR", None), ("HIKARI_ICONS_CACHE", None)],
+            || resolve_cache_root(None),
+        );
+        let cwd = std::env::current_dir().expect("cwd");
+        assert_eq!(
+            without_env,
+            cwd.join("target").join("tairitsu-cache").join("icons")
         );
     }
 
@@ -228,7 +280,7 @@ mod tests {
                 ("CARGO_TARGET_DIR", None),
                 ("HIKARI_ICONS_CACHE", Some("/tdm/icons-cache")),
             ],
-            || resolve_cache_root(Path::new("/tdm/project")),
+            || resolve_cache_root(Some(Path::new("/tdm/project"))),
         );
         assert_eq!(resolved, PathBuf::from("/tdm/icons-cache"));
     }
@@ -240,7 +292,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let resolved = crate::utils::target_dir::with_env_vars(
             &[("CARGO_TARGET_DIR", None), ("HIKARI_ICONS_CACHE", Some(""))],
-            || resolve_cache_root(temp.path()),
+            || resolve_cache_root(Some(temp.path())),
         );
         assert_eq!(
             resolved,

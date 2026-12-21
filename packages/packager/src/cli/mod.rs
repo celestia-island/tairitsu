@@ -955,7 +955,7 @@ async fn run_with_cli(cli: Cli) -> crate::Result<()> {
                     .map(|p| p.to_path_buf())
                     .unwrap_or(manifest_path)
             };
-            let cache_root = crate::icons::resolve_cache_root(&manifest_path);
+            let cache_root = crate::icons::resolve_cache_root(Some(manifest_path.as_path()));
             match action {
                 IconsCommands::Fetch {
                     sets,

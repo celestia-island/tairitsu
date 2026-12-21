@@ -201,7 +201,7 @@ pub fn resolve_hikari_icons(
         return crate::icons::hikari_resolver::resolve_stub(&target_dir);
     }
 
-    let cache_root = crate::icons::resolve_cache_root(manifest_dir);
+    let cache_root = crate::icons::resolve_cache_root(Some(manifest_dir));
 
     let cache = crate::icons::IconCache::new(cache_root, offline);
     let result = crate::icons::resolve(&meta, &cache)?;
