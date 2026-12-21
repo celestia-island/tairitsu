@@ -34,14 +34,14 @@ target, jco, the emitted glue modules and the pinned WASI preview2-shim).
 
 The workspace's browser-automation rule (rule 10.6) wants a lane to probe an already-running CDP
 endpoint (`/json/version`) and reuse its page, and gives a browser it must start a fixed
-persistent profile and a fixed port. The release this repo runs against provides neither
-capability yet. Measured against shirabe 0.2.2 (the current npm release of
-`@celestia-island/shirabe`) and its master branch:
+persistent profile and a fixed port. As of shirabe 0.3.0 (the current npm and crates.io
+release of `@celestia-island/shirabe`) the persistent profile is available; CDP reuse is
+still an upstream gap. Measured against 0.3.0 and its master branch:
 
-| Capability | shirabe 0.2.2 | shirabe master |
+| Capability | shirabe 0.3.0 | shirabe master |
 |:--|:--|:--|
 | Reuse an existing CDP endpoint | `shirabe debug` accepts only `--port`, `--url` and `--proxy`. `DebugServerConfig` has no endpoint field, and the engine always spawns its own Chromium with `--remote-debugging-port=<free port>`; `/json/version` is read only to send `Browser.close` when the browser is shut down. | unchanged |
-| Persistent profile | The released binary has no `SHIRABE_PROFILE_DIR` handling and passes no `--user-data-dir`, so every browser starts on a scratch profile that dies with the process. | `profile_dir_from_env` (`src/engine.rs`) reads `SHIRABE_PROFILE_DIR` and passes `--user-data-dir`; unreleased. |
+| Persistent profile | Available since 0.3.0: `SHIRABE_PROFILE_DIR` is read and passed as `--user-data-dir`, so consecutive runs share a profile. `(<root>:<workspace|user>:<owner_id>` keeps two owners apart; a mistyped value is refused.) | same |
 
 Until both land, `scripts/browser_e2e.py` starts one dedicated `shirabe debug` per run
 (`--port 0`, i.e. a free port) and tears it down with its process group: shirabe is a node shim
@@ -63,9 +63,10 @@ browser itself and navigation never returns. `--force-worker-kill` runs it anywa
 When shirabe ships an endpoint, the attach path can be added to midori's probe: the
 consumer probe `tools/web_probe.py` in the midori repository takes `--cdp-port` (default 9222,
 `0` disables), reads that endpoint's `/json/version`, prints what it found and says why it cannot
-hook cannot be attached yet; it is where the attach path would land once shirabe accepts an endpoint, and the same
-release replaces the throwaway profile with `SHIRABE_PROFILE_DIR`. Until then a dedicated
-per-run instance is the only shape shirabe 0.2.2 permits — not a discretionary choice.
+be attached yet; that is where the attach path would land once shirabe accepts
+an endpoint. The throwaway profile is already gone in 0.3.0: the midori probe sets
+`SHIRABE_PROFILE_DIR` for its child. A dedicated per-run instance is still the only shape shirabe
+allows — not a discretionary choice — because CDP reuse has not shipped.
 `scripts/browser_e2e.py` itself has no `--cdp-port`: it never reuses a browser, and its instance
 is torn down with the run.
 
