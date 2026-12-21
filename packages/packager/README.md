@@ -215,9 +215,9 @@ wedged cargo, while the cache-root probes fall back. Two tests pin that ceiling:
 `a_metadata_probe_past_its_timeout_reports_none` (both in `src/utils/target_dir.rs`). They write a
 fake `cargo` with a `#!/bin/sh` shebang that records it ran and then sleeps, so both are
 `#[cfg(unix)]`: on Windows they are not compiled, and the timeout behavior has no Windows
-coverage. Closing that gap needs either a Windows CI runner for `cargo test -p tairitsu-packager`
-or a cross-platform fake `cargo` (a compiled helper / `.exe` shim instead of the shell script);
-the production path is platform-neutral, only the fixture is unix-only.
+coverage. Closing that gap needs BOTH: a cross-platform fake `cargo` so the `#[cfg(unix)]` tests
+compile on Windows, and a Windows CI job to execute them — either one alone leaves the
+coverage at zero.
 
 ## Troubleshooting
 

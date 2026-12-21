@@ -56,13 +56,14 @@ One scenario needs raw CDP beyond shirabe's debug API: `match-media` sends
 spawned (walking the shirabe process's children for `--remote-debugging-port`), attaches to the
 page this run loaded, and closes the socket afterwards; another run's browser is never touched.
 `worker-kill` prints SKIP and exits 0 by default: the control is only meaningful on a
-multi-process browser, because a spinning Worker blocks a single-process browser itself and
-navigation never returns. `--force-worker-kill` runs it anyway.
+multi-process browser (shirabe adds `--single-process` only when `SHIRABE_SINGLE_PROCESS`
+is set, which these lanes do not set), because a spinning Worker blocks a single-process
+browser itself and navigation never returns. `--force-worker-kill` runs it anyway.
 
-The hook for the release that closes the gap is already reserved on the probe side. The
+When shirabe ships an endpoint, the attach path can be added to midori's probe: the
 consumer probe `tools/web_probe.py` in the midori repository takes `--cdp-port` (default 9222,
 `0` disables), reads that endpoint's `/json/version`, prints what it found and says why it cannot
-be attached yet; it is where the attach path lands once shirabe accepts an endpoint, and the same
+hook cannot be attached yet; it is where the attach path would land once shirabe accepts an endpoint, and the same
 release replaces the throwaway profile with `SHIRABE_PROFILE_DIR`. Until then a dedicated
 per-run instance is the only shape shirabe 0.2.2 permits — not a discretionary choice.
 `scripts/browser_e2e.py` itself has no `--cdp-port`: it never reuses a browser, and its instance
