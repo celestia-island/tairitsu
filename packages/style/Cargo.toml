@@ -13,8 +13,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 
-pest = "^2.7"
-pest_derive = "^2.7"
+pest = "^2"
+pest_derive = "^2"
 serde = { workspace = true, optional = true }
 tairitsu-vdom = { workspace = true }
 thiserror = { workspace = true }

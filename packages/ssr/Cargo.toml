@@ -36,7 +36,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["full"], optional = true }
 tokio-stream = { workspace = true, optional = true, default-features = false }
 tracing = { workspace = true }
-uuid = { version = "^1.11", features = ["v4"] }
+uuid = { version = "^1", features = ["v4"] }
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }
 
