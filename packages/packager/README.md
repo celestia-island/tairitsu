@@ -187,6 +187,38 @@ export HIKARI_ICONS_CACHE="/mnt/cache/tairitsu-icons"
 tairitsu build
 ```
 
+## Testing
+
+The crate's Rust tests run with:
+
+```bash
+cargo test -p tairitsu-packager
+```
+
+The browser-free half of the packager's JavaScript contract (boot runtime and wrapper loader) has
+its own lane:
+
+```bash
+node --experimental-strip-types --test "packages/packager/test/*.test.ts"
+```
+
+`just packager-js-test` runs that lane plus `scripts/browser_e2e.py --self-check`; the browser
+lane itself (shirabe + a Chromium binary) is documented under
+[Build, Test, and Release](../../docs/en/guides/build-test-release.md#browser-lanes).
+
+### Metadata timeout tests are unix-only
+
+The packager bounds every `cargo metadata` probe with a 10-second ceiling (`METADATA_TIMEOUT`):
+the component build's workspace/target lookup fails with a clear error instead of hanging on a
+wedged cargo, while the cache-root probes fall back. Two tests pin that ceiling:
+`a_metadata_document_past_its_timeout_is_refused` and
+`a_metadata_probe_past_its_timeout_reports_none` (both in `src/utils/target_dir.rs`). They write a
+fake `cargo` with a `#!/bin/sh` shebang that records it ran and then sleeps, so both are
+`#[cfg(unix)]`: on Windows they are not compiled, and the timeout behavior has no Windows
+coverage. Closing that gap needs either a Windows CI runner for `cargo test -p tairitsu-packager`
+or a cross-platform fake `cargo` (a compiled helper / `.exe` shim instead of the shell script);
+the production path is platform-neutral, only the fixture is unix-only.
+
 ## Troubleshooting
 
 ### Build Errors
@@ -213,4 +245,4 @@ tairitsu build
 
 - [Build Guide](../../docs/en/guides/build-test-release.md): Detailed build instructions
 - [WIT Pipeline](../../docs/en/system/wit-pipeline.md): WIT generation process
-- [Deployment](../../docs/en/guides/deployment.md): Deploying your app
+- [Deployment](../../docs/en/guides/getting-started.md#deploying-to-a-registry): Deploying your app
