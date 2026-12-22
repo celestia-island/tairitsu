@@ -13,7 +13,7 @@
     "clean": "npm run clean -w @celestia/tairitsu-browser-glue"
   },
   "devDependencies": {
-    "@bytecodealliance/jco": "^1.42",
+    "@bytecodealliance/jco": "^1",
     "@bytecodealliance/preview2-shim": "^0.31",
     "@bytecodealliance/preview3-shim": "^0.14"
   }
