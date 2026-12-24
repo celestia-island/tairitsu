@@ -282,8 +282,8 @@ let result = container.call_guest_raw_desc(
 
 | Topic | Document |
 |:--|:--|
-| All hooks (use_memo, use_resource on non-wasm, Suspense) | [hooks API](../components/packages.md#tairitsu-hooks) |
-| Styling with `scss!` macro | [style crate](../components/packages.md#tairitsu-style) |
-| Routing | [Router module](../components/packages.md#tairitsu-web) |
+| All hooks (use_memo, use_resource on non-wasm, Suspense) | [hooks API](../components/packages.md) |
+| Styling with `scss!` macro | [style crate](../components/packages.md) |
+| Routing | [Router module](../components/packages.md) |
 | WIT pipeline internals | [WIT Pipeline](../system/wit-pipeline.md) |
 | Debugging with MCP | [Debug Agent](../skills/debug-agent.md) |

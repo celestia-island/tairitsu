@@ -644,4 +644,4 @@ rsx! {
 - [快速开始指南](../quick-start.md)
 - [系统概述](../../system/overview.md)
 - [运行时与容器模型](../../system/runtime.md)
-- [VDOM API 参考](../../components/packages.md#tairitsu-vdom)
+- [VDOM API 参考](../../components/packages.md)

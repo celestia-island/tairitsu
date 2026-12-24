@@ -640,4 +640,4 @@ rsx! {
 - [Quick Start Guide](../quick-start.md)
 - [System Overview](../../system/overview.md)
 - [Runtime and Container Model](../../system/runtime.md)
-- [VDOM API Reference](../../components/packages.md#tairitsu-vdom)
+- [VDOM API Reference](../../components/packages.md)
