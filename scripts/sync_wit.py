@@ -35,6 +35,14 @@ COPY_ROOTS = ("web", "ssr")
 # can replay the extraction offline and red a drifted origin (#245).
 HANDWRITTEN_DIR = REPO_ROOT / "packages" / "browser-worlds" / "wit" / "handwritten"
 COMPOSED_HANDWRITTEN = SOURCE / "_handwritten.wit"
+GENERATOR_SCRIPT = REPO_ROOT / "scripts" / "generate_browser_wit.py"
+
+# Remedy classes for the handwritten-origin gate: the CLI prints the command
+# that can actually fix what its section reported.
+REMEDY_WIT_GEN = "wit-gen"
+REMEDY_RESTORE_ORIGIN = "restore-origin"
+REMEDY_FIX_GENERATOR = "fix-generator"
+REMEDY_EDIT_ORIGIN = "edit-origin"
 
 # A floor, not a target: it stops an emptied or half-copied source tree from
 # being propagated over the copies in write mode.
@@ -132,7 +140,7 @@ def monolithic_parity() -> list[str]:
     )
     composed_world = SOURCE / "browser-full.wit"
     if not composed_world.is_file():
-        problems.append(f"missing single source: {composed_world.relative_to(REPO_ROOT)}")
+        problems.append(f"missing single source: {_rel(composed_world)}")
         return problems
     c_imports, c_exports = _world_membership(
         composed_world.read_text(encoding="utf-8", errors="replace")
@@ -153,7 +161,7 @@ def _load_generator():
     """Import the generator module (its top level is stdlib-only, safe offline)."""
     import importlib.util
 
-    script = REPO_ROOT / "scripts" / "generate_browser_wit.py"
+    script = GENERATOR_SCRIPT
     spec = importlib.util.spec_from_file_location("tairitsu_generate_browser_wit", script)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load generator module: {script}")
@@ -172,11 +180,10 @@ def _rel(path: Path) -> str:
     except ValueError:
         return str(path)
 
-
-    # MUT:wit-handwritten-origin-pin — replaying the extraction catches a
-    # drifted origin and reds `--check`; before it, an origin edit stayed
-    # green while the same edit to any derived copy did not.
-def handwritten_drift() -> tuple[list[str], bool]:
+# MUT:wit-handwritten-origin-pin — replaying the extraction catches a
+# drifted origin and reds `--check`; before it, an origin edit stayed
+# green while the same edit to any derived copy did not.
+def handwritten_drift() -> tuple[list[str], str | None]:
     """Re-derive composed/_handwritten.wit from the handwritten origin.
 
     MUT:wit-handwritten-origin-pin — replaying the generator's extraction
@@ -186,73 +193,151 @@ def handwritten_drift() -> tuple[list[str], bool]:
     Before this check the only link between the origin and the composed
     copies was a full regeneration, which never runs in CI (#245).
 
-    Returns ``(problems, origin_missing)``. Diagnosis is bidirectional:
-    origin and composed are compared per named interface block,
-    distinguishing a stale composed copy (the origin added or edited a
-    block) from a composed block with no origin behind it (the origin
-    deleted it, or the copy was hand-edited); only a pure header or
-    block-ordering difference falls to the ordering fallback.
+    Returns ``(problems, remedy)``. ``remedy`` names the command class that
+    can actually fix what was reported (``REMEDY_*``): an origin that is
+    missing, empty of files or empty of interface blocks cannot be rebuilt
+    by the generator (it skips writing an interface-free copy), so it calls
+    for version control; a missing, unloadable or API-broken generator has
+    to be fixed before any regeneration can run; duplicate interface names
+    in the origin have to be edited there; everything else is the ordinary
+    ``just wit-gen`` regeneration. Diagnosis is bidirectional per named
+    interface block: a stale composed copy (the origin added an interface),
+    an origin block missing from the composed copy, a diverging block body
+    and duplicate interface names all get their own message; only a pure
+    header or block-ordering difference falls to the ordering fallback.
+    Unreadable (non-UTF-8) files and generator API errors are named
+    problems, never tracebacks.
     """
     if not HANDWRITTEN_DIR.is_dir():
-        return [f"missing handwritten origin: {_rel(HANDWRITTEN_DIR)}"], True
-    if not COMPOSED_HANDWRITTEN.is_file():
-        return [f"missing composed copy: {_rel(COMPOSED_HANDWRITTEN)}"], False
-    gen = _load_generator()
+        return [f"missing handwritten origin: {_rel(HANDWRITTEN_DIR)}"], REMEDY_RESTORE_ORIGIN
+    origin_files = sorted(HANDWRITTEN_DIR.glob("*.wit"))
+    if not origin_files:
+        return [
+            f"handwritten origin has no *.wit files: {_rel(HANDWRITTEN_DIR)}"
+        ], REMEDY_RESTORE_ORIGIN
+    if not GENERATOR_SCRIPT.is_file():
+        return [
+            f"missing generator script: {_rel(GENERATOR_SCRIPT)} "
+            "(cannot re-derive the composed copy)"
+        ], REMEDY_FIX_GENERATOR
+    try:
+        gen = _load_generator()
+    except Exception as exc:  # named problem, never a traceback
+        return [
+            f"cannot load the generator module {_rel(GENERATOR_SCRIPT)}: "
+            f"{type(exc).__name__}: {exc}"
+        ], REMEDY_FIX_GENERATOR
 
-    def named_blocks(tree: Path) -> dict[str, tuple[str, str]]:
-        found: dict[str, tuple[str, str]] = {}
-        for wit_file in sorted(tree.glob("*.wit")):
-            for block in gen._extract_interfaces_from_wit(wit_file.read_text(encoding="utf-8")):
+    origin_texts: list[tuple[str, str]] = []
+    for wit_file in origin_files:
+        try:
+            origin_texts.append((_rel(wit_file), wit_file.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError) as exc:
+            return [
+                f"cannot read handwritten origin file {_rel(wit_file)}: "
+                f"{type(exc).__name__}: {exc}"
+            ], REMEDY_RESTORE_ORIGIN
+
+    try:
+        origin: dict[str, tuple[str, str]] = {}
+        origin_blocks: list[str] = []
+        origin_dupes: list[str] = []
+        for file_label, text in origin_texts:
+            for block in gen._extract_interfaces_from_wit(text):
+                origin_blocks.append(block)
                 names = gen._extract_interface_names([block])
-                if names:
-                    found[names[0]] = (block, _rel(wit_file))
-        return found
+                if not names:
+                    continue
+                name = names[0]
+                if name in origin:
+                    origin_dupes.append(
+                        f"duplicate interface {name} in the handwritten origin: "
+                        f"{origin[name][1]} and {file_label}"
+                    )
+                    continue
+                origin[name] = (block, file_label)
+    except AttributeError as exc:
+        return [
+            f"generator module is missing a required API: {type(exc).__name__}: {exc}"
+        ], REMEDY_FIX_GENERATOR
 
-    origin = named_blocks(HANDWRITTEN_DIR)
-    # COMPOSED_HANDWRITTEN is a FILE (not a directory): extract straight from
-    # its text — globbing a file path yields nothing and would make every
-    # origin block look "missing".
-    composed: dict[str, tuple[str, str]] = {}
-    for block in gen._extract_interfaces_from_wit(actual := COMPOSED_HANDWRITTEN.read_text(encoding="utf-8")):
-        names = gen._extract_interface_names([block])
-        if names:
-            composed[names[0]] = (block, _rel(COMPOSED_HANDWRITTEN))
-    expected = gen.composed_handwritten_content([block for block, _ in origin.values()])
-    if actual == expected:
-        return [], False
+    # An origin with .wit files but no interface blocks is as unrecoverable as
+    # an empty one: the generator skips writing _handwritten.wit when there
+    # are no blocks, so "just wit-gen" would loop back to the same drift.
+    if not origin_blocks:
+        return [
+            f"handwritten origin has no interface blocks: {_rel(HANDWRITTEN_DIR)}"
+        ], REMEDY_RESTORE_ORIGIN
 
-    problems: list[str] = []
-    for name, (block, file_label) in origin.items():
-        if name not in composed:
+    if not COMPOSED_HANDWRITTEN.is_file():
+        return [f"missing composed copy: {_rel(COMPOSED_HANDWRITTEN)}"], REMEDY_WIT_GEN
+    try:
+        # COMPOSED_HANDWRITTEN is a FILE (not a directory): extract straight
+        # from its text — globbing a file path yields nothing and would make
+        # every origin block look "missing".
+        actual = COMPOSED_HANDWRITTEN.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [
+            f"cannot read composed copy {_rel(COMPOSED_HANDWRITTEN)}: "
+            f"{type(exc).__name__}: {exc}"
+        ], REMEDY_WIT_GEN
+    try:
+        composed: dict[str, tuple[str, str]] = {}
+        composed_dupes: list[str] = []
+        for block in gen._extract_interfaces_from_wit(actual):
+            names = gen._extract_interface_names([block])
+            if not names:
+                continue
+            name = names[0]
+            if name in composed:
+                composed_dupes.append(
+                    f"duplicate interface {name} in {_rel(COMPOSED_HANDWRITTEN)}"
+                )
+                continue
+            composed[name] = (block, _rel(COMPOSED_HANDWRITTEN))
+        expected = gen.composed_handwritten_content(origin_blocks)
+    except AttributeError as exc:
+        return [
+            f"generator module is missing a required API: {type(exc).__name__}: {exc}"
+        ], REMEDY_FIX_GENERATOR
+
+    problems: list[str] = list(origin_dupes) + list(composed_dupes)
+    if actual != expected:
+        for name, (block, file_label) in origin.items():
+            if name not in composed:
+                problems.append(
+                    f"origin block missing from the composed copy: {file_label}"
+                    f" (interface {name})"
+                )
+            elif composed[name][0] != block:
+                problems.append(
+                    f"composed copy diverges from the handwritten origin: {file_label}"
+                    f" (interface {name})"
+                )
+        for name in composed:
+            if name not in origin:
+                problems.append(
+                    "composed block has no handwritten origin (origin deleted it, or "
+                    f"the copy was hand-edited): interface {name}"
+                )
+        if not problems:
             problems.append(
-                f"origin block missing from the composed copy: {file_label}"
-                f" (interface {name})"
-            )
-        elif composed[name][0] != block:
-            problems.append(
-                f"composed copy diverges from the handwritten origin: {file_label}"
-                f" (interface {name})"
-            )
-    for name in composed:
-        if name not in origin:
-            problems.append(
-                "composed block has no handwritten origin (origin deleted it, or "
-                f"the copy was hand-edited): interface {name}"
+                "composed/_handwritten.wit drifts from the origin in header or block ordering only"
             )
     if not problems:
-        problems.append(
-            "composed/_handwritten.wit drifts from the origin in header or block ordering only"
-        )
-    return problems, False
+        return [], None
+    if origin_dupes:
+        return problems, REMEDY_EDIT_ORIGIN
+    return problems, REMEDY_WIT_GEN
 
 
 def monolithic_drift() -> list[str]:
     if not MONOLITHIC_SOURCE.is_file():
-        return [f"missing single source: {MONOLITHIC_SOURCE.relative_to(REPO_ROOT)}"]
+        return [f"missing single source: {_rel(MONOLITHIC_SOURCE)}"]
     if not MONOLITHIC_DEST.is_file():
-        return [f"missing copy: {MONOLITHIC_DEST.relative_to(REPO_ROOT)}"]
+        return [f"missing copy: {_rel(MONOLITHIC_DEST)}"]
     if not filecmp.cmp(MONOLITHIC_SOURCE, MONOLITHIC_DEST, shallow=False):
-        return [f"differs: {MONOLITHIC_DEST.relative_to(REPO_ROOT)}"]
+        return [f"differs: {_rel(MONOLITHIC_DEST)}"]
     return []
 
 
@@ -261,14 +346,15 @@ def drift(source: Path, dest: Path) -> list[str]:
     problems: list[str] = []
     source_files = _relative_files(source)
     dest_files = _relative_files(dest)
+    dest_label = _rel(dest)
 
     for rel in sorted(source_files - dest_files):
-        problems.append(f"missing in {dest.relative_to(REPO_ROOT)}: {rel}")
+        problems.append(f"missing in {dest_label}: {rel}")
     for rel in sorted(dest_files - source_files):
-        problems.append(f"extra in {dest.relative_to(REPO_ROOT)}: {rel}")
+        problems.append(f"extra in {dest_label}: {rel}")
     for rel in sorted(source_files & dest_files):
         if not filecmp.cmp(source / rel, dest / rel, shallow=False):
-            problems.append(f"differs: {dest.relative_to(REPO_ROOT)}/{rel}")
+            problems.append(f"differs: {dest_label}/{rel}")
     return problems
 
 
@@ -294,40 +380,52 @@ def main() -> int:
     args = parser.parse_args()
 
     if not SOURCE.is_dir():
-        print(f"error: single source missing: {SOURCE}", file=sys.stderr)
+        print(f"error: single source missing: {_rel(SOURCE)}", file=sys.stderr)
         return 2
 
     if args.check:
-        problems: list[str] = []
+        # Both drift sections are evaluated and reported in one run — a check
+        # that stopped at the copies would hide an origin drift behind them
+        # and cost a second pass to discover.
+        copy_problems: list[str] = []
         for dest in copies():
             if not dest.is_dir():
-                problems.append(f"missing copy tree: {dest.relative_to(REPO_ROOT)}")
+                copy_problems.append(f"missing copy tree: {_rel(dest)}")
                 continue
-            problems.extend(drift(SOURCE, dest))
-        problems.extend(monolithic_drift())
-        problems.extend(monolithic_parity())
-        if problems:
+            copy_problems.extend(drift(SOURCE, dest))
+        copy_problems.extend(monolithic_drift())
+        copy_problems.extend(monolithic_parity())
+        handwritten, remedy = handwritten_drift()
+        if copy_problems:
             print("composed WIT drift detected (single source = "
-                  f"{SOURCE.relative_to(REPO_ROOT)}):", file=sys.stderr)
-            for problem in problems:
+                  f"{_rel(SOURCE)}):", file=sys.stderr)
+            for problem in copy_problems:
                 print(f"  - {problem}", file=sys.stderr)
             print("run `python3 scripts/sync_wit.py` to regenerate the copies", file=sys.stderr)
-            return 1
-        handwritten, origin_missing = handwritten_drift()
         if handwritten:
             print("handwritten origin drift detected (composed/_handwritten.wit no "
                   "longer matches wit/handwritten/*.wit):", file=sys.stderr)
             for problem in handwritten:
                 print(f"  - {problem}", file=sys.stderr)
-            if origin_missing:
-                # The generator refuses to run without the origin tree, so
-                # regeneration cannot recreate it — only version control can.
-                print("the handwritten origin tree is missing — restore it from "
+            if remedy == REMEDY_FIX_GENERATOR:
+                print("fix scripts/generate_browser_wit.py first — it is missing, "
+                      "cannot load, or lacks an API this check calls; restore it "
+                      "from version control (`git checkout HEAD -- "
+                      "scripts/generate_browser_wit.py`) if needed", file=sys.stderr)
+            elif remedy == REMEDY_RESTORE_ORIGIN:
+                # The generator refuses to run without any origin interface,
+                # so regeneration cannot recreate the origin — only version
+                # control can.
+                print("the handwritten origin is missing or empty — restore it from "
                       "version control (git checkout HEAD -- "
                       "packages/browser-worlds/wit/handwritten); `just wit-gen` "
                       "cannot recreate it", file=sys.stderr)
+            elif remedy == REMEDY_EDIT_ORIGIN:
+                print("edit the handwritten origin to remove the duplicate interface "
+                      "name(s), then run `just wit-gen`", file=sys.stderr)
             else:
                 print("run `just wit-gen` to regenerate the composed tree", file=sys.stderr)
+        if copy_problems or handwritten:
             return 1
         print(f"composed WIT in sync ({len(copies())} copies checked, handwritten origin pinned)")
         return 0
@@ -343,9 +441,9 @@ def main() -> int:
 
     for dest in copies():
         count = sync_one(SOURCE, dest)
-        print(f"synced {count} WIT files -> {dest.relative_to(REPO_ROOT)}")
+        print(f"synced {count} WIT files -> {_rel(dest)}")
     shutil.copyfile(MONOLITHIC_SOURCE, MONOLITHIC_DEST)
-    print(f"synced monolithic world -> {MONOLITHIC_DEST.relative_to(REPO_ROOT)}")
+    print(f"synced monolithic world -> {_rel(MONOLITHIC_DEST)}")
     return 0
 
 

@@ -1,5 +1,4 @@
-# Dev-only requirements for the scripts/ test lanes (pytest hosts the
-# generator suite — see justfile `wit-generation-test` and the wit-sync
-# workflow). Dep-spec form: `~=` on the minor axis, matching the sibling
-# scripts/requirements.txt convention.
+# Dev-only requirements for the pytest lanes that host the generator suite
+# (see justfile `wit-generation-test` and the wit-sync workflow). dep-spec
+# `~=` form: any 9.x at or above 9.1.
 pytest~=9.1
