@@ -37,6 +37,13 @@ HANDWRITTEN_DIR = REPO_ROOT / "packages" / "browser-worlds" / "wit" / "handwritt
 COMPOSED_HANDWRITTEN = SOURCE / "_handwritten.wit"
 GENERATOR_SCRIPT = REPO_ROOT / "scripts" / "generate_browser_wit.py"
 
+# Remedy classes for the handwritten-origin gate: the CLI prints the command
+# that can actually fix what its section reported.
+REMEDY_WIT_GEN = "wit-gen"
+REMEDY_RESTORE_ORIGIN = "restore-origin"
+REMEDY_FIX_GENERATOR = "fix-generator"
+REMEDY_EDIT_ORIGIN = "edit-origin"
+
 # A floor, not a target: it stops an emptied or half-copied source tree from
 # being propagated over the copies in write mode.
 MIN_SOURCE_FILES = 25
@@ -176,7 +183,7 @@ def _rel(path: Path) -> str:
 # MUT:wit-handwritten-origin-pin — replaying the extraction catches a
 # drifted origin and reds `--check`; before it, an origin edit stayed
 # green while the same edit to any derived copy did not.
-def handwritten_drift() -> tuple[list[str], bool]:
+def handwritten_drift() -> tuple[list[str], str | None]:
     """Re-derive composed/_handwritten.wit from the handwritten origin.
 
     MUT:wit-handwritten-origin-pin — replaying the generator's extraction
@@ -186,73 +193,114 @@ def handwritten_drift() -> tuple[list[str], bool]:
     Before this check the only link between the origin and the composed
     copies was a full regeneration, which never runs in CI (#245).
 
-    Returns ``(problems, origin_missing)``. ``origin_missing`` also covers
-    an origin tree with no ``*.wit`` files: regeneration cannot rebuild an
-    empty origin, so the CLI remedy points at version control. Diagnosis is
-    bidirectional per named interface block: a stale composed copy (the
-    origin added an interface), an origin block missing from the composed
-    copy, a diverging block body and duplicate interface names all get
-    their own message; only a pure header or block-ordering difference
-    falls to the ordering fallback. A missing or unloadable generator is a
-    named problem, not a traceback.
+    Returns ``(problems, remedy)``. ``remedy`` names the command class that
+    can actually fix what was reported (``REMEDY_*``): an origin that is
+    missing, empty of files or empty of interface blocks cannot be rebuilt
+    by the generator (it skips writing an interface-free copy), so it calls
+    for version control; a missing, unloadable or API-broken generator has
+    to be fixed before any regeneration can run; duplicate interface names
+    in the origin have to be edited there; everything else is the ordinary
+    ``just wit-gen`` regeneration. Diagnosis is bidirectional per named
+    interface block: a stale composed copy (the origin added an interface),
+    an origin block missing from the composed copy, a diverging block body
+    and duplicate interface names all get their own message; only a pure
+    header or block-ordering difference falls to the ordering fallback.
+    Unreadable (non-UTF-8) files and generator API errors are named
+    problems, never tracebacks.
     """
     if not HANDWRITTEN_DIR.is_dir():
-        return [f"missing handwritten origin: {_rel(HANDWRITTEN_DIR)}"], True
+        return [f"missing handwritten origin: {_rel(HANDWRITTEN_DIR)}"], REMEDY_RESTORE_ORIGIN
     origin_files = sorted(HANDWRITTEN_DIR.glob("*.wit"))
     if not origin_files:
         return [
-            f"handwritten origin has no *.wit files: {_rel(HANDWRITTEN_DIR)} "
-            "(restore it from version control; regeneration cannot recreate it)"
-        ], True
-    if not COMPOSED_HANDWRITTEN.is_file():
-        return [f"missing composed copy: {_rel(COMPOSED_HANDWRITTEN)}"], False
+            f"handwritten origin has no *.wit files: {_rel(HANDWRITTEN_DIR)}"
+        ], REMEDY_RESTORE_ORIGIN
     if not GENERATOR_SCRIPT.is_file():
         return [
             f"missing generator script: {_rel(GENERATOR_SCRIPT)} "
             "(cannot re-derive the composed copy)"
-        ], False
+        ], REMEDY_FIX_GENERATOR
     try:
         gen = _load_generator()
     except Exception as exc:  # named problem, never a traceback
-        return [f"cannot load the generator module {_rel(GENERATOR_SCRIPT)}: {exc}"], False
+        return [
+            f"cannot load the generator module {_rel(GENERATOR_SCRIPT)}: "
+            f"{type(exc).__name__}: {exc}"
+        ], REMEDY_FIX_GENERATOR
 
-    origin: dict[str, tuple[str, str]] = {}
-    origin_blocks: list[str] = []
-    origin_dupes: list[str] = []
+    origin_texts: list[tuple[str, str]] = []
     for wit_file in origin_files:
-        for block in gen._extract_interfaces_from_wit(wit_file.read_text(encoding="utf-8")):
-            origin_blocks.append(block)
+        try:
+            origin_texts.append((_rel(wit_file), wit_file.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError) as exc:
+            return [
+                f"cannot read handwritten origin file {_rel(wit_file)}: "
+                f"{type(exc).__name__}: {exc}"
+            ], REMEDY_RESTORE_ORIGIN
+
+    try:
+        origin: dict[str, tuple[str, str]] = {}
+        origin_blocks: list[str] = []
+        origin_dupes: list[str] = []
+        for file_label, text in origin_texts:
+            for block in gen._extract_interfaces_from_wit(text):
+                origin_blocks.append(block)
+                names = gen._extract_interface_names([block])
+                if not names:
+                    continue
+                name = names[0]
+                if name in origin:
+                    origin_dupes.append(
+                        f"duplicate interface {name} in the handwritten origin: "
+                        f"{origin[name][1]} and {file_label}"
+                    )
+                    continue
+                origin[name] = (block, file_label)
+    except AttributeError as exc:
+        return [
+            f"generator module is missing a required API: {type(exc).__name__}: {exc}"
+        ], REMEDY_FIX_GENERATOR
+
+    # An origin with .wit files but no interface blocks is as unrecoverable as
+    # an empty one: the generator skips writing _handwritten.wit when there
+    # are no blocks, so "just wit-gen" would loop back to the same drift.
+    if not origin_blocks:
+        return [
+            f"handwritten origin has no interface blocks: {_rel(HANDWRITTEN_DIR)}"
+        ], REMEDY_RESTORE_ORIGIN
+
+    if not COMPOSED_HANDWRITTEN.is_file():
+        return [f"missing composed copy: {_rel(COMPOSED_HANDWRITTEN)}"], REMEDY_WIT_GEN
+    try:
+        # COMPOSED_HANDWRITTEN is a FILE (not a directory): extract straight
+        # from its text — globbing a file path yields nothing and would make
+        # every origin block look "missing".
+        actual = COMPOSED_HANDWRITTEN.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [
+            f"cannot read composed copy {_rel(COMPOSED_HANDWRITTEN)}: "
+            f"{type(exc).__name__}: {exc}"
+        ], REMEDY_WIT_GEN
+    try:
+        composed: dict[str, tuple[str, str]] = {}
+        composed_dupes: list[str] = []
+        for block in gen._extract_interfaces_from_wit(actual):
             names = gen._extract_interface_names([block])
             if not names:
                 continue
             name = names[0]
-            if name in origin:
-                origin_dupes.append(
-                    f"duplicate interface {name} in the handwritten origin: "
-                    f"{origin[name][1]} and {_rel(wit_file)}"
+            if name in composed:
+                composed_dupes.append(
+                    f"duplicate interface {name} in {_rel(COMPOSED_HANDWRITTEN)}"
                 )
                 continue
-            origin[name] = (block, _rel(wit_file))
+            composed[name] = (block, _rel(COMPOSED_HANDWRITTEN))
+        expected = gen.composed_handwritten_content(origin_blocks)
+    except AttributeError as exc:
+        return [
+            f"generator module is missing a required API: {type(exc).__name__}: {exc}"
+        ], REMEDY_FIX_GENERATOR
 
-    # COMPOSED_HANDWRITTEN is a FILE (not a directory): extract straight from
-    # its text — globbing a file path yields nothing and would make every
-    # origin block look "missing".
-    actual = COMPOSED_HANDWRITTEN.read_text(encoding="utf-8")
-    composed: dict[str, tuple[str, str]] = {}
-    composed_dupes: list[str] = []
-    for block in gen._extract_interfaces_from_wit(actual):
-        names = gen._extract_interface_names([block])
-        if not names:
-            continue
-        name = names[0]
-        if name in composed:
-            composed_dupes.append(
-                f"duplicate interface {name} in {_rel(COMPOSED_HANDWRITTEN)}"
-            )
-            continue
-        composed[name] = (block, _rel(COMPOSED_HANDWRITTEN))
-
-    expected = gen.composed_handwritten_content(origin_blocks)
     problems: list[str] = list(origin_dupes) + list(composed_dupes)
     if actual != expected:
         for name, (block, file_label) in origin.items():
@@ -276,7 +324,11 @@ def handwritten_drift() -> tuple[list[str], bool]:
             problems.append(
                 "composed/_handwritten.wit drifts from the origin in header or block ordering only"
             )
-    return problems, False
+    if not problems:
+        return [], None
+    if origin_dupes:
+        return problems, REMEDY_EDIT_ORIGIN
+    return problems, REMEDY_WIT_GEN
 
 
 def monolithic_drift() -> list[str]:
@@ -328,7 +380,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if not SOURCE.is_dir():
-        print(f"error: single source missing: {SOURCE}", file=sys.stderr)
+        print(f"error: single source missing: {_rel(SOURCE)}", file=sys.stderr)
         return 2
 
     if args.check:
@@ -343,7 +395,7 @@ def main() -> int:
             copy_problems.extend(drift(SOURCE, dest))
         copy_problems.extend(monolithic_drift())
         copy_problems.extend(monolithic_parity())
-        handwritten, origin_missing = handwritten_drift()
+        handwritten, remedy = handwritten_drift()
         if copy_problems:
             print("composed WIT drift detected (single source = "
                   f"{_rel(SOURCE)}):", file=sys.stderr)
@@ -355,7 +407,12 @@ def main() -> int:
                   "longer matches wit/handwritten/*.wit):", file=sys.stderr)
             for problem in handwritten:
                 print(f"  - {problem}", file=sys.stderr)
-            if origin_missing:
+            if remedy == REMEDY_FIX_GENERATOR:
+                print("fix scripts/generate_browser_wit.py first — it is missing, "
+                      "cannot load, or lacks an API this check calls; restore it "
+                      "from version control (`git checkout HEAD -- "
+                      "scripts/generate_browser_wit.py`) if needed", file=sys.stderr)
+            elif remedy == REMEDY_RESTORE_ORIGIN:
                 # The generator refuses to run without any origin interface,
                 # so regeneration cannot recreate the origin — only version
                 # control can.
@@ -363,6 +420,9 @@ def main() -> int:
                       "version control (git checkout HEAD -- "
                       "packages/browser-worlds/wit/handwritten); `just wit-gen` "
                       "cannot recreate it", file=sys.stderr)
+            elif remedy == REMEDY_EDIT_ORIGIN:
+                print("edit the handwritten origin to remove the duplicate interface "
+                      "name(s), then run `just wit-gen`", file=sys.stderr)
             else:
                 print("run `just wit-gen` to regenerate the composed tree", file=sys.stderr)
         if copy_problems or handwritten:
