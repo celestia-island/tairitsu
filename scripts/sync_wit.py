@@ -29,6 +29,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SOURCE = REPO_ROOT / "packages" / "browser-worlds" / "wit" / "composed"
 COPY_ROOTS = ("web", "ssr")
 
+# The hand-edited origin the generator reads. Its interface blocks must stay
+# byte-identical to the extraction inside `composed/_handwritten.wit` — the
+# generator performs pure string manipulation over this tree, so `--check`
+# can replay the extraction offline and red a drifted origin (#245).
+HANDWRITTEN_DIR = REPO_ROOT / "packages" / "browser-worlds" / "wit" / "handwritten"
+COMPOSED_HANDWRITTEN = SOURCE / "_handwritten.wit"
+
 # A floor, not a target: it stops an emptied or half-copied source tree from
 # being propagated over the copies in write mode.
 MIN_SOURCE_FILES = 25
@@ -142,6 +149,103 @@ def monolithic_parity() -> list[str]:
     return problems
 
 
+def _load_generator():
+    """Import the generator module (its top level is stdlib-only, safe offline)."""
+    import importlib.util
+
+    script = REPO_ROOT / "scripts" / "generate_browser_wit.py"
+    spec = importlib.util.spec_from_file_location("tairitsu_generate_browser_wit", script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load generator module: {script}")
+    module = importlib.util.module_from_spec(spec)
+    # Dataclass field resolution looks the module up in sys.modules; an
+    # unregistered module makes `@dataclass` itself raise on import.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _rel(path: Path) -> str:
+    """Display path relative to the repo root; tests pass tmp trees outside it."""
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+    # MUT:wit-handwritten-origin-pin — replaying the extraction catches a
+    # drifted origin and reds `--check`; before it, an origin edit stayed
+    # green while the same edit to any derived copy did not.
+def handwritten_drift() -> tuple[list[str], bool]:
+    """Re-derive composed/_handwritten.wit from the handwritten origin.
+
+    MUT:wit-handwritten-origin-pin — replaying the generator's extraction
+    catches a drifted origin and reds `--check`; the extraction is pure
+    string manipulation over the handwritten tree, so the replay runs
+    through the generator's own assembly helper without the WebIDL cache.
+    Before this check the only link between the origin and the composed
+    copies was a full regeneration, which never runs in CI (#245).
+
+    Returns ``(problems, origin_missing)``. Diagnosis is bidirectional:
+    origin and composed are compared per named interface block,
+    distinguishing a stale composed copy (the origin added or edited a
+    block) from a composed block with no origin behind it (the origin
+    deleted it, or the copy was hand-edited); only a pure header or
+    block-ordering difference falls to the ordering fallback.
+    """
+    if not HANDWRITTEN_DIR.is_dir():
+        return [f"missing handwritten origin: {_rel(HANDWRITTEN_DIR)}"], True
+    if not COMPOSED_HANDWRITTEN.is_file():
+        return [f"missing composed copy: {_rel(COMPOSED_HANDWRITTEN)}"], False
+    gen = _load_generator()
+
+    def named_blocks(tree: Path) -> dict[str, tuple[str, str]]:
+        found: dict[str, tuple[str, str]] = {}
+        for wit_file in sorted(tree.glob("*.wit")):
+            for block in gen._extract_interfaces_from_wit(wit_file.read_text(encoding="utf-8")):
+                names = gen._extract_interface_names([block])
+                if names:
+                    found[names[0]] = (block, _rel(wit_file))
+        return found
+
+    origin = named_blocks(HANDWRITTEN_DIR)
+    # COMPOSED_HANDWRITTEN is a FILE (not a directory): extract straight from
+    # its text — globbing a file path yields nothing and would make every
+    # origin block look "missing".
+    composed: dict[str, tuple[str, str]] = {}
+    for block in gen._extract_interfaces_from_wit(actual := COMPOSED_HANDWRITTEN.read_text(encoding="utf-8")):
+        names = gen._extract_interface_names([block])
+        if names:
+            composed[names[0]] = (block, _rel(COMPOSED_HANDWRITTEN))
+    expected = gen.composed_handwritten_content([block for block, _ in origin.values()])
+    if actual == expected:
+        return [], False
+
+    problems: list[str] = []
+    for name, (block, file_label) in origin.items():
+        if name not in composed:
+            problems.append(
+                f"origin block missing from the composed copy: {file_label}"
+                f" (interface {name})"
+            )
+        elif composed[name][0] != block:
+            problems.append(
+                f"composed copy diverges from the handwritten origin: {file_label}"
+                f" (interface {name})"
+            )
+    for name in composed:
+        if name not in origin:
+            problems.append(
+                "composed block has no handwritten origin (origin deleted it, or "
+                f"the copy was hand-edited): interface {name}"
+            )
+    if not problems:
+        problems.append(
+            "composed/_handwritten.wit drifts from the origin in header or block ordering only"
+        )
+    return problems, False
+
+
 def monolithic_drift() -> list[str]:
     if not MONOLITHIC_SOURCE.is_file():
         return [f"missing single source: {MONOLITHIC_SOURCE.relative_to(REPO_ROOT)}"]
@@ -209,7 +313,23 @@ def main() -> int:
                 print(f"  - {problem}", file=sys.stderr)
             print("run `python3 scripts/sync_wit.py` to regenerate the copies", file=sys.stderr)
             return 1
-        print(f"composed WIT in sync ({len(copies())} copies checked)")
+        handwritten, origin_missing = handwritten_drift()
+        if handwritten:
+            print("handwritten origin drift detected (composed/_handwritten.wit no "
+                  "longer matches wit/handwritten/*.wit):", file=sys.stderr)
+            for problem in handwritten:
+                print(f"  - {problem}", file=sys.stderr)
+            if origin_missing:
+                # The generator refuses to run without the origin tree, so
+                # regeneration cannot recreate it — only version control can.
+                print("the handwritten origin tree is missing — restore it from "
+                      "version control (git checkout HEAD -- "
+                      "packages/browser-worlds/wit/handwritten); `just wit-gen` "
+                      "cannot recreate it", file=sys.stderr)
+            else:
+                print("run `just wit-gen` to regenerate the composed tree", file=sys.stderr)
+            return 1
+        print(f"composed WIT in sync ({len(copies())} copies checked, handwritten origin pinned)")
         return 0
 
     source_files = _relative_files(SOURCE)
