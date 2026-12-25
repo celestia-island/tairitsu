@@ -176,16 +176,18 @@ def _rel(path: Path) -> str:
 def handwritten_drift() -> tuple[list[str], bool]:
     """Re-derive composed/_handwritten.wit from the handwritten origin.
 
-    Returns ``(problems, origin_missing)``. The generator's extraction is
-    pure string manipulation over the handwritten tree, so the check replays
-    it through the generator's own assembly helper without the WebIDL cache —
-    before this check the only link between the origin and the composed
+    MUT:wit-handwritten-origin-pin — replaying the generator's extraction
+    catches a drifted origin and reds `--check`; the extraction is pure
+    string manipulation over the handwritten tree, so the replay runs
+    through the generator's own assembly helper without the WebIDL cache.
+    Before this check the only link between the origin and the composed
     copies was a full regeneration, which never runs in CI (#245).
 
-    Diagnosis is bidirectional: origin and composed are compared per named
-    interface block, distinguishing a stale composed copy (the origin added
-    or edited a block) from a composed block with no origin behind it (the
-    origin deleted it, or the copy was hand-edited); only a pure header or
+    Returns ``(problems, origin_missing)``. Diagnosis is bidirectional:
+    origin and composed are compared per named interface block,
+    distinguishing a stale composed copy (the origin added or edited a
+    block) from a composed block with no origin behind it (the origin
+    deleted it, or the copy was hand-edited); only a pure header or
     block-ordering difference falls to the ordering fallback.
     """
     if not HANDWRITTEN_DIR.is_dir():
