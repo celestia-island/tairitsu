@@ -995,3 +995,77 @@ class TestGeneratedHeaderIsDeterministic:
                 f"{path.name} header drifted from the generator:\n"
                 f"  committed: {actual_cmp}\n  generated: {expected_cmp}"
             )
+
+# ------
+# sync_wit handwritten-origin drift gate (#245)
+# ------
+
+
+class TestSyncWitHandwrittenDrift:
+    """`sync_wit.py --check` pins the hand-edited origin, not just the copies."""
+
+    HEADER = generate_browser_wit.HANDWRITTEN_COMPOSED_HEADER
+    PROBE_WIT = (
+        "interface drift-probe {\n    probe: u8;\n}\n"
+        "\ninterface drift-probe-two {\n    probe2: u8;\n}\n"
+    )
+
+    @pytest.fixture
+    def wit_tree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """A minimal handwritten/composed layout with the constants repointed."""
+        hw = tmp_path / "wit" / "handwritten"
+        composed = tmp_path / "wit" / "composed"
+        hw.mkdir(parents=True)
+        composed.mkdir(parents=True)
+        (hw / "islands.wit").write_text(self.PROBE_WIT, encoding="utf-8")
+        blocks = [
+            "interface drift-probe {\n    probe: u8;\n}",
+            "interface drift-probe-two {\n    probe2: u8;\n}",
+        ]
+        (composed / "_handwritten.wit").write_text(
+            self.HEADER + "\n\n".join(blocks) + "\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(sync_wit, "HANDWRITTEN_DIR", hw)
+        monkeypatch.setattr(sync_wit, "COMPOSED_HANDWRITTEN", composed / "_handwritten.wit")
+        return tmp_path
+
+    def test_tree_in_sync_is_clean(self, wit_tree: Path) -> None:
+        assert sync_wit.handwritten_drift() == []
+
+    def test_origin_edit_reds_with_file_and_interface_named(
+        self, wit_tree: Path
+    ) -> None:
+        hw = wit_tree / "wit" / "handwritten" / "islands.wit"
+        hw.write_text("interface drift-probe-edited {\n    probe: u8;\n}\n", encoding="utf-8")
+        problems = sync_wit.handwritten_drift()
+        assert problems
+        assert "islands.wit" in problems[0]
+        assert "drift-probe-edited" in problems[0]
+
+    def test_missing_composed_copy_reds(self, wit_tree: Path) -> None:
+        (wit_tree / "wit" / "composed" / "_handwritten.wit").unlink()
+        problems = sync_wit.handwritten_drift()
+        # tmp trees sit outside the repo root, so the display path is absolute.
+        assert len(problems) == 1
+        assert problems[0].startswith("missing composed copy: ")
+        assert problems[0].endswith("wit/composed/_handwritten.wit")
+
+    def test_ordering_only_drift_falls_back_to_a_named_problem(
+        self, wit_tree: Path
+    ) -> None:
+        composed = wit_tree / "wit" / "composed" / "_handwritten.wit"
+        blocks = [
+            "interface drift-probe {\n    probe: u8;\n}",
+            "interface drift-probe-two {\n    probe2: u8;\n}",
+        ]
+        composed.write_text(self.HEADER + "\n\n".join(reversed(blocks)) + "\n", encoding="utf-8")
+        problems = sync_wit.handwritten_drift()
+        assert problems == [
+            "composed/_handwritten.wit drifts from the origin in header or block ordering only",
+        ]
+
+
+# Keep sync_wit importable after the sys.path insert above (mirrors the
+# generator import): the drift gate reads module-level constants the tests
+# monkeypatch per fixture.
+import sync_wit  # noqa: E402  (imports scripts/ via sys.path above)

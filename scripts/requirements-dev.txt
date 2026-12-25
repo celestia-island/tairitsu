@@ -1,0 +1,4 @@
+# Dev-only requirements for the scripts/ test lanes (pytest hosts the
+# generator suite — see justfile `wit-generation-test` and the wit-sync
+# workflow). Pinned exact: the lane must be replayable byte-for-byte.
+pytest==9.1.1

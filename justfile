@@ -270,7 +270,7 @@ wasip2-closure-check:
     {{python}} scripts/check_wasip2_closure.py --check
 
 # CI checks (format check + clippy + test)
-ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-parse-check wit-generator-check wit-header-test bootstrap-order-check bootstrap-order-wiring-test bootstrap-order-example-test wasip2-closure-check browser-glue-test npm-glue-test host-client-test packager-js-test fmt-check clippy test
+ci: wit-sync-check wit-surface-check wit-ops-check wit-arity-check wit-parse-check wit-generator-check wit-header-test wit-generation-test bootstrap-order-check bootstrap-order-wiring-test bootstrap-order-example-test wasip2-closure-check browser-glue-test npm-glue-test host-client-test packager-js-test fmt-check clippy test
     @echo "✅ CI checks passed"
 
 # ------
@@ -374,6 +374,13 @@ wit-generator-check:
 # a wall-clock stamp would pass all of them. This is the test that reds on it.
 wit-header-test:
     {{python}} -m pytest scripts/test_wit_generation.py -q -k GeneratedHeader
+
+# Gate: the FULL WIT generator suite (the header class above is one slice of
+# it). Pure string-manipulation fixtures — offline and sub-second. Wired into
+# `just ci` and the wit-sync workflow so the suite stops being
+# human-enforced only (#247); `scripts/requirements-dev.txt` pins pytest.
+wit-generation-test:
+    {{python}} -m pytest scripts/test_wit_generation.py -q
 # Gate: the bootstrap order the guides teach must stay the order the example
 # runs — use_component, then the first frame inside with_component, then
 # init_runtime, then store_initial_vnode. Render the first frame BEFORE the
