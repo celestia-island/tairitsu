@@ -1036,8 +1036,9 @@ class TestSyncWitHandwrittenDrift:
     def test_origin_edit_reds_as_a_diverging_composed_copy(
         self, wit_tree: Path
     ) -> None:
-        # Same interface NAME, changed body: the copy diverges from what the
-        # origin now says (a rename lands as add + delete instead).
+        # MUT:wit-handwritten-origin-pin — same interface NAME, changed body:
+        # the copy does not match what the origin now says (a rename lands as
+        # add + delete instead) and this pin reds on exactly that drift.
         hw = wit_tree / "wit" / "handwritten" / "islands.wit"
         hw.write_text(
             "interface drift-probe {\n    probe: u16;\n}\n"
@@ -1096,8 +1097,10 @@ class TestSyncWitHandwrittenDrift:
         ]
 
 
+# MUT:wit-handwritten-origin-pin — the entrypoint gate: a muted drift branch
 class TestSyncWitCheckEntrypoint:
-    """The `--check` entrypoint itself: a muted drift branch must red rc=1."""
+    """The `--check` entrypoint itself never lets a muted drift branch through:
+    muting the branch reds rc=1 here."""
 
     @pytest.fixture
     def wired_tree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
