@@ -1065,13 +1065,41 @@ class TestSyncWitHandwrittenDrift:
         assert "origin block missing from the composed copy" in problems[0]
         assert "drift-probe-new" in problems[0]
 
-    def test_origin_file_deleted_reds_as_stale_composed_blocks(
+    def test_empty_origin_reds_and_points_at_version_control(
         self, wit_tree: Path
     ) -> None:
+        # MUT:wit-origin-empty-remedy — an empty origin never assumes regeneration
+        # can rebuild it; this pin reds if the version-control message moves away.
         (wit_tree / "wit" / "handwritten" / "islands.wit").unlink()
+        problems, origin_missing = sync_wit.handwritten_drift()
+        assert origin_missing is True
+        assert len(problems) == 1
+        assert "handwritten origin has no *.wit files" in problems[0]
+
+    def test_composed_blocks_without_origin_reds_when_origin_still_has_others(
+        self, wit_tree: Path
+    ) -> None:
+        # A second origin file keeps the origin non-empty, so the post-hoc
+        # diagnosis path (composed block with no origin) is what fires.
+        extra = wit_tree / "wit" / "handwritten" / "other.wit"
+        extra.write_text("interface other-probe {\n    x: u8;\n}\n", encoding="utf-8")
+        (wit_tree / "wit" / "handwritten" / "islands.wit").unlink()
+        problems, origin_missing = sync_wit.handwritten_drift()
+        assert origin_missing is False
+        assert any("composed block has no handwritten origin" in p for p in problems)
+        assert any("interface drift-probe" in p for p in problems)
+
+    def test_duplicate_origin_interfaces_are_named(self, wit_tree: Path) -> None:
+        # MUT:wit-origin-duplicate-interfaces — a duplicate name never hides
+        # silently; this pin reds if the duplicate report stops naming it.
+        hw = wit_tree / "wit" / "handwritten" / "islands.wit"
+        hw.write_text(
+            TestSyncWitHandwrittenDrift.PROBE_WIT
+            + "\ninterface drift-probe {\n    probe: u32;\n}\n",
+            encoding="utf-8",
+        )
         problems, _ = sync_wit.handwritten_drift()
-        assert len(problems) == 2
-        assert all("composed block has no handwritten origin" in p for p in problems)
+        assert any("duplicate interface drift-probe in the handwritten origin" in p for p in problems)
 
     def test_missing_composed_copy_reds(self, wit_tree: Path) -> None:
         (wit_tree / "wit" / "composed" / "_handwritten.wit").unlink()
@@ -1145,6 +1173,41 @@ class TestSyncWitCheckEntrypoint:
         assert "handwritten origin drift detected" in captured.err
         assert "interface drift-probe-edited" in captured.err
         assert "just wit-gen" in captured.err
+
+    def test_check_reports_both_copy_and_origin_drift(
+        self, wired_tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # MUT:wit-check-reports-both — a single --check never stops at the copy
+        # section leaving origin drift unseen; both blocks do appear here.
+        copy_file = wired_tree / "copy" / "composed" / "_handwritten.wit"
+        copy_file.write_text(copy_file.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        hw = wired_tree / "wit" / "handwritten" / "islands.wit"
+        hw.write_text("interface drift-probe {\n    probe: u16;\n}\n", encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["sync_wit.py", "--check"])
+        assert sync_wit.main() == 1
+        err = capsys.readouterr().err
+        assert "composed WIT drift detected" in err
+        assert "handwritten origin drift detected" in err
+
+    def test_missing_generator_is_a_named_problem(
+        self, wired_tree: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # MUT:wit-generator-missing-named — a missing generator never raises a
+        # traceback; it reds as a named problem here.
+        monkeypatch.setattr(sync_wit, "GENERATOR_SCRIPT", wired_tree / "no-such-generator.py")
+        problems, _ = sync_wit.handwritten_drift()
+        assert len(problems) == 1
+        assert "missing generator script" in problems[0]
+
+    def test_empty_origin_entrypoint_points_at_version_control(
+        self, wired_tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (wired_tree / "wit" / "handwritten" / "islands.wit").unlink()
+        monkeypatch.setattr(sys, "argv", ["sync_wit.py", "--check"])
+        assert sync_wit.main() == 1
+        err = capsys.readouterr().err
+        assert "handwritten origin has no *.wit files" in err
+        assert "restore it from" in err
 
     def test_missing_origin_remedy_points_at_version_control(
         self, wired_tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
