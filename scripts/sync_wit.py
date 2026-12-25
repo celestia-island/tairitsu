@@ -173,6 +173,9 @@ def _rel(path: Path) -> str:
         return str(path)
 
 
+    # MUT:wit-handwritten-origin-pin — replaying the extraction catches a
+    # drifted origin and reds `--check`; before it, an origin edit stayed
+    # green while the same edit to any derived copy did not.
 def handwritten_drift() -> tuple[list[str], bool]:
     """Re-derive composed/_handwritten.wit from the handwritten origin.
 
