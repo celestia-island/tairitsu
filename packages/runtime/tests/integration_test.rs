@@ -3,6 +3,7 @@
 //! This test uses the actual compiled WASM component from wit-native-simple example
 //! to verify all dynamic invocation features work correctly.
 
+#[cfg(feature = "dynamic")]
 use std::path::PathBuf;
 
 #[test]

@@ -1420,6 +1420,8 @@ mod tests {
 
     /// A tiny component with an `add` export, encoded from WAT in-process
     /// (no cross-compiled fixture needed).
+    // Used only by the dynamic-gated async tests below (#244).
+    #[cfg(feature = "dynamic")]
     fn add_component_wasm() -> bytes::Bytes {
         let wat = r#"
             (component
@@ -1519,6 +1521,7 @@ mod tests {
     /// A bounded guest (sum 1..=200 by loop) so the fuel BUDGET is
     /// observable: enough fuel succeeds, a tiny budget traps — killing
     /// the variant where `with_fuel_limit`'s value stops mattering.
+    #[cfg(feature = "dynamic")]
     fn sum_loop_component_wasm() -> bytes::Bytes {
         let wat = r#"
             (component
@@ -1540,6 +1543,7 @@ mod tests {
         bytes::Bytes::from(wat::parse_str(wat).expect("WAT must parse"))
     }
 
+    #[cfg(feature = "dynamic")]
     fn fuel_image() -> crate::Image {
         let mut config = wasmtime::Config::new();
         config.consume_fuel(true);
