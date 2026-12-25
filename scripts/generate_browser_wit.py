@@ -47,6 +47,15 @@ HANDWRITTEN_COMPOSED_HEADER = """/// Handwritten framework interfaces for tairit
 """
 
 
+def composed_handwritten_content(blocks: List[str]) -> str:
+    """Assemble composed/_handwritten.wit from extracted interface blocks.
+
+    Single assembly shared by the generator and `sync_wit.py --check`, so a
+    change to how the composed copy is put together moves both consumers.
+    """
+    return HANDWRITTEN_COMPOSED_HEADER + "\n\n".join(blocks) + "\n"
+
+
 def log_info(message: str) -> None:
     print(f"[INFO] {message}")
 
@@ -1508,8 +1517,6 @@ world browser-full {{
     bf_dest.write_text(bf_content, encoding="utf-8")
     log_ok(f"Wrote composed/{bf_dest.name:<30} {len(all_names):3d} interfaces ({len(bf_content):,} bytes) [world only]")
 
-    header = HANDWRITTEN_COMPOSED_HEADER
-
     handwritten_blocks: List[str] = []
     for hw_file in sorted(handwritten_dir.glob("*.wit")):
         content = hw_file.read_text(encoding="utf-8")
@@ -1517,7 +1524,7 @@ world browser-full {{
             handwritten_blocks.append(iface_block)
 
     if handwritten_blocks:
-        hw_content = header + "\n\n".join(handwritten_blocks) + "\n"
+        hw_content = composed_handwritten_content(handwritten_blocks)
         hw_dest = composed_dir / "_handwritten.wit"
         hw_dest.write_text(hw_content, encoding="utf-8")
         log_ok(f"Wrote composed/{hw_dest.name:<30} {len(handwritten_blocks):3d} interfaces ({len(hw_content):,} bytes)")

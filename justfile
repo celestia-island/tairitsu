@@ -381,6 +381,7 @@ wit-header-test:
 # human-enforced only (#247); `scripts/requirements-dev.txt` pins pytest.
 wit-generation-test:
     {{python}} -m pytest scripts/test_wit_generation.py -q
+
 # Gate: the bootstrap order the guides teach must stay the order the example
 # runs — use_component, then the first frame inside with_component, then
 # init_runtime, then store_initial_vnode. Render the first frame BEFORE the

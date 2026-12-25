@@ -10,6 +10,7 @@ Run with: pytest scripts/test_wit_generation.py -v
 from __future__ import annotations
 
 import datetime
+import shutil
 import sys
 import time
 from contextlib import contextmanager
@@ -1023,29 +1024,59 @@ class TestSyncWitHandwrittenDrift:
             "interface drift-probe-two {\n    probe2: u8;\n}",
         ]
         (composed / "_handwritten.wit").write_text(
-            self.HEADER + "\n\n".join(blocks) + "\n", encoding="utf-8"
+            generate_browser_wit.composed_handwritten_content(blocks), encoding="utf-8"
         )
         monkeypatch.setattr(sync_wit, "HANDWRITTEN_DIR", hw)
         monkeypatch.setattr(sync_wit, "COMPOSED_HANDWRITTEN", composed / "_handwritten.wit")
         return tmp_path
 
     def test_tree_in_sync_is_clean(self, wit_tree: Path) -> None:
-        assert sync_wit.handwritten_drift() == []
+        assert sync_wit.handwritten_drift() == ([], False)
 
-    def test_origin_edit_reds_with_file_and_interface_named(
+    def test_origin_edit_reds_as_a_diverging_composed_copy(
+        self, wit_tree: Path
+    ) -> None:
+        # Same interface NAME, changed body: the copy diverges from what the
+        # origin now says (a rename lands as add + delete instead).
+        hw = wit_tree / "wit" / "handwritten" / "islands.wit"
+        hw.write_text(
+            "interface drift-probe {\n    probe: u16;\n}\n"
+            "\ninterface drift-probe-two {\n    probe2: u8;\n}\n",
+            encoding="utf-8",
+        )
+        problems, origin_missing = sync_wit.handwritten_drift()
+        assert origin_missing is False
+        assert len(problems) == 1
+        assert "islands.wit" in problems[0]
+        assert "interface drift-probe)" in problems[0]
+        assert "composed copy diverges" in problems[0]
+
+    def test_origin_block_added_reds_as_a_stale_composed_copy(
         self, wit_tree: Path
     ) -> None:
         hw = wit_tree / "wit" / "handwritten" / "islands.wit"
-        hw.write_text("interface drift-probe-edited {\n    probe: u8;\n}\n", encoding="utf-8")
-        problems = sync_wit.handwritten_drift()
-        assert problems
-        assert "islands.wit" in problems[0]
-        assert "drift-probe-edited" in problems[0]
+        hw.write_text(
+            self.PROBE_WIT + "interface drift-probe-new {\n    probe3: u8;\n}\n",
+            encoding="utf-8",
+        )
+        problems, _ = sync_wit.handwritten_drift()
+        assert len(problems) == 1
+        assert "origin block missing from the composed copy" in problems[0]
+        assert "drift-probe-new" in problems[0]
+
+    def test_origin_file_deleted_reds_as_stale_composed_blocks(
+        self, wit_tree: Path
+    ) -> None:
+        (wit_tree / "wit" / "handwritten" / "islands.wit").unlink()
+        problems, _ = sync_wit.handwritten_drift()
+        assert len(problems) == 2
+        assert all("composed block has no handwritten origin" in p for p in problems)
 
     def test_missing_composed_copy_reds(self, wit_tree: Path) -> None:
         (wit_tree / "wit" / "composed" / "_handwritten.wit").unlink()
-        problems = sync_wit.handwritten_drift()
+        problems, origin_missing = sync_wit.handwritten_drift()
         # tmp trees sit outside the repo root, so the display path is absolute.
+        assert origin_missing is False
         assert len(problems) == 1
         assert problems[0].startswith("missing composed copy: ")
         assert problems[0].endswith("wit/composed/_handwritten.wit")
@@ -1059,10 +1090,68 @@ class TestSyncWitHandwrittenDrift:
             "interface drift-probe-two {\n    probe2: u8;\n}",
         ]
         composed.write_text(self.HEADER + "\n\n".join(reversed(blocks)) + "\n", encoding="utf-8")
-        problems = sync_wit.handwritten_drift()
+        problems, _ = sync_wit.handwritten_drift()
         assert problems == [
             "composed/_handwritten.wit drifts from the origin in header or block ordering only",
         ]
+
+
+class TestSyncWitCheckEntrypoint:
+    """The `--check` entrypoint itself: a muted drift branch must red rc=1."""
+
+    @pytest.fixture
+    def wired_tree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        wit_tree = tmp_path / "repo"
+        hw = wit_tree / "wit" / "handwritten"
+        composed = wit_tree / "wit" / "composed"
+        copy = wit_tree / "copy" / "composed"
+        hw.mkdir(parents=True)
+        composed.mkdir(parents=True)
+        copy.mkdir(parents=True)
+        (hw / "islands.wit").write_text(TestSyncWitHandwrittenDrift.PROBE_WIT, encoding="utf-8")
+        blocks = [
+            "interface drift-probe {\n    probe: u8;\n}",
+            "interface drift-probe-two {\n    probe2: u8;\n}",
+        ]
+        expected = generate_browser_wit.composed_handwritten_content(blocks)
+        (composed / "_handwritten.wit").write_text(expected, encoding="utf-8")
+        shutil.copyfile(composed / "_handwritten.wit", copy / "_handwritten.wit")
+        monkeypatch.setattr(sync_wit, "HANDWRITTEN_DIR", hw)
+        monkeypatch.setattr(sync_wit, "COMPOSED_HANDWRITTEN", composed / "_handwritten.wit")
+        monkeypatch.setattr(sync_wit, "SOURCE", composed)
+        monkeypatch.setattr(sync_wit, "copies", lambda: [copy])
+        monkeypatch.setattr(sync_wit, "monolithic_drift", lambda: [])
+        monkeypatch.setattr(sync_wit, "monolithic_parity", lambda: [])
+        return wit_tree
+
+    def test_check_green_reports_the_pinned_origin(
+        self, wired_tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(sys, "argv", ["sync_wit.py", "--check"])
+        assert sync_wit.main() == 0
+        assert "handwritten origin pinned" in capsys.readouterr().out
+
+    def test_check_reds_and_names_a_drifted_origin(
+        self, wired_tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        hw = wired_tree / "wit" / "handwritten" / "islands.wit"
+        hw.write_text("interface drift-probe-edited {\n    probe: u8;\n}\n", encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["sync_wit.py", "--check"])
+        assert sync_wit.main() == 1
+        captured = capsys.readouterr()
+        assert "handwritten origin drift detected" in captured.err
+        assert "interface drift-probe-edited" in captured.err
+        assert "just wit-gen" in captured.err
+
+    def test_missing_origin_remedy_points_at_version_control(
+        self, wired_tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        shutil.rmtree(wired_tree / "wit" / "handwritten")
+        monkeypatch.setattr(sys, "argv", ["sync_wit.py", "--check"])
+        assert sync_wit.main() == 1
+        captured = capsys.readouterr()
+        assert "restore it from" in captured.err
+        assert "cannot recreate it" in captured.err
 
 
 # Keep sync_wit importable after the sys.path insert above (mirrors the
