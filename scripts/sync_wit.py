@@ -242,6 +242,7 @@ def handwritten_drift() -> tuple[list[str], str | None]:
         origin: dict[str, tuple[str, str]] = {}
         origin_blocks: list[str] = []
         origin_dupes: list[str] = []
+        origin_occurrence: dict[str, int] = {}
         for file_label, text in origin_texts:
             for block in gen._extract_interfaces_from_wit(text):
                 origin_blocks.append(block)
@@ -250,15 +251,20 @@ def handwritten_drift() -> tuple[list[str], str | None]:
                     continue
                 name = names[0]
                 if name in origin:
+                    occurrence = origin_occurrence.get(name, 1) + 1
+                    origin_occurrence[name] = occurrence
                     origin_dupes.append(
-                        f"duplicate interface {name} in the handwritten origin: "
-                        f"{origin[name][1]} and {file_label}"
+                        f"duplicate interface {name} in the handwritten origin "
+                        f"(occurrence {occurrence}): {origin[name][1]} and {file_label}"
                     )
                     continue
                 origin[name] = (block, file_label)
-    except AttributeError as exc:
+    except (AttributeError, TypeError) as exc:
+        # AttributeError: the API is missing outright; TypeError: it exists
+        # but its signature changed — both are generator-side breakage, and
+        # neither may escape as a traceback.
         return [
-            f"generator module is missing a required API: {type(exc).__name__}: {exc}"
+            f"generator module API is missing or broken: {type(exc).__name__}: {exc}"
         ], REMEDY_FIX_GENERATOR
 
     # An origin with .wit files but no interface blocks is as unrecoverable as
@@ -284,21 +290,25 @@ def handwritten_drift() -> tuple[list[str], str | None]:
     try:
         composed: dict[str, tuple[str, str]] = {}
         composed_dupes: list[str] = []
+        composed_occurrence: dict[str, int] = {}
         for block in gen._extract_interfaces_from_wit(actual):
             names = gen._extract_interface_names([block])
             if not names:
                 continue
             name = names[0]
             if name in composed:
+                occurrence = composed_occurrence.get(name, 1) + 1
+                composed_occurrence[name] = occurrence
                 composed_dupes.append(
-                    f"duplicate interface {name} in {_rel(COMPOSED_HANDWRITTEN)}"
+                    f"duplicate interface {name} in {_rel(COMPOSED_HANDWRITTEN)} "
+                    f"(occurrence {occurrence})"
                 )
                 continue
             composed[name] = (block, _rel(COMPOSED_HANDWRITTEN))
         expected = gen.composed_handwritten_content(origin_blocks)
-    except AttributeError as exc:
+    except (AttributeError, TypeError) as exc:
         return [
-            f"generator module is missing a required API: {type(exc).__name__}: {exc}"
+            f"generator module API is missing or broken: {type(exc).__name__}: {exc}"
         ], REMEDY_FIX_GENERATOR
 
     problems: list[str] = list(origin_dupes) + list(composed_dupes)

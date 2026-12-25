@@ -1100,7 +1100,10 @@ class TestSyncWitHandwrittenDrift:
         )
         problems, remedy = sync_wit.handwritten_drift()
         assert remedy == sync_wit.REMEDY_EDIT_ORIGIN
-        assert any("duplicate interface drift-probe in the handwritten origin" in p for p in problems)
+        assert any(
+            "duplicate interface drift-probe in the handwritten origin (occurrence 2)" in p
+            for p in problems
+        )
 
     def test_missing_composed_copy_reds(self, wit_tree: Path) -> None:
         (wit_tree / "wit" / "composed" / "_handwritten.wit").unlink()
@@ -1150,6 +1153,40 @@ class TestSyncWitHandwrittenDrift:
         assert "cannot read handwritten origin file" in problems[0]
         assert "UnicodeDecodeError" in problems[0]
 
+    def test_generator_broken_api_is_a_named_problem(
+        self, wit_tree: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # MUT:wit-generator-api-typed — a signature break (TypeError) is named
+        # like a missing API; narrowing the catch back to AttributeError reds.
+        fake = wit_tree / "fake_typed_generator.py"
+        fake.write_text(
+            "def _extract_interfaces_from_wit(content):\n"
+            "    blocks = []\n"
+            "    cur = None\n"
+            "    for line in content.splitlines():\n"
+            "        if line.startswith('interface '):\n"
+            "            cur = [line]\n"
+            "        elif cur is not None:\n"
+            "            cur.append(line)\n"
+            "            if line.strip() == '}':\n"
+            "                blocks.append('\\n'.join(cur))\n"
+            "                cur = None\n"
+            "    return blocks\n"
+            "\n"
+            "def _extract_interface_names(blocks):\n"
+            "    return [b.split()[1] for b in blocks]\n"
+            "\n"
+            "def composed_handwritten_content(blocks, extra):\n"
+            "    return '\\n'.join(blocks)\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sync_wit, "GENERATOR_SCRIPT", fake)
+        problems, remedy = sync_wit.handwritten_drift()
+        assert remedy == sync_wit.REMEDY_FIX_GENERATOR
+        assert len(problems) == 1
+        assert "generator module API is missing or broken" in problems[0]
+        assert "TypeError" in problems[0]
+
     def test_generator_missing_api_is_a_named_problem(
         self, wit_tree: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1162,7 +1199,8 @@ class TestSyncWitHandwrittenDrift:
         problems, remedy = sync_wit.handwritten_drift()
         assert remedy == sync_wit.REMEDY_FIX_GENERATOR
         assert len(problems) == 1
-        assert "generator module is missing a required API" in problems[0]
+        assert "generator module API is missing or broken" in problems[0]
+        assert "AttributeError" in problems[0]
 
     def test_duplicate_composed_interfaces_are_named(self, wit_tree: Path) -> None:
         # MUT:wit-composed-duplicate-interfaces — a duplicated composed block
@@ -1176,7 +1214,10 @@ class TestSyncWitHandwrittenDrift:
         composed.write_text(self.HEADER + "\n\n".join(blocks) + "\n", encoding="utf-8")
         problems, remedy = sync_wit.handwritten_drift()
         assert remedy == sync_wit.REMEDY_WIT_GEN
-        assert any("duplicate interface drift-probe in " in p for p in problems)
+        assert any(
+            "duplicate interface drift-probe in " in p and "(occurrence 2)" in p
+            for p in problems
+        )
 
 
 # MUT:wit-handwritten-origin-pin — the entrypoint gate: a muted drift branch

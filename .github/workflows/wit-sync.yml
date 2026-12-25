@@ -25,6 +25,7 @@ jobs:
   sync:
     name: Sync W3C WebIDL and Generate WIT
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     steps:
       - name: Checkout
