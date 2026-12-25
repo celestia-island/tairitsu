@@ -1074,6 +1074,9 @@ impl<T: HostStateImpl> AsyncContainer<T> {
         self.state = ContainerState::Stopped;
     }
 
+    // Only the `dynamic`-gated async call paths use these two helpers; gate
+    // them the same way so a no-feature build has no dead code (#244).
+    #[cfg(feature = "dynamic")]
     fn guard_callable(&self) -> Result<()> {
         match &self.state {
             ContainerState::Stopped => anyhow::bail!("Container is stopped"),
@@ -1084,6 +1087,7 @@ impl<T: HostStateImpl> AsyncContainer<T> {
         }
     }
 
+    #[cfg(feature = "dynamic")]
     fn record_outcome(&mut self, result: &Result<String>) {
         match result {
             Ok(_) => self.state = ContainerState::Running,
