@@ -43,14 +43,3 @@ graph TD
     SKILLS --> DA["debug-agent.md"]
     ENTERPRISE --> SUP["support.md"]
 ```
-
-## Other Languages
-
-- [简体中文](../zh-Hans/index.md)
-- [繁體中文](../zh-Hant/index.md)
-- [日本語](../ja/index.md)
-- [한국어](../ko/index.md)
-- [Español](../es/index.md)
-- [Français](../fr/index.md)
-- [Русский](../ru/index.md)
-- [العربية](../ar/index.md)
