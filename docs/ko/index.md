@@ -39,14 +39,3 @@ graph TD
     COMPONENTS --> CI["index.md"]
     COMPONENTS --> PKG["packages.md"]
 ```
-
-## 다른 언어
-
-- [English](../en/index.md)
-- [简体中文](../zh-Hans/index.md)
-- [繁體中文](../zh-Hant/index.md)
-- [日本語](../ja/index.md)
-- [Español](../es/index.md)
-- [Français](../fr/index.md)
-- [Русский](../ru/index.md)
-- [العربية](../ar/index.md)
