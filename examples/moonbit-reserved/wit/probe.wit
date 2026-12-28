@@ -1,0 +1,18 @@
+package celestia:moonbit-reserved-probe@0.1.0;
+
+// The four identifiers this compiler refuses that `wit-bindgen moonbit` 0.64.0
+// does **not** escape itself. Everything else in MoonBit's reserved set is
+// either already escaped upstream or cannot be written as a WIT name at all —
+// see README.md for the measurement.
+//
+// Two of these (`declare`, `nobreak`) appear as parameter names as well as
+// function names, which is the position that caught the escape stage rewriting
+// only `name(` and leaving the signature alone.
+interface reserved {
+    declare: func(nobreak: u32) -> u32;
+    extend: func(lexmatch: u32) -> u32;
+}
+
+world probe {
+    import reserved;
+}

@@ -1,0 +1,14 @@
+package celestia:moonbit-reserved-probe@0.2.0;
+
+// The shape the pipeline exists for: a **world-level** function export whose
+// name the compiler reserves and `wit-bindgen moonbit` 0.64.0 passes through
+// unchanged. Without the escape stage the generated `declare pub fn extend(`
+// does not parse.
+//
+// This file is the regression guard for a specific gap: the first version of
+// the extractor only looked at `interface` members, so a world-level export was
+// invisible to it and the pipeline reported `reserved 0` before failing at
+// `moon check` with a parse error that says nothing about reserved words.
+world probe {
+    export extend: func(x: u32) -> u32;
+}
